@@ -1,0 +1,30 @@
+{
+  "id": "offline-playback-controls",
+  "description": "Golden flow: offline playback controls perform expected high-level behavior.",
+  "metadata": {
+    "goldenFlow": "offline-playback-controls",
+    "component": "Playback",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "action": "pause", "name": "playback.pause" },
+    { "assert": "playbackPaused", "name": "playback.paused", "timeoutMs": 15000 },
+    { "action": "resume", "name": "playback.resume" },
+    { "assert": "playbackStarted", "name": "playback.resumed", "timeoutMs": 15000 },
+    { "action": "hoverQueue", "name": "queue.hover", "index": 0 },
+    { "action": "next", "name": "playback.next" },
+    { "assert": "playbackStarted", "name": "playback.nextStillPlaying", "timeoutMs": 15000 },
+    { "action": "previous", "name": "playback.previous" },
+    { "action": "toggleRepeat", "name": "repeat.toggle" },
+    { "assert": "repeatOne", "name": "repeat.one", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "offline.controls" },
+    { "type": "screenshot", "name": "offline.controls" }
+  ],
+  "expected": {
+    "outcome": "Offline controls remain interactable and behavior state remains coherent."
+  }
+}

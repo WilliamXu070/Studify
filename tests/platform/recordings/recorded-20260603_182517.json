@@ -1,0 +1,19 @@
+﻿{
+    "id":  "recorded-20260603_182517",
+    "description":  "Manual UI recording",
+    "generatedAt":  "2026-06-03T18:26:32.2015848-04:00",
+    "metadata":  {
+                     "profile":  "default",
+                     "runtimeMode":  "offline",
+                     "artifacts":  "C:\\Users\\William\\Desktop\\Projects\\Studify_App\\tests\\platform\\artifacts\\20260603_182517",
+                     "eventsRecorded":  0,
+                     "generatedActions":  0,
+                     "recorderSessionId":  "4bfcb2d49eb5d8"
+                 },
+    "actions":  [
+
+                ],
+    "expected":  {
+                     "outcome":  "Manual recording replay flow"
+                 }
+}

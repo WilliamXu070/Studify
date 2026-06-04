@@ -1,0 +1,20 @@
+{
+  "id": "play-song",
+  "description": "Golden flow: a track can start playback.",
+  "metadata": {
+    "goldenFlow": "play-song",
+    "component": "Playback",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "playback.started" },
+    { "type": "screenshot", "name": "playback.started" }
+  ],
+  "expected": {
+    "outcome": "A seeded track starts playback."
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "id": "pause-resume",
+  "description": "Golden flow: playback can pause and resume.",
+  "metadata": {
+    "goldenFlow": "pause-resume",
+    "component": "Playback",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "action": "pause", "name": "playback.pause" },
+    { "assert": "playbackPaused", "name": "playback.paused", "timeoutMs": 15000 },
+    { "action": "resume", "name": "playback.resume" },
+    { "assert": "playbackStarted", "name": "playback.resumed", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "playback.resumed" },
+    { "type": "screenshot", "name": "playback.resumed" }
+  ],
+  "expected": {
+    "outcome": "Playback state transitions through playing, paused, and playing."
+  }
+}

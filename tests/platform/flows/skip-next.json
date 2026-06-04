@@ -1,0 +1,24 @@
+{
+  "id": "skip-next",
+  "description": "Golden flow: next changes track while playback stays active.",
+  "metadata": {
+    "goldenFlow": "skip-next",
+    "component": "Playback",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "type": "capture", "name": "trackBefore", "expression": "window.__studifySemanticRuntime.probe().currentTrack" },
+    { "action": "next", "name": "playback.next" },
+    { "assert": "trackChanged", "name": "track.changed", "before": "{{trackBefore}}", "timeoutMs": 15000 },
+    { "assert": "playbackStarted", "name": "playback.stillStarted", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "playback.next" },
+    { "type": "screenshot", "name": "playback.next" }
+  ],
+  "expected": {
+    "outcome": "Skipping updates current track without stopping playback."
+  }
+}

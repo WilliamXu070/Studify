@@ -1,0 +1,106 @@
+{
+  "playlist_icon": [
+    "[data-spotx-lab-seeded-play='true'][aria-label='Play seeded playlist']",
+    "[data-spotx-lab-seeded-play='true'][aria-label*='Play seeded playlist']",
+    "[data-spotx-lab-seeded-play='true']",
+    "[data-spotx-lab-seeded-playlist='true'] [data-spotx-lab-seeded-play='true']",
+    "[data-spotx-lab-seeded-playlist-host='true'] [data-spotx-lab-seeded-play='true']",
+    "[data-spotx-lab-play-icon='true']",
+    "[data-testid='play-button'][aria-label='Play Kale wll def like']",
+    "[data-testid='play-button'][aria-label^='Play Kale wll def like']",
+    "[data-testid='play-button'][aria-label*='Kale wll def like']",
+    "[data-testid='playlist-play-button']",
+    "[data-testid='play-button']",
+    "[role='row'] [data-testid='play-button']",
+    "button[data-testid='play-button'][aria-label*='Play']",
+    "[data-testid*='playlist'] [data-testid='play-button']",
+    "[data-testid*='playlist'][aria-label*='Play']",
+    "[role='button'][aria-label*='Play playlist']",
+    "[role='button'][aria-label*='Play']",
+    "[aria-label='Play']",
+    "[role='button'][aria-label*='Kale wll def like']",
+    "[role='button'][title*='Kale wll def like']",
+    "[data-testid='rootlist-link']",
+    "[data-testid='rootlist-item']"
+  ],
+  "home_root": [
+    "main",
+    "[role='main']",
+    "[data-testid='main']",
+    "[data-testid='spotify-app']"
+  ],
+  "playlist_list": [
+    "[data-testid='rootlist-link']",
+    "a[data-testid='rootlist-link']",
+    "[data-testid='rootlist-item']",
+    "[href*=\"/playlist/\"]",
+    "[href*=\"open.spotify.com/playlist/\"]",
+    "[href*='playlist']",
+    "a[href][href*='playlist']",
+    "[role='link'][href*='playlist']",
+    "[role='link'][aria-label*='playlist']",
+    "a[data-testid='rootlist-link']",
+    "button[aria-label*='playlist'], [role='button'][aria-label*='playlist']",
+    "[href*=\"/playlist/\"]",
+    "[data-spotx-lab-seeded-playlist='true']",
+    "[data-testid='playlist']",
+    "[data-testid='playlist-row']",
+    "a[href*='playlist']",
+    "[role='row'][aria-label*='playlist'], [role='listitem'][aria-label*='playlist']",
+    "[data-spotx-lab-library='true']"
+  ],
+  "playlist_row": [
+    "[data-spotx-lab-seeded-row='true']",
+    "[data-testid='tracklist-row']",
+    "[role='row'][data-testid='tracklist-row']",
+    "[role='row'][data-spotx-lab-available]",
+    "[role='row'] [data-testid='tracklist-row']"
+  ],
+  "play_control": [
+    "[data-testid='control-button-playpause']",
+    "[data-testid='play-pause-button']",
+    "[aria-label='Play']",
+    "[aria-label='Pause']",
+    "[role='button'][aria-label='Play']",
+    "[role='button'][aria-label='Pause']"
+  ],
+  "next_control": [
+    "[data-testid='control-button-skip-forward']",
+    "[aria-label='Next']",
+    "[title='Next']",
+    "[role='button'][aria-label='Next']"
+  ],
+  "previous_control": [
+    "[data-testid='control-button-skip-back']",
+    "[aria-label='Previous']",
+    "[title='Previous']",
+    "[role='button'][aria-label='Previous']"
+  ],
+  "repeat_control": [
+    "[data-testid='control-button-repeat']",
+    "[aria-label='Enable repeat']",
+    "[aria-label='Enable repeat one']",
+    "[aria-label='Disable repeat']",
+    "[role='button'][aria-label*='Repeat']"
+  ],
+  "queue_hover_target": [
+    "[data-spotx-lab-seeded-row='true'] [data-spotx-lab-play-icon='true']",
+    "[data-testid='tracklist-row'] [role='button']",
+    "[role='row'][data-testid='tracklist-row'] [role='button']",
+    "[role='row'] button"
+  ],
+  "download_probe_button": [
+    "[data-spotx-lab-download='true']",
+    "[data-testid='spotx-lab-download-button']",
+    "[aria-label*='Download']",
+    "[aria-label*='download']",
+    "[title*='Download']"
+  ],
+  "downloaded_indicator": [
+    "[data-spotx-lab-download-state='downloaded']",
+    "[data-spotx-lab-local-download-file]",
+    "[data-spotx-lab-local-download-url]",
+    "[aria-label*='Downloaded']",
+    "[aria-label*='downloaded']"
+  ]
+}

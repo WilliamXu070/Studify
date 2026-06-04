@@ -1,0 +1,16 @@
+{
+  "id": "download-button-calls-backend",
+  "description": "Placeholder for the new bridge download flow; backend adapter currently records locally.",
+  "metadata": {
+    "goldenFlow": "download-button-calls-backend",
+    "component": "StudifyBridge",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "assert": "studifyUiStateOnly", "name": "studify.bridge.loaded", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "studify.bridge.download-placeholder" }
+  ],
+  "expected": {
+    "outcome": "Studify bridge is loaded without legacy patch globals."
+  }
+}

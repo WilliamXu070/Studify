@@ -1,0 +1,22 @@
+{
+  "id": "repeat-one-song",
+  "description": "Golden flow: repeat-one state is reachable during playback.",
+  "metadata": {
+    "goldenFlow": "repeat-one-song",
+    "component": "Repeat",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "action": "toggleRepeat", "name": "repeat.toggle" },
+    { "assert": "repeatOne", "name": "repeat.one", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "repeat.one" },
+    { "type": "screenshot", "name": "repeat.one" }
+  ],
+  "expected": {
+    "outcome": "Repeat-one mode can be activated without breaking playback."
+  }
+}

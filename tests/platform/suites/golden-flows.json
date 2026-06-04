@@ -1,0 +1,113 @@
+{
+  "id": "golden-flows",
+  "name": "Golden playback and cache regression suite",
+  "version": "2.0.0",
+  "requiredFlowIds": [
+    "home-load-check",
+    "online-clean-runtime",
+    "offline-shell-loads",
+    "switch-mode-ui-state-only",
+    "online-playlist-render-check",
+    "offline-no-online-artifacts",
+    "play-song",
+    "pause-resume",
+    "skip-next",
+    "queue-stable",
+    "open-playlist-without-autoplay",
+    "playlist-play-icon-starts-playlist",
+    "repeat-one-song",
+    "cached-playlist-render",
+    "offline-playback-controls",
+    "download-button-does-not-affect-playback"
+  ],
+  "flows": [
+    {
+      "id": "home-load-check",
+      "expectedSuccess": true,
+      "online": false,
+      "note": "First golden check: app starts and home content is visible."
+    },
+    {
+      "id": "online-clean-runtime",
+      "expectedSuccess": true,
+      "online": true,
+      "note": "Online mode must start like base SpotX without Studify runtime/offline helper globals or patch flags."
+    },
+    {
+      "id": "offline-shell-loads",
+      "expectedSuccess": true,
+      "online": false,
+      "note": "Offline mode renders a Studify-owned shell without legacy Spotify patch globals."
+    },
+    {
+      "id": "switch-mode-ui-state-only",
+      "expectedSuccess": true,
+      "online": false,
+      "note": "Studify mode switch only shows/hides Studify-owned UI."
+    },
+    {
+      "id": "online-playlist-render-check",
+      "expectedSuccess": true,
+      "online": true,
+      "note": "Online playlist flow should render track rows and allow playback interaction."
+    },
+    {
+      "id": "offline-no-online-artifacts",
+      "expectedSuccess": true,
+      "online": false,
+      "note": "Offline mode should render seeded UI and hide obvious online-only artifacts."
+    },
+    {
+      "id": "offline-playback-controls",
+      "expectedSuccess": true,
+      "online": false,
+      "note": "Offline playback controls and queue-hover interactions should be usable."
+    },
+    {
+      "id": "play-song",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "pause-resume",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "skip-next",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "queue-stable",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "open-playlist-without-autoplay",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "playlist-play-icon-starts-playlist",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "repeat-one-song",
+      "expectedSuccess": true,
+      "online": false
+    },
+    {
+      "id": "cached-playlist-render",
+      "expectedSuccess": true,
+      "online": true
+    },
+    {
+      "id": "download-button-does-not-affect-playback",
+      "expectedSuccess": false,
+      "online": true,
+      "note": "Current behavior should fail until download workflow is wired and UI updates marker consistently."
+    }
+  ]
+}

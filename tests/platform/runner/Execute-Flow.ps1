@@ -1,0 +1,1067 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$FlowPath,
+    [string]$SelectorMapPath = (Join-Path (Get-Location) 'tests/platform/maps/spotify-selectors.json'),
+    [int]$RemoteDebugPort = 9223,
+    [int]$CdpTimeoutMs = 10000,
+    [Parameter(Mandatory = $true)]
+    [string]$ArtifactsDir
+)
+
+$ErrorActionPreference = 'Stop'
+
+if (-not ([System.Management.Automation.PSTypeName]'SpotXLabCdpClient').Type) {
+    Add-Type -AssemblyName System.Net.Http
+    Add-Type @"
+using System;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+
+public static class SpotXLabCdpClient {
+    public static string Send(string webSocketUrl, string method, string paramsJson, int timeoutMs = 10000) {
+        var start = DateTime.UtcNow;
+        var delayMs = 250;
+        Exception lastError = null;
+
+        while ((DateTime.UtcNow - start).TotalMilliseconds < timeoutMs) {
+            using (var socket = new ClientWebSocket()) {
+                try {
+                    socket.ConnectAsync(new Uri(webSocketUrl), CancellationToken.None).GetAwaiter().GetResult();
+
+                    var payload = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + paramsJson + "}";
+                    var bytes = Encoding.UTF8.GetBytes(payload);
+                    var send = new ArraySegment<byte>(bytes);
+                    socket.SendAsync(send, WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult();
+
+                    var responseBuilder = new StringBuilder();
+                    var commandStart = DateTime.UtcNow;
+                    do {
+                        var buffer = new byte[1024 * 1024];
+                        var segment = new ArraySegment<byte>(buffer);
+                        var receive = socket.ReceiveAsync(segment, CancellationToken.None).GetAwaiter().GetResult();
+                        if (receive.MessageType == WebSocketMessageType.Close) {
+                            return "";
+                        }
+
+                        responseBuilder.Append(Encoding.UTF8.GetString(buffer, 0, receive.Count));
+                        if (receive.EndOfMessage) {
+                            var text = responseBuilder.ToString();
+                            if (text.IndexOf("\"id\":1", StringComparison.OrdinalIgnoreCase) >= 0) {
+                                return text;
+                            }
+                            responseBuilder.Clear();
+                        }
+                    } while ((DateTime.UtcNow - commandStart).TotalMilliseconds < timeoutMs);
+                }
+                catch (Exception ex) {
+                    if (!(ex is WebSocketException || ex is TimeoutException)) {
+                        throw;
+                    }
+
+                    lastError = ex;
+                    if ((DateTime.UtcNow - start).TotalMilliseconds >= timeoutMs) {
+                        break;
+                    }
+
+                    Thread.Sleep(delayMs);
+                    delayMs = Math.Min(delayMs * 2, 1000);
+                }
+            }
+        }
+
+        throw new InvalidOperationException("Unable to connect or read from CDP websocket.", lastError);
+    }
+}
+"@
+}
+
+function Get-CdpTarget {
+    param([int]$Port)
+
+    $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/json/list" -TimeoutSec 5
+    $pageTargets = @($targets | Where-Object {
+        $_.type -eq 'page' -and $_.webSocketDebuggerUrl
+    })
+
+    $target = @($pageTargets | Where-Object {
+        (($_.url -as [string]) -match 'xpui|spotify') -or (($_.title -as [string]) -match 'Spotify')
+    } | Select-Object -First 1)[0]
+
+    if (-not $target) {
+        $target = @($pageTargets | Select-Object -First 1)[0]
+    }
+
+    if (-not $target) {
+        throw "No Spotify DevTools page found on localhost:$Port."
+    }
+
+    return $target.webSocketDebuggerUrl
+}
+
+function Wait-CdpTarget {
+    param([int]$Port, [int]$TimeoutSeconds = 90)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            return Get-CdpTarget -Port $Port
+        }
+        catch {
+            Start-Sleep -Milliseconds 500
+        }
+    } while ((Get-Date) -lt $deadline)
+
+    throw "Timed out waiting for Spotify DevTools on localhost:$Port."
+}
+
+function New-CdpSession {
+    param([string]$WebSocketUrl, [int]$RemoteDebugPort)
+
+    return [pscustomobject]@{
+        WebSocketUrl = $WebSocketUrl
+        RemoteDebugPort = $RemoteDebugPort
+        Hooks = @()
+    }
+}
+
+function Close-CdpSession {
+    param($Session)
+    return
+}
+
+function Invoke-Cdp {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$Method,
+        [Parameter(Mandatory = $true)] [string]$ParamsJson,
+        [int]$TimeoutMs = 10000
+    )
+
+    $maxAttempts = 3
+    $attempt = 0
+
+    while ($true) {
+        $attempt++
+        try {
+            $Session.Hooks += [pscustomobject]@{
+                direction = 'out'
+                method = $Method
+                paramsJson = $ParamsJson
+                at = (Get-Date).ToString('o')
+            }
+
+            $raw = [SpotXLabCdpClient]::Send($Session.WebSocketUrl, $Method, $ParamsJson, $TimeoutMs)
+            if (-not $raw) {
+                throw "CDP timeout waiting for $Method"
+            }
+
+            $Session.Hooks += [pscustomobject]@{
+                direction = 'in'
+                raw = $raw
+                at = (Get-Date).ToString('o')
+            }
+
+            $json = $raw | ConvertFrom-Json
+            if ($json.error) {
+                throw "CDP error for ${Method}: $($json.error.message)"
+            }
+
+            return $json.result
+        }
+        catch {
+            if ($attempt -ge $maxAttempts) {
+                throw
+            }
+
+            $msg = $_.Exception.Message
+            if ($msg -notmatch 'Unable to connect|WebSocket|Timeout' -or -not $Session.RemoteDebugPort) {
+                throw
+            }
+
+            try {
+                $Session.WebSocketUrl = Get-CdpTarget -Port $Session.RemoteDebugPort
+            }
+            catch {
+            }
+
+            Start-Sleep -Milliseconds 350
+        }
+    }
+}
+
+function Convert-StepResult {
+    param($Raw)
+
+    if ($null -eq $Raw) {
+        return $null
+    }
+
+    if ($Raw -is [string]) {
+        try {
+            return $Raw | ConvertFrom-Json -ErrorAction Stop
+        }
+        catch {
+            return $Raw
+        }
+    }
+
+    return $Raw
+}
+
+function Invoke-CdpEvaluate {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$Expression,
+        [int]$TimeoutMs = 10000
+    )
+
+    $params = @{
+        expression  = $Expression
+        returnByValue = $true
+        awaitPromise = $true
+        userGesture  = $true
+    } | ConvertTo-Json -Depth 20 -Compress
+
+    $result = Invoke-Cdp -Session $Session -Method 'Runtime.evaluate' -ParamsJson $params -TimeoutMs $TimeoutMs
+    if ($null -eq $result -or -not $result.PSObject.Properties.Name.Contains('result')) {
+        return $null
+    }
+
+    if ($result.result.objectId) {
+        return $null
+    }
+
+    return $result.result.value
+}
+
+function Save-CdpScreenshot {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$FilePath
+    )
+
+    $params = @{format = 'png'; fromSurface = $true} | ConvertTo-Json -Depth 5 -Compress
+    $result = Invoke-Cdp -Session $Session -Method 'Page.captureScreenshot' -ParamsJson $params -TimeoutMs 15000
+    if ($result -and $result.data) {
+        [System.IO.File]::WriteAllBytes($FilePath, [Convert]::FromBase64String($result.data))
+    }
+}
+
+function Save-CdpSnapshot {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$FilePath
+    )
+
+    $expression = @'
+(() => {
+  const bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
+  const playButtons = Array.from(document.querySelectorAll('button, [role="button"]'));
+  const candidates = Array.from(document.querySelectorAll('[aria-label*="Play"], [data-testid*="play"], [data-testid*="playlist"]'));
+  const active = document.activeElement ? {
+    tag: document.activeElement.tagName,
+    label: document.activeElement.getAttribute('aria-label'),
+    testid: document.activeElement.getAttribute('data-testid')
+  } : null;
+  return {
+    capturedAt: new Date().toISOString(),
+    href: location.href,
+    title: document.title,
+    readyState: document.readyState,
+    playerButtons: playButtons.length,
+    playlistCandidates: candidates.length,
+    activeElement: active,
+    bodyTextPreview: String(bodyText).replace(/\s+/g, ' ').trim().slice(0, 2000)
+  };
+})();
+'@
+
+    $snapshot = Invoke-CdpEvaluate -Session $Session -Expression $expression
+    $snapshot | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $FilePath -Encoding UTF8
+}
+
+function Install-SemanticRuntime {
+    param([Parameter(Mandatory = $true)] $Session)
+
+    $platformRoot = Split-Path -Path $PSScriptRoot -Parent
+    $runtimePath = Join-Path $platformRoot 'core\semantic-runtime.js'
+    $registryPath = Join-Path $platformRoot 'core\spotify-component-registry.json'
+    if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
+        throw "Semantic runtime not found: $runtimePath"
+    }
+    if (-not (Test-Path -LiteralPath $registryPath -PathType Leaf)) {
+        throw "Component registry not found: $registryPath"
+    }
+
+    $registrySource = Get-Content -LiteralPath $registryPath -Raw -Encoding UTF8
+    $registryJson = $registrySource | ConvertFrom-Json
+    $registryPayload = $registryJson | ConvertTo-Json -Depth 40 -Compress
+    $registryExpression = "window.__studifyComponentRegistry = $registryPayload; ({ success: true, registryVersion: window.__studifyComponentRegistry.version });"
+    Invoke-CdpEvaluate -Session $Session -Expression $registryExpression -TimeoutMs 10000 | Out-Null
+
+    $runtimeSource = Get-Content -LiteralPath $runtimePath -Raw -Encoding UTF8
+    $installed = Invoke-CdpEvaluate -Session $Session -Expression $runtimeSource -TimeoutMs 15000
+    $result = Convert-StepResult -Raw $installed
+    if (-not $result -or $result.success -ne $true) {
+        throw "Failed to install semantic runtime: $installed"
+    }
+    return $result
+}
+
+function Get-StepPayload {
+    param(
+        [Parameter(Mandatory = $true)] $Step,
+        [Parameter(Mandatory = $true)] [hashtable]$FlowState
+    )
+
+    $payload = [ordered]@{}
+    foreach ($property in $Step.PSObject.Properties) {
+        if (@('type', 'action', 'assert', 'name', 'timeoutMs', 'intervalMs') -contains $property.Name) {
+            continue
+        }
+
+        $value = $property.Value
+        if ($value -is [string]) {
+            $match = [regex]::Match($value, '^\{\{([^}]+)\}\}$')
+            if ($match.Success -and $FlowState.ContainsKey($match.Groups[1].Value)) {
+                $value = $FlowState[$match.Groups[1].Value]
+            }
+        }
+
+        $payload[$property.Name] = $value
+    }
+
+    return $payload
+}
+
+function Invoke-SemanticAction {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$ActionName,
+        [hashtable]$Payload = @{}
+    )
+
+    $actionJson = $ActionName | ConvertTo-Json -Compress
+    $payloadJson = $Payload | ConvertTo-Json -Depth 20 -Compress
+    $expression = @"
+(() => {
+  if (!window.__studifySemanticRuntime) {
+    return JSON.stringify({ success: false, reason: 'Semantic runtime is not installed' });
+  }
+  return JSON.stringify(window.__studifySemanticRuntime.action($actionJson, $payloadJson));
+})();
+"@
+    $raw = Invoke-CdpEvaluate -Session $Session -Expression $expression -TimeoutMs 10000
+    return Convert-StepResult -Raw $raw
+}
+
+function Invoke-SemanticAssert {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$AssertName,
+        [hashtable]$Payload = @{},
+        [int]$TimeoutMs = 10000,
+        [int]$IntervalMs = 250
+    )
+
+    $assertJson = $AssertName | ConvertTo-Json -Compress
+    $payloadJson = $Payload | ConvertTo-Json -Depth 20 -Compress
+    $expression = @"
+(() => {
+  if (!window.__studifySemanticRuntime) {
+    return JSON.stringify({ pass: false, assertion: $assertJson, expected: 'Semantic runtime is not installed' });
+  }
+  return JSON.stringify(window.__studifySemanticRuntime.assert($assertJson, $payloadJson));
+})();
+"@
+
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    do {
+        $raw = Invoke-CdpEvaluate -Session $Session -Expression $expression -TimeoutMs ([Math]::Max(2000, [int]($TimeoutMs * 0.2)))
+        $state = Convert-StepResult -Raw $raw
+        $passed = $false
+        if (($null -ne $state) -and ($state.PSObject.Properties.Name -contains 'pass')) {
+            $passed = [System.Convert]::ToBoolean($state.pass)
+        }
+        if ($passed) {
+            return $state
+        }
+        Start-Sleep -Milliseconds $IntervalMs
+    } while ((Get-Date) -lt $deadline)
+
+    if ($state) {
+        $state | Add-Member -NotePropertyName timeout -NotePropertyValue "Condition timeout after ${TimeoutMs}ms" -Force
+        return $state
+    }
+    return @{ pass = $false; assertion = $AssertName; expected = "Condition timeout after ${TimeoutMs}ms" }
+}
+
+function Add-FlowStepResult {
+    param(
+        [Parameter(Mandatory = $true)] $Summary,
+        [Parameter(Mandatory = $true)] [string]$Type,
+        [Parameter(Mandatory = $true)] $Result
+    )
+
+    $Summary.steps += [ordered]@{
+        type = $Type
+        status = 'ok'
+        name = $Type
+        result = $Result
+    }
+}
+
+function Wait-FlowRuntimeReady {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [string]$RuntimeMode
+    )
+
+    $runtimeMode = if ($RuntimeMode) { [string]$RuntimeMode } else { 'unknown' }
+    $condition = @'
+Boolean(typeof document !== 'undefined' && document.body)
+'@
+
+    $state = Invoke-FlowCondition -Session $Session -Condition $condition -TimeoutMs 20000 -IntervalMs 300 -FlowState @{}
+    if (-not $state -or -not $state.pass) {
+        throw "Flow preflight timeout waiting for app readiness. Runtime mode: $runtimeMode. Condition: $condition"
+    }
+}
+
+function Get-SelectorCandidates {
+    param($Step, [Parameter(Mandatory = $true)] $SelectorMap)
+
+    if ($Step.PSObject.Properties.Name -contains 'selector' -and $Step.selector) {
+        return @([string]$Step.selector)
+    }
+
+    if ($Step.PSObject.Properties.Name -contains 'selectors' -and $Step.selectors) {
+        if ($Step.selectors -is [array]) {
+            return @($Step.selectors | ForEach-Object { [string]$_ })
+        }
+        return @([string]$Step.selectors)
+    }
+
+    if ($Step.PSObject.Properties.Name -contains 'selectorKey' -and $Step.selectorKey) {
+        $key = [string]$Step.selectorKey
+        if (-not $SelectorMap.PSObject.Properties.Name -contains $key) {
+            throw "Flow step requires selectorKey mapped in spotify-selectors.json: $key"
+        }
+        return @($SelectorMap.$key)
+    }
+
+    return @()
+}
+
+function Resolve-FlowExpression {
+    param(
+        [Parameter(Mandatory = $true)] [string]$Expression,
+        [Parameter(Mandatory = $true)] [hashtable]$Values
+    )
+
+    $rendered = $Expression
+    foreach ($key in $Values.Keys) {
+        $placeholder = "{{" + $key + "}}"
+        if ($rendered.Contains($placeholder)) {
+            $replacement = if ($Values[$key] -ne $null) {
+                $Values[$key] | ConvertTo-Json -Depth 20 -Compress
+            }
+            else {
+                'null'
+            }
+            $rendered = $rendered.Replace($placeholder, $replacement)
+        }
+    }
+    return $rendered
+}
+
+function Invoke-ElementAction {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string[]]$Selectors,
+        [Parameter(Mandatory = $true)] [string]$Action,
+        [string]$PlaylistName,
+        [string]$Text,
+        [int]$Index = -1
+    )
+
+    $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
+    $playlistNameJson = if ($PlaylistName) { $PlaylistName | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
+    $textJson = if ($Text) { $Text | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
+    $indexJson = [string]$Index
+    $escapedAction = $Action.Replace("'", "\\'")
+
+    $expression = @"
+(() => {
+  const selectors = $selectorsJson;
+  const playlistName = $playlistNameJson;
+  const textNeedle = $textJson;
+  const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : -1;
+  const action = '$escapedAction';
+
+  const playlistNeedles = [];
+  if (playlistName) {
+    playlistNeedles.push(String(playlistName).trim().toLowerCase());
+  }
+
+  const fallbackSelectors = [
+    '[role=\"listitem\"]',
+    '[role=\"row\"]',
+    '[role=\"button\"]',
+    '[role=\"link\"]',
+    'a',
+    'button',
+    '[data-testid]',
+    '[data-spotx-lab-seeded-playlist]',
+    '[data-spotx-lab-seeded-row]',
+    '[data-spotx-lab-seeded-playlist-host]'
+  ];
+
+  const visible = (node) => {
+    if (!node || !node.getBoundingClientRect) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+    if (style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) return false;
+    return true;
+  };
+
+  const norm = (value) => String(value || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+
+  const scoreNode = (node) => {
+    if (!playlistNeedles.length) return 0;
+    const aria = norm(node.getAttribute ? node.getAttribute('aria-label') : '');
+    const title = norm(node.getAttribute ? node.getAttribute('title') : '');
+    const text = norm((node.textContent || '') || '');
+    const testid = norm(node.getAttribute ? node.getAttribute('data-testid') : '');
+    const href = norm(node.getAttribute ? node.getAttribute('href') : '');
+    let best = 0;
+    for (const needle of playlistNeedles) {
+      const withPlay = ('play ' + needle);
+      if (aria === withPlay || title === withPlay || text === withPlay) return 3;
+      if (aria === needle || title === needle || text === needle || testid === needle || href === needle) return 2;
+      if (aria.includes(withPlay) || title.includes(withPlay) || text.includes(withPlay)) best = Math.max(best, 3);
+      if (aria.includes(needle) || title.includes(needle) || text.includes(needle) || testid.includes(needle) || href.includes(needle)) {
+        best = Math.max(best, 2);
+      }
+    }
+    return best;
+  };
+
+  let candidates = [];
+  const seen = new Set();
+  for (const selector of selectors) {
+    let nodes = [];
+    try {
+      nodes = Array.from(document.querySelectorAll(selector));
+    }
+    catch (error) {
+      continue;
+    }
+
+    for (const node of nodes) {
+      if (!node || !node.isConnected || seen.has(node) || !visible(node)) continue;
+      seen.add(node);
+      candidates.push({
+        selector,
+        tag: node.tagName,
+        testid: node.getAttribute ? node.getAttribute('data-testid') : null,
+        aria: node.getAttribute ? node.getAttribute('aria-label') : null,
+        title: node.getAttribute ? node.getAttribute('title') : null,
+        text: (node.textContent || '').trim().slice(0, 220),
+        score: scoreNode(node),
+        node
+      });
+    }
+  }
+
+  const addFallbackCandidates = (scopedSelectors) => {
+    const fallbackNeedles = [];
+    if (playlistName) {
+      fallbackNeedles.push(norm(playlistName));
+    }
+    if (textNeedle) {
+      fallbackNeedles.push(norm(textNeedle));
+    }
+
+    for (const selector of scopedSelectors) {
+      let nodes = [];
+      try {
+        nodes = Array.from(document.querySelectorAll(selector));
+      }
+      catch (error) {
+        continue;
+      }
+
+      for (const node of nodes) {
+        if (!node || !node.isConnected || seen.has(node) || !visible(node)) {
+          continue;
+        }
+        const aria = norm(node.getAttribute ? node.getAttribute('aria-label') : '');
+        const title = norm(node.getAttribute ? node.getAttribute('title') : '');
+        const text = norm((node.textContent || '').trim());
+        const testid = norm(node.getAttribute ? node.getAttribute('data-testid') : '');
+        const href = norm(node.getAttribute ? node.getAttribute('href') : '');
+    const combined = (aria + ' ' + title + ' ' + text + ' ' + testid + ' ' + href);
+        let score = 0;
+
+        if (!fallbackNeedles.length) {
+          score = 1;
+        }
+        else {
+          for (const needle of fallbackNeedles) {
+            if (!needle) {
+              continue;
+            }
+            if (combined === ('play ' + needle)) {
+              score = Math.max(score, 4);
+            }
+            if (combined === needle) {
+              score = Math.max(score, 3);
+            }
+            if (combined.indexOf(('play ' + needle)) >= 0) {
+              score = Math.max(score, 3);
+            }
+            if (combined.indexOf(needle) >= 0) {
+              score = Math.max(score, 2);
+            }
+          }
+        }
+
+        if (selector === 'a' || selector === 'button' || selector === '[role=\"button\"]') {
+          if (playlistNeedles.length === 0) {
+            score += 1;
+          }
+        }
+
+        seen.add(node);
+        candidates.push({
+          selector: selector,
+          tag: node.tagName,
+          testid: testid ? node.getAttribute('data-testid') : null,
+          aria: node.getAttribute ? node.getAttribute('aria-label') : null,
+          title: node.getAttribute ? node.getAttribute('title') : null,
+          text: (node.textContent || '').trim().slice(0, 220),
+          node: node,
+          score: Math.max(score, scoreNode(node))
+        });
+      }
+    }
+  };
+
+  if ((!candidates || !candidates.length) || requestedIndex >= 0 || playlistName || textNeedle) {
+    const wanted = norm(playlistName || textNeedle);
+    const wantPlay = wanted.indexOf('play') === 0 ? wanted : ('play ' + wanted);
+    const shouldAddPlaylistFallback = candidates.length === 0 || playlistName || textNeedle || requestedIndex >= 0;
+    if (shouldAddPlaylistFallback) {
+      const fallbackWanted = wanted;
+      const fallbackOrder = [
+        '[aria-label*="' + fallbackWanted + '"]',
+        '[title*="' + fallbackWanted + '"]',
+        '[data-testid]',
+        'a[href]',
+        '[data-spotx-lab-seeded-playlist]',
+        '[data-spotx-lab-seeded-row]'
+      ];
+
+      addFallbackCandidates(fallbackOrder);
+      addFallbackCandidates(fallbackSelectors);
+      if (fallbackWanted) {
+        for (const s of fallbackSelectors.slice()) {
+          if (s === '[role=\"button\"]' || s === '[role=\"link\"]') {
+            continue;
+          }
+          addFallbackCandidates([s]);
+        }
+      }
+      if (candidates.length > 0 && wanted) {
+        const byText = candidates.filter((item) => String(item.text).toLowerCase().indexOf(wanted) >= 0 || String(item.aria).toLowerCase().indexOf(wanted) >= 0 || String(item.title).toLowerCase().indexOf(wanted) >= 0 || String(item.testid).toLowerCase().indexOf(wanted) >= 0);
+        if (byText.length) {
+          candidates = byText;
+        }
+        const byWordBoundary = candidates.filter((item) => {
+          const t = (' ' + String(item.text).toLowerCase() + ' ');
+          return t.indexOf((' ' + wanted + ' ')) >= 0;
+        });
+        if (byWordBoundary.length) {
+          candidates = byWordBoundary;
+        }
+      }
+    }
+  }
+
+  if (!candidates || !candidates.length) {
+    return JSON.stringify({ success: false, reason: 'No matching elements found', tried: selectors, fallbackAttempted: true });
+  }
+
+  let filtered = candidates.slice();
+
+  if (textNeedle) {
+    const wanted = norm(textNeedle);
+    const byText = filtered.filter((item) => {
+      return norm(item.text).indexOf(wanted) >= 0 || norm(item.aria).indexOf(wanted) >= 0 || norm(item.title).indexOf(wanted) >= 0;
+    });
+    if (byText.length) {
+      filtered = byText;
+    }
+  }
+
+  if (playlistNeedles.length) {
+    const byScore = filtered.filter((entry) => Number(entry.score) > 0).sort((a, b) => b.score - a.score);
+    if (byScore.length) {
+      filtered = byScore;
+    }
+    else {
+      return JSON.stringify({ success: false, reason: 'No elements matched requested playlist criteria', wanted: playlistNeedles, tried: filtered.length });
+    }
+  }
+
+  if (requestedIndex >= 0) {
+    if (requestedIndex >= filtered.length) {
+      return JSON.stringify({ success: false, reason: ('Requested index ' + requestedIndex + ' is out of range'), tried: filtered.length });
+    }
+    filtered = [filtered[requestedIndex]];
+  } else if (filtered.length > 1) {
+    filtered = [filtered[0]];
+  }
+
+  const target = filtered[0];
+  if (!target || !target.node) {
+    return JSON.stringify({ success: false, reason: 'Candidate node could not be resolved', tried: filtered.length });
+  }
+
+  try {
+    const element = target.node;
+    if (!element.isConnected) {
+      return JSON.stringify({ success: false, reason: 'Target element is detached', selector: target.selector, tag: target.tag, testid: target.testid });
+    }
+
+    element.scrollIntoView({ block: 'center', inline: 'center' });
+    element.focus();
+
+    if (action === 'hover') {
+      const rect = element.getBoundingClientRect();
+      const x = rect.width > 0 ? Math.max(1, rect.left + rect.width / 2) : 0;
+      const y = rect.height > 0 ? Math.max(1, rect.top + rect.height / 2) : 0;
+      const move = new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      const enter = new MouseEvent('mouseenter', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      const over = new MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      element.dispatchEvent(move);
+      element.dispatchEvent(enter);
+      element.dispatchEvent(over);
+      return JSON.stringify({ success: true, action: 'hover', usedSelector: target.selector, tag: target.tag, testid: target.testid, aria: target.aria });
+    }
+
+    if (action === 'click') {
+      element.click();
+      return JSON.stringify({ success: true, action: 'click', usedSelector: target.selector, tag: target.tag, testid: target.testid, aria: target.aria, title: target.title });
+    }
+
+    return JSON.stringify({ success: false, reason: ('Unsupported action: ' + action) });
+  }
+  catch (error) {
+    return JSON.stringify({ success: false, reason: String(error), usedSelector: target.selector, action: action });
+  }
+})();
+"@
+
+    $raw = Invoke-CdpEvaluate -Session $Session -Expression $expression
+    return Convert-StepResult -Raw $raw
+}
+
+function Invoke-FlowCondition {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$Condition,
+        [int]$TimeoutMs = 10000,
+        [int]$IntervalMs = 250,
+        [hashtable]$FlowState = @{}
+    )
+
+    $conditionJson = Resolve-FlowExpression -Expression $Condition -Values $FlowState | ConvertTo-Json -Depth 20 -Compress
+    $expression = @"
+(() => {
+  const source = $conditionJson;
+  try {
+    const fn = new Function('return (' + source + ')');
+    const value = fn();
+    return JSON.stringify({ pass: Boolean(value), value: value });
+  }
+  catch (error) {
+    return JSON.stringify({ pass: false, error: String(error && error.message || error), value: false });
+  }
+})();
+"@
+
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    do {
+        $raw = Invoke-CdpEvaluate -Session $Session -Expression $expression -TimeoutMs ([Math]::Max(2000, [int]($TimeoutMs * 0.2)))
+        $state = Convert-StepResult -Raw $raw
+        $passed = $false
+        if (($null -ne $state) -and ($state.PSObject.Properties.Name -contains 'pass')) {
+            $passed = [System.Convert]::ToBoolean($state.pass)
+        }
+        if ($passed) {
+            return $state
+        }
+        if ($state -and $state.error -and $state.error -notlike 'ReferenceError:*') {
+            return $state
+        }
+        Start-Sleep -Milliseconds $IntervalMs
+    } while ((Get-Date) -lt $deadline)
+
+    return @{ pass = $false; value = $false; error = "Condition timeout after ${TimeoutMs}ms" }
+}
+
+if (-not (Test-Path -LiteralPath $FlowPath -PathType Leaf)) {
+    throw "Flow file not found: $FlowPath"
+}
+
+if (-not (Test-Path -LiteralPath $SelectorMapPath -PathType Leaf)) {
+    throw "Selector map file not found: $SelectorMapPath"
+}
+
+if (-not (Test-Path -LiteralPath $ArtifactsDir -PathType Container)) {
+    New-Item -ItemType Directory -Path $ArtifactsDir -Force | Out-Null
+}
+
+$flow = Get-Content -LiteralPath $FlowPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$selectorMap = Get-Content -LiteralPath $SelectorMapPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$webSocketUrl = Wait-CdpTarget -Port $RemoteDebugPort -TimeoutSeconds 90
+
+$session = New-CdpSession -WebSocketUrl $webSocketUrl -RemoteDebugPort $RemoteDebugPort
+$flowState = @{}
+$summary = [ordered]@{
+    flowId = $flow.id
+    startedAt = (Get-Date).ToString('o')
+    status = 'running'
+    steps = @()
+}
+
+try {
+    Invoke-Cdp -Session $session -Method 'Runtime.enable' -ParamsJson '{}' | Out-Null
+    Invoke-Cdp -Session $session -Method 'Network.enable' -ParamsJson '{}' | Out-Null
+    Invoke-Cdp -Session $session -Method 'Log.enable' -ParamsJson '{}' | Out-Null
+    Invoke-Cdp -Session $session -Method 'Page.enable' -ParamsJson '{}' | Out-Null
+    $semanticInstall = Install-SemanticRuntime -Session $session
+
+    $summary.preflightRuntimeMode = if ($flow.metadata -and $flow.metadata.runtimeMode) { [string]$flow.metadata.runtimeMode } else { 'unknown' }
+    if ($flow.metadata -and $flow.metadata.runtimeMode) {
+        Wait-FlowRuntimeReady -Session $session -RuntimeMode $summary.preflightRuntimeMode
+    }
+    else {
+        Wait-FlowRuntimeReady -Session $session -RuntimeMode 'unknown'
+    }
+
+    Add-FlowStepResult -Summary $summary -Type 'runtime-readiness' -Result @{ status = 'ok' }
+    Add-FlowStepResult -Summary $summary -Type 'semantic-runtime' -Result $semanticInstall
+
+    $flowStartScreenshot = Join-Path $ArtifactsDir 'flow-start-screenshot.png'
+    $flowStartSnapshot = Join-Path $ArtifactsDir 'flow-start-snapshot.json'
+    Save-CdpScreenshot -Session $session -FilePath $flowStartScreenshot
+    Save-CdpSnapshot -Session $session -FilePath $flowStartSnapshot
+    Add-FlowStepResult -Summary $summary -Type 'screenshot-flow-start' -Result @{ file = $flowStartScreenshot }
+    Add-FlowStepResult -Summary $summary -Type 'snapshot-flow-start' -Result @{ file = $flowStartSnapshot }
+
+    $stepIndex = 0
+    $actionCount = @($flow.actions).Count
+    foreach ($step in @($flow.actions)) {
+        $stepIndex++
+        $stepType = if ($step.PSObject.Properties.Name -contains 'type' -and $step.type) {
+            [string]$step.type
+        }
+        elseif ($step.PSObject.Properties.Name -contains 'action' -and $step.action) {
+            'semanticAction'
+        }
+        elseif ($step.PSObject.Properties.Name -contains 'assert' -and $step.assert) {
+            'semanticAssert'
+        }
+        else {
+            throw "Flow step requires either 'type', 'action', or 'assert'."
+        }
+
+        $stepResult = [ordered]@{
+            type = $stepType
+            status = 'ok'
+            name = if ($step.PSObject.Properties.Name -contains 'name') { [string]$step.name } else { [string]$stepIndex }
+        }
+
+        switch ($stepType) {
+            'semanticAction' {
+                Install-SemanticRuntime -Session $session | Out-Null
+                $actionName = [string]$step.action
+                $payload = Get-StepPayload -Step $step -FlowState $flowState
+                $result = Invoke-SemanticAction -Session $session -ActionName $actionName -Payload $payload
+                $stepResult.result = $result
+                if (-not $result -or $result.success -ne $true) {
+                    $stepResult.status = 'fail'
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Semantic action failed: $actionName. $details"
+                }
+            }
+            'semanticAssert' {
+                Install-SemanticRuntime -Session $session | Out-Null
+                $assertName = [string]$step.assert
+                $payload = Get-StepPayload -Step $step -FlowState $flowState
+                $timeoutMs = if ($step.PSObject.Properties.Name -contains 'timeoutMs') { [int]$step.timeoutMs } else { 10000 }
+                $intervalMs = if ($step.PSObject.Properties.Name -contains 'intervalMs') { [int]$step.intervalMs } else { 250 }
+                $result = Invoke-SemanticAssert -Session $session -AssertName $assertName -Payload $payload -TimeoutMs $timeoutMs -IntervalMs $intervalMs
+                $stepResult.result = $result
+                if (-not $result -or $result.pass -ne $true) {
+                    $stepResult.status = 'fail'
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Semantic assert failed: $assertName. $details"
+                }
+            }
+            'screenshot' {
+                $label = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { [string]$stepIndex }
+                $file = Join-Path $ArtifactsDir ("screenshot-{0}.png" -f $label)
+                Save-CdpScreenshot -Session $session -FilePath $file
+                $stepResult.output = $file
+            }
+            'snapshot' {
+                $label = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { [string]$stepIndex }
+                $file = Join-Path $ArtifactsDir ("snapshot-{0}.json" -f $label)
+                Save-CdpSnapshot -Session $session -FilePath $file
+                $stepResult.output = $file
+            }
+            'click' {
+                $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+                if (-not $selectors -or -not $selectors.Count) {
+                    throw "Flow step requires selector list selector/selectorKey in spotify-selectors.json."
+                }
+                $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+                $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+                $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
+                $result = Invoke-ElementAction -Session $session -Selectors $selectors -Action 'click' -PlaylistName $playlistName -Text $text -Index $index
+                if (-not $result -or -not $result.success) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result = $result
+                    if ($result) {
+                        $details = try {
+                            $result | ConvertTo-Json -Depth 20 -Compress
+                        } catch {
+                            [string]$result
+                        }
+                        throw "Click action failed: $details"
+                    }
+                    throw 'Click action failed: no result from runtime evaluation'
+                }
+                $stepResult.result = $result
+            }
+            'hover' {
+                $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+                if (-not $selectors -or -not $selectors.Count) {
+                    throw "Hover step requires selector list selector/selectorKey in spotify-selectors.json."
+                }
+                $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+                $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+                $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
+                $result = Invoke-ElementAction -Session $session -Selectors $selectors -Action 'hover' -PlaylistName $playlistName -Text $text -Index $index
+                if (-not $result -or -not $result.success) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result = $result
+                    throw "Hover action failed: $($result.reason)"
+                }
+                $stepResult.result = $result
+                Start-Sleep -Milliseconds 500
+            }
+            'assert' {
+                $condition = if ($step.PSObject.Properties.Name -contains 'condition') { [string]$step.condition } else { '' }
+                if (-not $condition) {
+                    throw "Assert step requires 'condition' field."
+                }
+                $timeoutMs = if ($step.PSObject.Properties.Name -contains 'timeoutMs') { [int]$step.timeoutMs } else { 10000 }
+                $intervalMs = if ($step.PSObject.Properties.Name -contains 'intervalMs') { [int]$step.intervalMs } else { 250 }
+                $state = Invoke-FlowCondition -Session $session -Condition $condition -TimeoutMs $timeoutMs -IntervalMs $intervalMs -FlowState $flowState
+                $stepResult.result = $state
+                if (-not $state -or -not $state.pass) {
+                    $stepResult.status = 'fail'
+                    throw "Assert failed: $condition. $(if($state.error){$state.error}else{'condition was false'})"
+                }
+            }
+            'waitFor' {
+                $condition = if ($step.PSObject.Properties.Name -contains 'condition') { [string]$step.condition } else { '' }
+                if (-not $condition) {
+                    throw "waitFor step requires 'condition' field."
+                }
+                $timeoutMs = if ($step.PSObject.Properties.Name -contains 'timeoutMs') { [int]$step.timeoutMs } else { 10000 }
+                $intervalMs = if ($step.PSObject.Properties.Name -contains 'intervalMs') { [int]$step.intervalMs } else { 250 }
+                $state = Invoke-FlowCondition -Session $session -Condition $condition -TimeoutMs $timeoutMs -IntervalMs $intervalMs -FlowState $flowState
+                $stepResult.result = $state
+                if (-not $state -or -not $state.pass) {
+                    $stepResult.status = 'fail'
+                    throw "waitFor timed out: $condition. $(if($state.error){$state.error}else{'condition was false'})"
+                }
+            }
+            'capture' {
+                $name = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { "capture-$stepIndex" }
+                $expression = if ($step.PSObject.Properties.Name -contains 'expression' -and $step.expression) { [string]$step.expression } else { '' }
+                if (-not $expression) {
+                    throw "Capture step requires an expression."
+                }
+                $expression = Resolve-FlowExpression -Expression $expression -Values $flowState
+                $captured = Invoke-CdpEvaluate -Session $session -Expression $expression -TimeoutMs 8000
+                $flowState[$name] = $captured
+                $stepResult.result = [ordered]@{
+                    capturedAs = $name
+                    value = $captured
+                }
+            }
+            'wait' {
+                $delay = if ($step.PSObject.Properties.Name -contains 'milliseconds') { [int]$step.milliseconds } else { 1000 }
+                $effectiveDelay = if ($delay -lt 15000) { 15000 } else { $delay }
+                Start-Sleep -Milliseconds $effectiveDelay
+                $stepResult.durationMs = $delay
+                $stepResult.paddedTo15s = $effectiveDelay
+            }
+            default {
+                throw "Unknown action type: $($step.type)"
+            }
+        }
+
+        if ($stepIndex -lt $actionCount) {
+            Start-Sleep -Milliseconds 15000
+        }
+
+        $summary.steps += $stepResult
+    }
+
+    $flowEndScreenshot = Join-Path $ArtifactsDir 'flow-end-screenshot.png'
+    $flowEndSnapshot = Join-Path $ArtifactsDir 'flow-end-snapshot.json'
+    Save-CdpScreenshot -Session $session -FilePath $flowEndScreenshot
+    Save-CdpSnapshot -Session $session -FilePath $flowEndSnapshot
+    Add-FlowStepResult -Summary $summary -Type 'screenshot-flow-end' -Result @{ file = $flowEndScreenshot }
+    Add-FlowStepResult -Summary $summary -Type 'snapshot-flow-end' -Result @{ file = $flowEndSnapshot }
+
+    $summary.status = 'passed'
+    $summary.completedAt = (Get-Date).ToString('o')
+}
+catch {
+    $summary.status = 'failed'
+    $summary.error = $_.ToString()
+    $summary.completedAt = (Get-Date).ToString('o')
+    throw
+}
+finally {
+    $hookFile = Join-Path $ArtifactsDir 'hooks.jsonl'
+    $session.Hooks | ForEach-Object {
+        $json = $_ | ConvertTo-Json -Depth 20 -Compress
+        Add-Content -LiteralPath $hookFile -Value $json -Encoding UTF8
+    }
+
+    $summaryFile = Join-Path $ArtifactsDir 'flow-summary.json'
+    $summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryFile -Encoding UTF8
+    Close-CdpSession -Session $session
+}
+
+$summary

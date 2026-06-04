@@ -1,0 +1,24 @@
+{
+  "id": "download-button-does-not-affect-playback",
+  "description": "Golden flow: download action does not affect active playback.",
+  "metadata": {
+    "goldenFlow": "download-button-does-not-affect-playback",
+    "component": "Download",
+    "runtimeMode": "online"
+  },
+  "actions": [
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "type": "capture", "name": "trackBeforeDownload", "expression": "window.__studifySemanticRuntime.probe().currentTrack" },
+    { "action": "triggerDownload", "name": "download.trigger" },
+    { "assert": "downloadDidNotAffectPlayback", "name": "download.playbackStable", "beforeTrack": "{{trackBeforeDownload}}", "timeoutMs": 15000 },
+    { "assert": "downloadCompleted", "name": "download.completed", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "download.probe" },
+    { "type": "screenshot", "name": "download.probe" }
+  ],
+  "expected": {
+    "outcome": "Download action preserves current playback and creates a downloaded marker."
+  }
+}

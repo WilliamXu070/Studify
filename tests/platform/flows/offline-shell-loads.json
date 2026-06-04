@@ -1,0 +1,18 @@
+{
+  "id": "offline-shell-loads",
+  "description": "Studify offline mode renders a Studify-owned shell without legacy Spotify patch globals.",
+  "metadata": {
+    "goldenFlow": "offline-shell-loads",
+    "component": "StudifyOfflineShell",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "assert": "offlineShellVisible", "name": "offline.shell.visible", "timeoutMs": 15000 },
+    { "assert": "studifyUiStateOnly", "name": "offline.shell.no-legacy-patches", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "offline.shell.visible" },
+    { "type": "screenshot", "name": "offline.shell.visible" }
+  ],
+  "expected": {
+    "outcome": "Offline mode is rendered by Studify-owned DOM only."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "switch-mode-ui-state-only",
+  "description": "Studify mode switch hides/shows only the Studify shell without legacy Spotify patch globals.",
+  "metadata": {
+    "goldenFlow": "switch-mode-ui-state-only",
+    "component": "StudifyModeSwitch",
+    "runtimeMode": "offline"
+  },
+  "actions": [
+    { "assert": "offlineShellVisible", "name": "offline.shell.initial", "timeoutMs": 15000 },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.online" },
+    { "assert": "studifyModeOnlineOnly", "name": "studify.mode.online-shell-hidden", "timeoutMs": 15000 },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.offline" },
+    { "assert": "offlineShellVisible", "name": "studify.mode.offline-shell-visible", "timeoutMs": 15000 },
+    { "assert": "studifyUiStateOnly", "name": "studify.mode.no-legacy-patches", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "studify.mode.switch" },
+    { "type": "screenshot", "name": "studify.mode.switch" }
+  ],
+  "expected": {
+    "outcome": "Mode switching only changes Studify-owned UI state."
+  }
+}

@@ -1,0 +1,58 @@
+﻿{
+    "id":  "recorded-20260603_182448",
+    "description":  "Manual UI recording",
+    "generatedAt":  "2026-06-03T18:25:07.7714148-04:00",
+    "metadata":  {
+                     "profile":  "default",
+                     "runtimeMode":  "offline",
+                     "artifacts":  "C:\\Users\\William\\Desktop\\Projects\\Studify_App\\tests\\platform\\artifacts\\20260603_182448",
+                     "eventsRecorded":  5,
+                     "generatedActions":  8,
+                     "recorderSessionId":  "4be6048f0b7e3"
+                 },
+    "actions":  [
+                    {
+                        "type":  "click",
+                        "name":  "click-1",
+                        "selector":  "[role=\"button\"]"
+                    },
+                    {
+                        "type":  "wait",
+                        "milliseconds":  1032,
+                        "name":  "wait-before-click-2"
+                    },
+                    {
+                        "type":  "click",
+                        "name":  "click girl in red",
+                        "selector":  "div"
+                    },
+                    {
+                        "type":  "wait",
+                        "milliseconds":  1715,
+                        "name":  "wait-before-click-3"
+                    },
+                    {
+                        "type":  "click",
+                        "name":  "click 135Change progress231",
+                        "selector":  ".KfxBdL0Zay0br7dCfxbV"
+                    },
+                    {
+                        "type":  "click",
+                        "name":  "click summer depressiongirl in redsummer depressiongirl in red211Change progress231Change volume",
+                        "selector":  ".DLwH4stkW06ZbHFstpq0"
+                    },
+                    {
+                        "type":  "wait",
+                        "milliseconds":  2000,
+                        "name":  "wait-before-click-5"
+                    },
+                    {
+                        "type":  "click",
+                        "name":  "click-5",
+                        "selector":  "[aria-label=\"Disable Shuffle for Kale wll def like\"]"
+                    }
+                ],
+    "expected":  {
+                     "outcome":  "Manual recording replay flow"
+                 }
+}
