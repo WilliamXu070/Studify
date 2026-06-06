@@ -1,0 +1,54 @@
+{
+  "id": "studify-offline-sidebar-play-icon-ownership",
+  "description": "Legacy diagnostic: start online, switch offline, click the left-sidebar playlist play icon, and prove the old broken behavior where Spotify owned that action.",
+  "metadata": {
+    "component": "StudifyOfflineSidebar",
+    "runtimeMode": "online",
+    "testType": "offline-sidebar-play-icon-ownership-legacy-diagnostic"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "before-sidebar-play-icon-click"
+    },
+    {
+      "name": "click Kale sidebar play icon",
+      "action": "studifyClickSidebarPlaylistPlayIcon",
+      "playlist": "Kale wll def like"
+    },
+    {
+      "name": "sidebar play icon is currently Spotify-owned",
+      "assert": "studifyOfflineSidebarPlayIconOwnedBySpotify",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "after-sidebar-play-icon-click"
+    }
+  ],
+  "expected": {
+    "outcome": "Legacy diagnostic only. The passing fixed behavior is covered by studify-offline-sidebar-play-icon-studify-owned."
+  }
+}

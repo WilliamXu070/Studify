@@ -1,0 +1,92 @@
+{
+  "id": "studify-offline-spacebar-play-pause",
+  "description": "Start online, switch offline, open Kale, click an offline song, then use a real Space keypress to pause and resume Studify audio.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "offline-spacebar-play-pause"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "offline row starts audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "capture Space ownership baseline",
+      "expression": "(() => { const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifySpaceBaseline = { documentTitle: String(document.title || ''), currentTrack: String(state.currentTrack || ''), trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || '') }; return window.__studifySpaceBaseline; })()"
+    },
+    {
+      "name": "press Space to pause",
+      "type": "keyPress",
+      "key": "Space",
+      "code": "Space",
+      "windowsVirtualKeyCode": 32
+    },
+    {
+      "name": "Space paused Studify audio",
+      "assert": "studifyOfflineSpacePausedStudifyAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-space-paused"
+    },
+    {
+      "name": "press Space to resume",
+      "type": "keyPress",
+      "key": "Space",
+      "code": "Space",
+      "windowsVirtualKeyCode": 32
+    },
+    {
+      "name": "Space resumed Studify audio",
+      "assert": "studifyOfflineSpaceResumedStudifyAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-space-resumed"
+    }
+  ],
+  "expected": {
+    "outcome": "Spacebar toggles Studify offline playback only and does not allow Spotify online playback to corrupt the offline UI."
+  }
+}

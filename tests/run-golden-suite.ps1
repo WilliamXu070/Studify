@@ -43,13 +43,10 @@ function Get-JsonProp {
 }
 
 $suiteContent = Get-Content -LiteralPath $suitePath -Raw -Encoding UTF8
-Write-Host "suitePath=$suitePath"
-Write-Host "suiteContentType=$($suiteContent.GetType().FullName) Length=$($suiteContent.Length)"
-Write-Host "suitePreview=$($suiteContent.Substring(0, [Math]::Min(80, $suiteContent.Length)))"
 
-$suite = $null
+$suiteDefinition = $null
 try {
-    $suite = $suiteContent | ConvertFrom-Json
+    $suiteDefinition = ConvertFrom-Json -InputObject $suiteContent
 }
 catch {
     Write-Host "ConvertFrom-Json failed for suite file, falling back to JavaScriptSerializer. error=$($_.Exception.Message)"
@@ -57,31 +54,27 @@ catch {
         Add-Type -AssemblyName 'System.Web.Extensions' | Out-Null
         $serializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
         $serializer.MaxJsonLength = [Int32]::MaxValue
-        $suite = $serializer.DeserializeObject([string]$suiteContent)
+        $suiteDefinition = $serializer.DeserializeObject([string]$suiteContent)
     }
     catch {
         throw "Failed to parse suite JSON at $suitePath. $_"
     }
 }
 
-if (-not $suite) {
+if (-not $suiteDefinition) {
     throw "Suite JSON parse yielded null: $suitePath"
 }
 
-$suiteType = $suite.GetType().FullName
-Write-Host "suiteType=$suiteType"
-if ($suite -is [string]) {
-    Write-Host "suiteStringLength=$($suite.Length) suiteFirst=$($suite.Substring(0,1))"
-}
-if ($suite -is [System.Collections.IDictionary]) {
-    Write-Host "suiteKeys=$(([string[]]($suite.Keys | ForEach-Object { [string]$_ })) -join ',')"
+$suiteType = $suiteDefinition.GetType().FullName
+if ($suiteDefinition -is [System.Collections.IDictionary]) {
+    Write-Host "suiteKeys=$(([string[]]($suiteDefinition.Keys | ForEach-Object { [string]$_ })) -join ',')"
 }
 
 
-$suiteId = Get-JsonProp $suite 'id'
-$suiteName = Get-JsonProp $suite 'name'
-$suiteFlows = Get-JsonProp $suite 'flows'
-$requiredFlowIds = Get-JsonProp $suite 'requiredFlowIds'
+$suiteId = Get-JsonProp $suiteDefinition 'id'
+$suiteName = Get-JsonProp $suiteDefinition 'name'
+$suiteFlows = Get-JsonProp $suiteDefinition 'flows'
+$requiredFlowIds = Get-JsonProp $suiteDefinition 'requiredFlowIds'
 $flowCount = if ($suiteFlows) { $suiteFlows.Count } else { 0 }
 $requiredCount = if ($requiredFlowIds) { @($requiredFlowIds).Count } else { 0 }
 
@@ -141,23 +134,23 @@ foreach ($flow in $suiteFlows) {
     $actualSuccess = $true
     $errorText = ''
 
-    $runArgs = @(
-        '-Flow', $flowName,
-        '-Profile', $Profile,
-        '-RemoteDebugPort', [string]$RemoteDebugPort,
-        '-SpotifySourcePath', $SpotifySourcePath,
-        '-StartupTimeoutSeconds', [string]$StartupTimeoutSeconds,
-        '-ArtifactsDir', $artifactsDir
-    )
+    $runArgs = @{
+        Flow = $flowName
+        Profile = $Profile
+        RemoteDebugPort = $RemoteDebugPort
+        SpotifySourcePath = $SpotifySourcePath
+        StartupTimeoutSeconds = $StartupTimeoutSeconds
+        ArtifactsDir = $artifactsDir
+    }
     if ($isOnline) {
-        $runArgs += '-Online'
+        $runArgs['Online'] = $true
     }
     else {
-        $runArgs += '-OfflineMode'
-        $runArgs += '-NoClientOffline'
+        $runArgs['OfflineMode'] = $true
+        $runArgs['NoClientOffline'] = $true
     }
     if ($NoStopSession) {
-        $runArgs += '-NoStopSession'
+        $runArgs['NoStopSession'] = $true
     }
 
     try {

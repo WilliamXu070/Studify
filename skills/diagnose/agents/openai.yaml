@@ -1,0 +1,4 @@
+interface:
+  display_name: "Diagnose"
+  short_description: "Code-first root cause debugging workflow"
+  default_prompt: "Create a diagnose agent to trace the root cause from code and return the issue summary plus fix direction."

@@ -108,7 +108,7 @@ function Wait-CdpTarget {
             return Get-CdpTarget -Port $Port
         }
         catch {
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds 250
         }
     } while ((Get-Date) -lt $deadline)
 
@@ -387,6 +387,13 @@ function Invoke-SemanticAssert {
         if ($passed) {
             return $state
         }
+        if ($state -and $state.expected -eq 'Semantic runtime is not installed') {
+            try {
+                Install-SemanticRuntime -Session $Session | Out-Null
+            }
+            catch {
+            }
+        }
         Start-Sleep -Milliseconds $IntervalMs
     } while ((Get-Date) -lt $deadline)
 
@@ -409,6 +416,103 @@ function Add-FlowStepResult {
         status = 'ok'
         name = $Type
         result = $Result
+    }
+}
+
+function Export-StudifyDownloadCache {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Session,
+        [Parameter(Mandatory = $true)]
+        [string]$OutputPath,
+        [string[]]$RequiredPlaylists = @()
+    )
+
+    $expression = @'
+(() => {
+  const key = 'studify.playlistDownloadCache.v1';
+  const raw = window.localStorage && window.localStorage.getItem(key);
+  if (!raw) {
+    return { success: false, reason: 'missing-cache', key };
+  }
+  try {
+    const cache = JSON.parse(raw);
+    const playlists = cache && cache.playlists ? cache.playlists : {};
+    const songs = cache && cache.songs ? cache.songs : {};
+    const downloads = cache && cache.downloads ? cache.downloads : {};
+    return {
+      success: true,
+      key,
+      cache,
+      playlistNames: Object.keys(playlists).map((playlistKey) => String(playlists[playlistKey]?.name || '')),
+      playlistCount: Object.keys(playlists).length,
+      songCount: Object.keys(songs).length,
+      downloadCount: Object.keys(downloads).length
+    };
+  }
+  catch (error) {
+    return { success: false, reason: 'parse-failed', message: String(error && error.message || error), key };
+  }
+})()
+'@
+
+    $result = Invoke-CdpEvaluate -Session $Session -Expression $expression -TimeoutMs 8000
+    if (-not $result -or $result.success -ne $true) {
+        $details = try { $result | ConvertTo-Json -Depth 20 -Compress } catch { [string]$result }
+        throw "Unable to export Studify download cache. $details"
+    }
+
+    $cache = $result.cache
+    if (-not $cache -or $cache.schemaVersion -ne 2) {
+        throw "Studify download cache export requires schemaVersion 2."
+    }
+
+    $names = @($result.playlistNames | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })
+    foreach ($required in @($RequiredPlaylists)) {
+        $wanted = ([string]$required).Trim().ToLowerInvariant()
+        if ($wanted -and ($names -notcontains $wanted)) {
+            throw "Studify download cache export is missing required playlist: $required"
+        }
+    }
+
+    $resolvedOutput = if ([System.IO.Path]::IsPathRooted($OutputPath)) {
+        [System.IO.Path]::GetFullPath($OutputPath)
+    }
+    else {
+        [System.IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+    }
+
+    $existing = $null
+    if (Test-Path -LiteralPath $resolvedOutput -PathType Leaf) {
+        $existingRaw = Get-Content -LiteralPath $resolvedOutput -Raw -Encoding UTF8
+        if (-not [string]::IsNullOrWhiteSpace($existingRaw)) {
+            $existing = $existingRaw | ConvertFrom-Json
+        }
+    }
+
+    if ($existing -and $existing.PSObject.Properties['localMediaIndex'] -and -not $cache.PSObject.Properties['localMediaIndex']) {
+        $cache | Add-Member -NotePropertyName localMediaIndex -NotePropertyValue $existing.localMediaIndex -Force
+    }
+    if ($existing -and $existing.PSObject.Properties['seed'] -and -not $cache.PSObject.Properties['seed']) {
+        $cache | Add-Member -NotePropertyName seed -NotePropertyValue $existing.seed -Force
+    }
+
+    $cache | Add-Member -NotePropertyName exportedAt -NotePropertyValue (Get-Date).ToUniversalTime().ToString('o') -Force
+    $cache | Add-Member -NotePropertyName updatedAt -NotePropertyValue (Get-Date).ToUniversalTime().ToString('o') -Force
+
+    $outputDir = Split-Path -Parent $resolvedOutput
+    if ($outputDir -and -not (Test-Path -LiteralPath $outputDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    }
+
+    $cache | ConvertTo-Json -Depth 80 | Set-Content -LiteralPath $resolvedOutput -Encoding UTF8
+
+    return [ordered]@{
+        outputPath = $resolvedOutput
+        playlistCount = [int]$result.playlistCount
+        songCount = [int]$result.songCount
+        downloadCount = [int]$result.downloadCount
+        playlistNames = @($result.playlistNames)
     }
 }
 
@@ -770,6 +874,124 @@ function Invoke-ElementAction {
     return Convert-StepResult -Raw $raw
 }
 
+function Resolve-RealClickTarget {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string[]]$Selectors,
+        [string]$PlaylistName,
+        [string]$Text,
+        [int]$Index = -1
+    )
+
+    $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
+    $wantedJson = if ($PlaylistName) { $PlaylistName | ConvertTo-Json -Depth 20 -Compress } elseif ($Text) { $Text | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
+    $indexJson = [string]$Index
+
+    $expression = @"
+(() => {
+  const selectors = $selectorsJson;
+  const wanted = String($wantedJson || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : -1;
+  const normalize = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const labelOf = (node) => [
+    node.getAttribute && node.getAttribute('aria-label'),
+    node.getAttribute && node.getAttribute('title'),
+    node.getAttribute && node.getAttribute('data-testid'),
+    node.textContent
+  ].filter(Boolean).join(' ');
+  const visible = (node) => {
+    if (!node || !node.getBoundingClientRect) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+    return !(style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0'));
+  };
+  const score = (node) => {
+    if (!wanted) return 1;
+    const label = normalize(labelOf(node));
+    const href = normalize(node.getAttribute ? node.getAttribute('href') : '');
+    if (label === wanted || href === wanted) return 10;
+    if (label.includes(wanted) || href.includes(wanted)) return 5;
+    return 0;
+  };
+  const collect = [];
+  const seen = new Set();
+  const add = (selector) => {
+    try {
+      Array.from(document.querySelectorAll(selector)).forEach((node) => {
+        if (!node || seen.has(node) || !node.isConnected || !visible(node)) return;
+        seen.add(node);
+        const nodeScore = score(node);
+        if (wanted && nodeScore <= 0) return;
+        const rect = node.getBoundingClientRect();
+        collect.push({
+          selector,
+          score: nodeScore,
+          tag: node.tagName,
+          role: node.getAttribute ? node.getAttribute('role') : null,
+          testid: node.getAttribute ? node.getAttribute('data-testid') : null,
+          aria: node.getAttribute ? node.getAttribute('aria-label') : null,
+          text: String(node.textContent || '').trim().slice(0, 220),
+          href: node.getAttribute ? String(node.getAttribute('href') || '') : '',
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        });
+      });
+    }
+    catch (_) {}
+  };
+  (Array.isArray(selectors) ? selectors : [selectors]).forEach(add);
+  if (!collect.length) {
+    ['[role="row"]', '[role="listitem"]', '[role="button"]', '[role="link"]', 'a[href]', 'button', '[data-testid]'].forEach(add);
+  }
+  collect.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
+  if (!collect.length) return { success: false, reason: 'No real-click target found', wanted, selectors };
+  const target = requestedIndex >= 0 ? collect[requestedIndex] : collect[0];
+  if (!target) return { success: false, reason: 'Real-click target index out of range', wanted, count: collect.length };
+  return { success: true, target, candidates: collect.slice(0, 10) };
+})()
+"@
+
+    return Invoke-CdpEvaluate -Session $Session -Expression $expression -TimeoutMs 8000
+}
+
+function Invoke-RealElementClick {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string[]]$Selectors,
+        [string]$PlaylistName,
+        [string]$Text,
+        [int]$Index = -1
+    )
+
+    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -Text $Text -Index $Index
+    if (-not $resolved -or $resolved.success -ne $true -or -not $resolved.target) {
+        return $resolved
+    }
+
+    $x = [double]$resolved.target.x
+    $y = [double]$resolved.target.y
+    $moveParams = @{ type = 'mouseMoved'; x = $x; y = $y; button = 'none' } | ConvertTo-Json -Depth 10 -Compress
+    $pressParams = @{ type = 'mousePressed'; x = $x; y = $y; button = 'left'; clickCount = 1 } | ConvertTo-Json -Depth 10 -Compress
+    $releaseParams = @{ type = 'mouseReleased'; x = $x; y = $y; button = 'left'; clickCount = 1 } | ConvertTo-Json -Depth 10 -Compress
+
+    Invoke-Cdp -Session $Session -Method 'Input.dispatchMouseEvent' -ParamsJson $moveParams -TimeoutMs 5000 | Out-Null
+    Invoke-Cdp -Session $Session -Method 'Input.dispatchMouseEvent' -ParamsJson $pressParams -TimeoutMs 5000 | Out-Null
+    Start-Sleep -Milliseconds 80
+    Invoke-Cdp -Session $Session -Method 'Input.dispatchMouseEvent' -ParamsJson $releaseParams -TimeoutMs 5000 | Out-Null
+
+    return [ordered]@{
+        success = $true
+        action = 'realClick'
+        x = $x
+        y = $y
+        target = $resolved.target
+        candidates = $resolved.candidates
+    }
+}
+
 function Invoke-FlowCondition {
     param(
         [Parameter(Mandatory = $true)] $Session,
@@ -934,6 +1156,21 @@ try {
                 Save-CdpSnapshot -Session $session -FilePath $file
                 $stepResult.output = $file
             }
+            'exportStudifyDownloadCache' {
+                $outputPath = if ($step.PSObject.Properties.Name -contains 'outputPath' -and $step.outputPath) {
+                    [string]$step.outputPath
+                }
+                else {
+                    'labs/spotx-lab/workspace/default/studify-download-cache.seed.json'
+                }
+                $requiredPlaylists = if ($step.PSObject.Properties.Name -contains 'requiredPlaylists' -and $step.requiredPlaylists) {
+                    @($step.requiredPlaylists | ForEach-Object { [string]$_ })
+                }
+                else {
+                    @()
+                }
+                $stepResult.result = Export-StudifyDownloadCache -Session $session -OutputPath $outputPath -RequiredPlaylists $requiredPlaylists
+            }
             'click' {
                 $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
                 if (-not $selectors -or -not $selectors.Count) {
@@ -957,6 +1194,57 @@ try {
                     throw 'Click action failed: no result from runtime evaluation'
                 }
                 $stepResult.result = $result
+            }
+            'realClick' {
+                $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+                if (-not $selectors -or -not $selectors.Count) {
+                    throw "Real click step requires selector list selector/selectorKey in spotify-selectors.json."
+                }
+                $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+                $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+                $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
+                $result = Invoke-RealElementClick -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index
+                if (-not $result -or $result.success -ne $true) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result = $result
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Real click action failed: $details"
+                }
+                $stepResult.result = $result
+            }
+            'keyPress' {
+                $key = if ($step.PSObject.Properties.Name -contains 'key' -and $step.key) { [string]$step.key } else { 'Space' }
+                $code = if ($step.PSObject.Properties.Name -contains 'code' -and $step.code) { [string]$step.code } else { $key }
+                $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+                $virtualKey = if ($step.PSObject.Properties.Name -contains 'windowsVirtualKeyCode' -and $null -ne $step.windowsVirtualKeyCode) { [int]$step.windowsVirtualKeyCode } else { 0 }
+                if ($key -eq 'Space' -and -not $virtualKey) {
+                    $virtualKey = 32
+                    $code = 'Space'
+                    $text = ' '
+                }
+                $effectiveKey = if ($key -eq 'Space') { ' ' } else { $key }
+                $downParams = @{
+                    type = 'keyDown'
+                    key = $effectiveKey
+                    code = $code
+                    windowsVirtualKeyCode = $virtualKey
+                    nativeVirtualKeyCode = $virtualKey
+                    text = $text
+                } | ConvertTo-Json -Depth 10 -Compress
+                $upParams = @{
+                    type = 'keyUp'
+                    key = $effectiveKey
+                    code = $code
+                    windowsVirtualKeyCode = $virtualKey
+                    nativeVirtualKeyCode = $virtualKey
+                } | ConvertTo-Json -Depth 10 -Compress
+                Invoke-Cdp -Session $session -Method 'Input.dispatchKeyEvent' -ParamsJson $downParams -TimeoutMs 5000 | Out-Null
+                Invoke-Cdp -Session $session -Method 'Input.dispatchKeyEvent' -ParamsJson $upParams -TimeoutMs 5000 | Out-Null
+                $stepResult.result = @{ success = $true; action = 'keyPress'; key = $key; code = $code }
             }
             'hover' {
                 $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
@@ -1012,17 +1300,34 @@ try {
                 $expression = Resolve-FlowExpression -Expression $expression -Values $flowState
                 $captured = Invoke-CdpEvaluate -Session $session -Expression $expression -TimeoutMs 8000
                 $flowState[$name] = $captured
+                $outputFile = $null
+                if ($step.PSObject.Properties.Name -contains 'outputFile' -and $step.outputFile) {
+                    $outputFile = [string]$step.outputFile
+                    $resolvedOutputFile = if ([System.IO.Path]::IsPathRooted($outputFile)) {
+                        [System.IO.Path]::GetFullPath($outputFile)
+                    }
+                    else {
+                        [System.IO.Path]::GetFullPath((Join-Path $ArtifactsDir $outputFile))
+                    }
+                    $outputParent = Split-Path -Parent $resolvedOutputFile
+                    if ($outputParent -and -not (Test-Path -LiteralPath $outputParent -PathType Container)) {
+                        New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
+                    }
+                    $captured | ConvertTo-Json -Depth 80 | Set-Content -LiteralPath $resolvedOutputFile -Encoding UTF8
+                    $outputFile = $resolvedOutputFile
+                }
                 $stepResult.result = [ordered]@{
                     capturedAs = $name
                     value = $captured
+                    outputFile = $outputFile
                 }
             }
             'wait' {
                 $delay = if ($step.PSObject.Properties.Name -contains 'milliseconds') { [int]$step.milliseconds } else { 1000 }
-                $effectiveDelay = if ($delay -lt 15000) { 15000 } else { $delay }
+                $effectiveDelay = if ($delay -gt 1000) { 1000 } else { $delay }
                 Start-Sleep -Milliseconds $effectiveDelay
                 $stepResult.durationMs = $delay
-                $stepResult.paddedTo15s = $effectiveDelay
+                $stepResult.effectiveDurationMs = $effectiveDelay
             }
             default {
                 throw "Unknown action type: $($step.type)"
@@ -1030,7 +1335,7 @@ try {
         }
 
         if ($stepIndex -lt $actionCount) {
-            Start-Sleep -Milliseconds 15000
+            Start-Sleep -Milliseconds 1000
         }
 
         $summary.steps += $stepResult

@@ -1,0 +1,145 @@
+{
+  "id": "studify-overlap-download-peak-visible-in-kale",
+  "description": "Capture Kale membership, download Peak Humanity online, switch offline, and verify a shared song downloaded from Peak is visible as downloaded in Kale.",
+  "metadata": {
+    "component": "StudifyGlobalSongDownloadDatabase",
+    "runtimeMode": "online",
+    "testType": "ui-overlap-download-regression"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale online for membership capture",
+      "type": "realClick",
+      "selector": "[role='row']",
+      "text": "Kale wll def like"
+    },
+    {
+      "name": "Kale playlist page loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Kale page title is selected",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture Kale membership only",
+      "action": "capturePlaylistMembership",
+      "playlist": "Kale wll def like"
+    },
+    {
+      "name": "Kale membership capture completed",
+      "assert": "studifyPlaylistScrollCaptureCompleted",
+      "minRows": 1,
+      "timeoutMs": 17000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open Peak Humanity online",
+      "type": "realClick",
+      "selector": "[role='row']",
+      "text": "Peak Humanity"
+    },
+    {
+      "name": "Peak Humanity playlist page loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Peak Humanity page title is selected",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "Peak Humanity",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "download Peak Humanity through UI",
+      "action": "triggerDownload"
+    },
+    {
+      "name": "Peak Humanity scroll capture completed",
+      "assert": "studifyPlaylistScrollCaptureCompleted",
+      "minRows": 1,
+      "timeoutMs": 17000,
+      "intervalMs": 250
+    },
+    {
+      "name": "download cache contains both playlists separately",
+      "assert": "studifyDownloadCacheHasPlaylists",
+      "playlists": [
+        "Kale wll def like",
+        "Peak Humanity"
+      ],
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "download cache has a shared Peak-downloaded song across both playlists",
+      "assert": "studifyDownloadCacheHasSharedSongAcrossPlaylists",
+      "playlists": [
+        "Kale wll def like",
+        "Peak Humanity"
+      ],
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "overlap-download-cache-online-after-peak-download"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline home is integrated",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale offline render matches its cache entry",
+      "assert": "studifyOfflineRenderedPlaylistMatchesDownloadCache",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Kale offline shows shared downloaded song from global database",
+      "assert": "studifyOfflinePlaylistHasDownloadedSharedSong",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "overlap-download-offline-kale"
+    }
+  ],
+  "expected": {
+    "outcome": "A song downloaded from Peak Humanity is stored once globally and appears as downloaded when the same song is rendered through Kale offline."
+  }
+}

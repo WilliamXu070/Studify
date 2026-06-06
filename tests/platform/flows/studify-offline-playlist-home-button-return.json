@@ -1,0 +1,65 @@
+{
+  "id": "studify-offline-playlist-home-button-return",
+  "description": "From online mode, switch to Studify offline, open a cached sidebar playlist, then return with the home action and verify offline home is shown.",
+  "metadata": {
+    "component": "StudifyOfflinePlaylist",
+    "runtimeMode": "online",
+    "testType": "ui-visual-state"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline home is integrated into main content only",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click cached Kale playlist",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "seeded playlist is rendered",
+      "assert": "studifyOfflineSeededPlaylistIntegrated",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "press home button",
+      "type": "realClick",
+      "selectorKey": "home_button",
+      "text": "Home"
+    },
+    {
+      "name": "offline home is shown after returning",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-home-after-playlist-back"
+    }
+  ],
+  "expected": {
+    "outcome": "Offline playlist navigation can return to offline home without dropping Studify overlays or leaving stale playlist view state."
+  }
+}

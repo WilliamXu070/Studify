@@ -1,0 +1,40 @@
+{
+  "id": "studify-offline-bottom-player-seeded-banner",
+  "description": "Start online, toggle offline, and verify the Studify-owned bottom player clone is seeded with summer depression by girl in red.",
+  "metadata": {
+    "component": "StudifyOfflineBottomPlayer",
+    "runtimeMode": "online",
+    "testType": "offline-bottom-player-seeded-banner"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "owned shell clears native UI",
+      "assert": "studifyOfflineOwnedShellClearsNativeUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "seeded bottom player banner visible",
+      "assert": "studifyOfflineBottomPlayerSeededBanner",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-bottom-player-seeded-banner"
+    }
+  ],
+  "expected": {
+    "outcome": "The offline bottom player is Studify-owned, visually shaped like Spotify's banner, and seeded with summer depression by girl in red."
+  }
+}

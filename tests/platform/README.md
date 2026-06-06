@@ -13,6 +13,10 @@ This folder contains the current Spotify UI platform runner:
 - `suites/` stores grouped golden-flow definitions.
 - `maps/spotify-selectors.json` maps legacy/manual replay selector keys. Do not use it for new golden flows.
 
+Runtime timing:
+- Flow `wait` steps are capped at 1 second.
+- The runner waits 1 second between action steps.
+
 ## Run a single flow
 
 ```powershell
@@ -24,10 +28,13 @@ powershell -ExecutionPolicy Bypass -File .\tests\run-platform.ps1 `
 ```
 
 - `-Online` and `-OfflineMode` are mutually exclusive launch controls.
+- `-OfflineMode` runs UI offline behavior without firewall isolation by default, so it works from a normal PowerShell terminal.
+- Add `-NetworkBlock` only when you specifically want hard firewall isolation; that requires an elevated terminal unless matching firewall rules already exist.
 - `-ArtifactsDir` can set a custom output path.
 
 Artifacts are written to `tests/platform/artifacts/<run-id>/` and include:
 - `session.json` launch metadata
+- `spotx-launcher.stdout.log` and `spotx-launcher.stderr.log` startup logs
 - `screenshot-*.png` screenshots
 - `snapshot-*.json` UI capture snapshots
 - `hooks.jsonl` CDP method in/out messages
@@ -38,6 +45,37 @@ Artifacts are written to `tests/platform/artifacts/<run-id>/` and include:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\run-golden-suite.ps1 -Suite golden-flows
 ```
+
+## Run base online suite
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\run-golden-suite.ps1 -Suite base-online-flows
+```
+
+Base online flows cover:
+- opening `Kale wll def like`
+- playing a playlist song and checking the bottom player
+- pressing next and previous during playlist playback
+
+## Run Studify online/offline toggle probe
+
+This keeps Spotify online, installs only the Studify helper, and starts the Studify mode value as `online`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\run-platform.ps1 `
+  -Flow studify-mode-toggle-detect `
+  -Profile default `
+  -RemoteDebugPort 9223 `
+  -Online `
+  -StudifyHelper `
+  -StudifyInitialMode online `
+  -NoStopSession
+```
+
+Expected behavior:
+- top-right Studify button is neutral while `online`
+- first click changes `document.documentElement[data-studify-mode]` to `offline` and turns the button blue
+- second click restores `online`
 
 Suite output:
 - `tests/platform/artifacts/golden-suite-<timestamp>/`

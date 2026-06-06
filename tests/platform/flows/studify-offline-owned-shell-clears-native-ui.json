@@ -1,0 +1,44 @@
+{
+  "id": "studify-offline-owned-shell-clears-native-ui",
+  "description": "Start online, toggle offline, and verify Studify owns the left, center, right, and bottom UI shell instead of mixed Spotify DOM.",
+  "metadata": {
+    "component": "StudifyOfflineOwnedShell",
+    "runtimeMode": "online",
+    "testType": "offline-owned-shell-boundary"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "online-before-owned-shell-reset"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "owned shell clears native UI",
+      "assert": "studifyOfflineOwnedShellClearsNativeUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-owned-shell-clears-native-ui"
+    }
+  ],
+  "expected": {
+    "outcome": "Offline mode shows only the Studify-owned reset shell regions for left library, center, right panel, and bottom player."
+  }
+}

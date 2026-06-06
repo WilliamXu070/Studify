@@ -12,6 +12,12 @@ param(
     [switch]$CleanupNetworkRules,
     [switch]$Probe,
     [switch]$NoProbe,
+    [switch]$StudifyHelper,
+    [switch]$DisableOfflineHome,
+    [switch]$DisableOfflinePlaylists,
+    [switch]$ResetStudifyDownloadCache,
+    [ValidateSet('', 'online', 'offline')]
+    [string]$StudifyInitialMode = '',
     [switch]$SkipRuntimeCacheClear,
     [switch]$FastStartup,
     [int]$ShellReadyWaitSeconds = 20,
@@ -332,13 +338,13 @@ function Remove-SpotXLabRuntimeCachePath {
 function Clear-SpotXLabRuntimeCaches {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$WorkspaceLocalSpotifyPath
+        [string]$WorkspaceLocalSpotifyPath,
+        [bool]$PreserveBrowserUserData = $false
     )
 
     $cachePaths = @(
         'Data',
         'BrowserMetrics',
-        'BrowserUserData',
         'Default\Cache',
         'Default\Code Cache',
         'Default\GPUCache',
@@ -347,6 +353,9 @@ function Clear-SpotXLabRuntimeCaches {
         'GrShaderCache',
         'ShaderCache'
     )
+    if (-not $PreserveBrowserUserData) {
+        $cachePaths += 'BrowserUserData'
+    }
 
     foreach ($cachePath in $cachePaths) {
         Remove-SpotXLabRuntimeCachePath -WorkspaceLocalSpotifyPath $WorkspaceLocalSpotifyPath -RelativePath $cachePath
@@ -408,8 +417,17 @@ function Update-SpotXLabOfflineHelper {
     $runtimeBoundaryPath = Join-Path $LabRoot 'helpers\js-helper\studify\runtimeBoundary.js'
     $studifyModulePaths = @(
         (Join-Path $LabRoot 'helpers\js-helper\studify\modeStore.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\networkMonitor.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\backendClient.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistIconCache.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\bridge.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\reactPatch.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\downloadInterceptor.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistScrollCapture.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackQueue.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackStore.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackSelectors.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackController.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\offlineShell.js')
     )
     $archivePath = Join-Path (Join-Path $SpotifyPath 'Apps') 'xpui.spa'
@@ -443,7 +461,7 @@ function Update-SpotXLabOfflineHelper {
             }
         }) -join ',')
 
-        return ($templateHash + '|' + $runtimeBoundaryHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v4')
+        return ($templateHash + '|' + $runtimeBoundaryHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v7')
     }
 
     $fingerprint = Get-OfflineHelperFingerprint -TemplatePath $templatePath -FixturePath $FixturePath -RuntimeBoundaryPath $runtimeBoundaryPath -StudifyModulePaths $studifyModulePaths
@@ -467,6 +485,48 @@ function Update-SpotXLabOfflineHelper {
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $entryName = 'spotx-helper/offlineFixture.js'
+    $scriptVersion = if ($fingerprint.Length -gt 16) { $fingerprint.Substring(0, 16) } else { $fingerprint }
+    $scriptTag = '<script defer="defer" src="/spotx-helper/offlineFixture.js?v=' + $scriptVersion + '"></script>'
+
+    function Update-SpotXLabIndexHelperReference {
+        param(
+            [Parameter(Mandatory = $true)]
+            [System.IO.Compression.ZipArchive]$Archive,
+            [Parameter(Mandatory = $true)]
+            [bool]$Enabled
+        )
+
+        $indexEntry = $Archive.GetEntry('index.html')
+        if (-not $indexEntry) {
+            return
+        }
+
+        $stream = $indexEntry.Open()
+        $reader = [System.IO.StreamReader]::new($stream)
+        $indexContent = $reader.ReadToEnd()
+        $reader.Dispose()
+        $stream.Dispose()
+
+        $indexContent = [regex]::Replace($indexContent, '<script\s+defer="defer"\s+src="/spotx-helper/offlineFixture\.js(?:\?[^"]*)?"></script>', '')
+
+        if ($Enabled) {
+            $scriptTagIndex = $indexContent.IndexOf('<script')
+            $headTagIndex = $indexContent.IndexOf('</head>')
+            if ($scriptTagIndex -ge 0) {
+                $indexContent = $indexContent.Insert($scriptTagIndex, $scriptTag)
+            }
+            elseif ($headTagIndex -ge 0) {
+                $indexContent = $indexContent.Insert($headTagIndex, $scriptTag)
+            }
+        }
+
+        $indexEntry.Delete()
+        $newIndexEntry = $Archive.CreateEntry('index.html').Open()
+        $writer = [System.IO.StreamWriter]::new($newIndexEntry, [System.Text.UTF8Encoding]::new($false))
+        $writer.Write($indexContent)
+        $writer.Dispose()
+        $newIndexEntry.Dispose()
+    }
 
     if ($DisableOfflineHelper) {
         $archive = $null
@@ -476,6 +536,7 @@ function Update-SpotXLabOfflineHelper {
             if ($entry) {
                 $entry.Delete()
             }
+            Update-SpotXLabIndexHelperReference -Archive $archive -Enabled:$false
         }
         finally {
             if ($archive) {
@@ -528,6 +589,7 @@ function Update-SpotXLabOfflineHelper {
         $writer.Write($helper)
         $writer.Dispose()
         $stream.Dispose()
+        Update-SpotXLabIndexHelperReference -Archive $archive -Enabled:$true
     }
     finally {
         if ($archive) {
@@ -680,7 +742,11 @@ Initialize-SpotXLabLocalAppData -WorkspaceLocalSpotifyPath $workspaceLocalSpotif
 if ($SkipRuntimeCacheClear) {
     Write-Host "Skipping SpotX runtime cache clear due fast startup."
 } else {
-    Clear-SpotXLabRuntimeCaches -WorkspaceLocalSpotifyPath $workspaceLocalSpotify
+    $preserveBrowserUserData = [bool]($StudifyHelper -and -not $ResetStudifyDownloadCache)
+    Clear-SpotXLabRuntimeCaches -WorkspaceLocalSpotifyPath $workspaceLocalSpotify -PreserveBrowserUserData:$preserveBrowserUserData
+    if ($preserveBrowserUserData) {
+        Write-Host "Preserving SpotX browser user data so Studify download database/localStorage survives this launch."
+    }
 }
 if (-not (Test-Path -LiteralPath $workspaceBrowserData -PathType Container)) {
     New-Item -ItemType Directory -Path $workspaceBrowserData -Force | Out-Null
@@ -689,18 +755,38 @@ if (-not (Test-Path -LiteralPath $workspaceBrowserData -PathType Container)) {
 if ($Probe -and $NoProbe) {
     throw "Pass only one of -Probe or -NoProbe."
 }
-$probeEnabled = [bool]$Probe -and -not $Online
+$studifyRuntimeMode = if ($StudifyInitialMode) {
+    $StudifyInitialMode
+}
+elseif ($Online) {
+    'online'
+}
+else {
+    'offline'
+}
+
+$probeEnabled = [bool]$Probe -and ($studifyRuntimeMode -eq 'offline')
 Set-SpotXLabFixtureProbeMode -FixturePath $offlineFixturePath -Enabled $probeEnabled
 Write-Host ("Offline fixture probe mode: " + ($(if ($probeEnabled) { 'enabled' } else { 'disabled' })))
 
-$studifyRuntimeMode = if ($Online) { 'online' } else { 'offline' }
 $studifyRuntimeConfigScript = Join-Path $PSScriptRoot 'Set-StudifyRuntimeConfig.ps1'
 if (Test-Path -LiteralPath $studifyRuntimeConfigScript -PathType Leaf) {
-    & $studifyRuntimeConfigScript -FixturePath $offlineFixturePath -Mode $studifyRuntimeMode -ProbeEnabled $probeEnabled
+    $resetPlaylistCaptureCache = [bool]$ResetStudifyDownloadCache
+    & $studifyRuntimeConfigScript `
+        -FixturePath $offlineFixturePath `
+        -Mode $studifyRuntimeMode `
+        -ProbeEnabled $probeEnabled `
+        -DisableOfflineHome:$DisableOfflineHome `
+        -DisableOfflinePlaylists:$DisableOfflinePlaylists `
+        -ResetPlaylistCaptureCache:$resetPlaylistCaptureCache
     Write-Host ("Studify runtime config: " + $studifyRuntimeMode)
+    if ($resetPlaylistCaptureCache) {
+        Write-Host "Studify playlist capture cache reset requested for this launch."
+    }
 }
-Update-SpotXLabOfflineHelper -SpotifyPath $spotifyExe.DirectoryName -FixturePath $offlineFixturePath -LabRoot $labRoot -WorkspaceProfilePath $workspaceProfile -SkipIfUnchanged:$FastStartup -DisableOfflineHelper:$Online
-if ($Online) {
+$disableStudifyHelper = $Online -and -not $StudifyHelper
+Update-SpotXLabOfflineHelper -SpotifyPath $spotifyExe.DirectoryName -FixturePath $offlineFixturePath -LabRoot $labRoot -WorkspaceProfilePath $workspaceProfile -SkipIfUnchanged:$FastStartup -DisableOfflineHelper:$disableStudifyHelper
+if ($disableStudifyHelper) {
     Write-Host "Studify offline helper removed from patched Spotify archive for online mode."
 }
 else {

@@ -1,0 +1,74 @@
+{
+  "id": "studify-offline-right-panel-dom-debug",
+  "description": "Debug offline row selection injecting selected song metadata into Spotify's real right now-playing panel DOM.",
+  "metadata": {
+    "component": "StudifyOfflineShell",
+    "runtimeMode": "online",
+    "testType": "debug-right-panel-dom"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 1,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "before-right-panel-row-click"
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "type": "capture",
+      "name": "rightPanelDomProbe",
+      "expression": "(() => { const nodes = Array.from(document.querySelectorAll(\"[data-testid='now-playing-view'],[data-testid='right-sidebar'],[data-testid='NowPlayingView'],[aria-label='Now playing view'],[aria-label*='Now playing'],.Root__right-sidebar,[data-studify-right-panel-injection='true']\")); return nodes.map((node) => ({ tag: node.tagName, testid: node.getAttribute && node.getAttribute('data-testid'), aria: node.getAttribute && node.getAttribute('aria-label'), studify: node.getAttribute && node.getAttribute('data-studify-right-panel-injection'), text: String(node.textContent || '').trim().slice(0, 400), box: (() => { const r = node.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }; })() })); })()"
+    },
+    {
+      "name": "row selection updates bottom player and right panel",
+      "assert": "studifyOfflineRowSelectionNowPlayingVisible",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "after-right-panel-row-click"
+    }
+  ],
+  "expected": {
+    "outcome": "The clicked offline row updates row visuals, Spotify bottom player, and Spotify right now-playing panel with no stale native right-panel content."
+  }
+}

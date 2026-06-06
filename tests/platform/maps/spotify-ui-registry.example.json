@@ -1,0 +1,50 @@
+{
+  "success": true,
+  "schemaVersion": 1,
+  "capturedAt": "2026-06-06T00:00:00.000Z",
+  "href": "https://xpui.app.spotify.com/index.html",
+  "title": "Spotify - Web Player: Music for everyone",
+  "viewport": {
+    "width": 1216,
+    "height": 921,
+    "devicePixelRatio": 1
+  },
+  "components": {
+    "playlistTrackRows": [
+      {
+        "name": "playlistTrackRow:0",
+        "found": true,
+        "selector": "div[data-testid=\"tracklist-row\"]",
+        "box": { "x": 24, "y": 402, "width": 1158, "height": 48 },
+        "style": {
+          "display": "grid",
+          "gridTemplateColumns": "16px 6fr 4fr 3fr minmax(120px,1fr)",
+          "fontSize": "14px",
+          "color": "rgb(255, 255, 255)"
+        },
+        "icons": [
+          {
+            "tag": "img",
+            "box": { "x": 70, "y": 426, "width": 40, "height": 40 },
+            "imageSource": "https://i.scdn.co/image/example"
+          }
+        ]
+      }
+    ],
+    "bottomPlayer": {
+      "name": "bottomPlayer",
+      "found": true,
+      "box": { "x": 0, "y": 849, "width": 1216, "height": 72 },
+      "icons": []
+    }
+  },
+  "icons": [],
+  "stats": {
+    "trackRowCount": 206,
+    "sampledTrackRowCount": 16,
+    "playlistItemCount": 55,
+    "sampledPlaylistItemCount": 16,
+    "globalIconCount": 120,
+    "sampledGlobalIconCount": 120
+  }
+}

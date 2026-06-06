@@ -1,0 +1,30 @@
+{
+  "id": "base-online-flows",
+  "name": "Base online UI regression suite",
+  "version": "1.0.0",
+  "requiredFlowIds": [
+    "online-click-playlist-view",
+    "online-playlist-play-song",
+    "online-playlist-next-previous"
+  ],
+  "flows": [
+    {
+      "id": "online-click-playlist-view",
+      "expectedSuccess": true,
+      "online": true,
+      "note": "Click Kale wll def like and verify the online playlist screen renders."
+    },
+    {
+      "id": "online-playlist-play-song",
+      "expectedSuccess": true,
+      "online": true,
+      "note": "Click a song from the online playlist and verify the bottom player starts."
+    },
+    {
+      "id": "online-playlist-next-previous",
+      "expectedSuccess": true,
+      "online": true,
+      "note": "Verify online playback next and previous controls."
+    }
+  ]
+}

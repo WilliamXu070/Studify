@@ -1,0 +1,104 @@
+{
+  "id": "studify-offline-playback-next-previous-ui",
+  "description": "Start online, hydrate seeded Kale cache, switch offline, open Kale, click a playable row, then real-click offline next/previous controls and verify controller plus Spotify UI update.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "playback-next-previous-ui"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 2,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "initial controller and UI sync",
+      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "rememberInitialOfflineTrack",
+      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; const banner = document.querySelector('[data-studify-bottom-player-title=\"true\"]'); const right = document.querySelector('[data-studify-right-panel-title=\"true\"]'); window.__studifyNextPrevBaseline = { key: snap.currentTrackKey || '', title: snap.currentTrackTitle || '', bannerTitle: banner ? String(banner.textContent || '').trim() : '', rightTitle: right ? String(right.textContent || '').trim() : '' }; return { success: Boolean(window.__studifyNextPrevBaseline.key), baseline: window.__studifyNextPrevBaseline }; })()"
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-playback-initial-clicked-song"
+    },
+    {
+      "name": "click Spotify next control in offline mode",
+      "action": "next"
+    },
+    {
+      "name": "next track controller and UI sync",
+      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "next visibly updates banner and right panel",
+      "assert": "studifyOfflineNextChangedVisibleUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-playback-after-next-song"
+    },
+    {
+      "name": "click Spotify previous control in offline mode",
+      "action": "previous"
+    },
+    {
+      "name": "previous track controller and UI sync",
+      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "previous visibly restores banner and right panel",
+      "assert": "studifyOfflinePreviousReturnedVisibleUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-playback-after-previous-song"
+    }
+  ],
+  "expected": {
+    "outcome": "Next and previous controls move the offline controller queue and update selected row, Spotify bottom player, and Spotify right panel to the same song."
+  }
+}

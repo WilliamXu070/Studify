@@ -5,6 +5,7 @@ param(
     [string]$SpotifySourcePath = "$env:APPDATA\Spotify",
     [int]$RemoteDebugPort = 9223,
     [int]$TimeoutSeconds = 90,
+    [string]$OutputDirectory,
     [switch]$NoLaunch,
     [switch]$Repatch
 )
@@ -155,7 +156,15 @@ function Wait-Cdp {
 }
 
 $repoRoot = Get-RepoRoot
-$seedRoot = Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\seed-cache"
+$seedRoot = if ($OutputDirectory) {
+    if (-not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) {
+        New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    }
+    (Resolve-Path -LiteralPath $OutputDirectory).Path
+}
+else {
+    Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\seed-cache"
+}
 $null = New-Item -ItemType Directory -Path $seedRoot -Force
 
 if (-not $NoLaunch) {
@@ -192,6 +201,34 @@ if ($PlaylistUri) {
 }
 $playlistUriJson = ($playlistUriValue | ConvertTo-Json -Compress)
 
+$forceStudifyOnlineExpression = @"
+(() => {
+  try {
+    if (window.__studifyModeStore && typeof window.__studifyModeStore.set === 'function') {
+      window.__studifyModeStore.set('online');
+    }
+  } catch (_) {}
+  try {
+    if (window.__studifyOfflineShell && typeof window.__studifyOfflineShell.render === 'function') {
+      window.__studifyOfflineShell.render();
+    }
+  } catch (_) {}
+  const root = document.getElementById('studify-offline-root');
+  if (root) root.hidden = true;
+  return JSON.stringify({
+    forcedOnline: true,
+    studifyMode: window.__studifyModeStore && typeof window.__studifyModeStore.get === 'function' ? window.__studifyModeStore.get() : null,
+    offlineShellHidden: root ? root.hidden : null
+  });
+})()
+"@
+
+$forceOnlineResult = Invoke-CdpJson -WebSocketUrl $webSocketUrl -Expression $forceStudifyOnlineExpression
+if ($forceOnlineResult -and $forceOnlineResult.studifyMode) {
+    Write-Host "Studify mode before seeding: $($forceOnlineResult.studifyMode)"
+}
+Start-Sleep -Milliseconds 500
+
 $openExpression = @"
 (() => {
   const playlistName = $playlistNameJson;
@@ -199,25 +236,34 @@ $openExpression = @"
   const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const wanted = norm(playlistName);
   const wantedId = (playlistUri.match(/playlist[:/]([^:?/#]+)/i) || [])[1] || '';
-  const candidates = Array.from(document.querySelectorAll('[role="row"], [role="group"], a, button, [data-encore-id="listRow"]'));
+  const isStudifyOwned = (el) => Boolean(el && el.closest && el.closest('#studify-offline-root,[data-studify-owned="true"],[data-studify-offline-shell="true"]'));
+  const sidebarHosts = [
+    document.querySelector('#Desktop_LeftSidebar_Id'),
+    document.querySelector('[data-testid="Root__nav-bar"]'),
+    document.querySelector('[data-testid="left-sidebar"]'),
+    document.querySelector('[aria-label="Your Library"]')
+  ].filter(Boolean);
+  const searchRoots = sidebarHosts.length ? sidebarHosts : [document.body];
+  const candidates = searchRoots.flatMap((root) => Array.from(root.querySelectorAll('a[href*="/playlist/"], a[href*="spotify:playlist:"], [role="row"], [role="group"], [data-encore-id="listRow"]')))
+    .filter((el, index, list) => el && !isStudifyOwned(el) && list.indexOf(el) === index);
   const match = candidates.find((el) => {
     const text = norm(el.innerText || el.textContent || '');
-    const refs = [el.id || '', el.getAttribute('aria-labelledby') || '', el.getAttribute('href') || ''].join(' ');
+    const refs = [el.id || '', el.getAttribute('aria-labelledby') || '', el.getAttribute('href') || '', el.querySelector && el.querySelector('a[href*="/playlist/"]') && el.querySelector('a[href*="/playlist/"]').getAttribute('href') || ''].join(' ');
     return (wanted && text.includes(wanted)) || (wantedId && refs.includes(wantedId));
   });
   if (!match) {
-    return JSON.stringify({ opened: false, reason: 'playlist-not-found', visibleText: document.body.innerText.slice(0, 1200) });
+    return JSON.stringify({ opened: false, reason: 'sidebar-playlist-not-found', visibleText: searchRoots.map((root) => root.innerText || root.textContent || '').join('\n---\n').slice(0, 1600) });
   }
   match.scrollIntoView({ block: 'center' });
-  const target = match.closest('[role="row"]') || match.closest('[role="group"]') || match;
-  for (const item of [target, match]) {
+  const target = match.querySelector && match.querySelector('a[href*="/playlist/"], a[href*="spotify:playlist:"]') || match.closest('a[href*="/playlist/"], a[href*="spotify:playlist:"]') || match.closest('[role="row"]') || match.closest('[role="group"]') || match;
+  for (const item of [target, match].filter((el, index, list) => el && !isStudifyOwned(el) && list.indexOf(el) === index)) {
     item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
     item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
     item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
     item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
     item.click();
   }
-  return JSON.stringify({ opened: true, clickedText: (target.innerText || target.textContent || '').trim().slice(0, 200) });
+  return JSON.stringify({ opened: true, clickedText: (target.innerText || target.textContent || '').trim().slice(0, 200), clickedHref: target.getAttribute && target.getAttribute('href') || '', sidebarHosts: sidebarHosts.length });
 })()
 "@
 
@@ -245,15 +291,54 @@ $captureExpression = @"
     const key = Object.getOwnPropertyNames(el).find((name) => name.startsWith('__reactFiber$'));
     return key ? el[key] : null;
   };
+  const inspectProps = (props) => {
+    if (!props || typeof props !== 'object') return null;
+    if (typeof props.uri === 'string' && props.uri.startsWith('spotify:track:')) return props;
+    if (props.track && typeof props.track.uri === 'string' && props.track.uri.startsWith('spotify:track:')) return props.track;
+    if (props.item && typeof props.item.uri === 'string' && props.item.uri.startsWith('spotify:track:')) return props.item;
+    return null;
+  };
   const getTrackProps = (fiber) => {
     let node = fiber;
     for (let i = 0; node && i < 32; i += 1, node = node.return) {
-      const props = node.memoizedProps || node.pendingProps;
-      if (props && typeof props.uri === 'string' && props.uri.startsWith('spotify:track:')) {
-        return props;
-      }
+      const props = inspectProps(node.memoizedProps) || inspectProps(node.pendingProps);
+      if (props) return props;
     }
     return null;
+  };
+  const getTrackHref = (row) => {
+    const link = row.querySelector && row.querySelector('a[href*="/track/"], a[href*="spotify:track:"]');
+    const href = link && link.getAttribute('href') || row.getAttribute('href') || '';
+    const match = String(href).match(/track[:/]([^:?/#]+)/i);
+    return match ? 'spotify:track:' + match[1] : '';
+  };
+  const getMainHost = () => {
+    return document.querySelector('.main-view-container__scroll-node-child') ||
+      document.querySelector('[data-testid="playlist-page"]') ||
+      document.querySelector('main') ||
+      document.querySelector('#main-view') ||
+      document.body;
+  };
+  const getCandidateRows = () => {
+    const host = getMainHost();
+    const selectors = [
+      '[data-testid="tracklist-row"]',
+      '[role="row"][aria-rowindex]',
+      '[role="row"]',
+      '[data-encore-id="listRow"]'
+    ];
+    const seen = [];
+    selectors.forEach((selector) => {
+      Array.from(host.querySelectorAll(selector)).forEach((row) => {
+        if (seen.includes(row)) return;
+        const text = (row.innerText || row.textContent || '').trim();
+        if (!text) return;
+        if (/^(#\s*)?Title\s+Album|Date added|Custom order|Your Library|Create|Recents$/i.test(text.replace(/\n+/g, ' '))) return;
+        if (!/\d+:\d{2}/.test(text) && !getTrackHref(row) && !getTrackProps(getFiber(row))) return;
+        seen.push(row);
+      });
+    });
+    return seen;
   };
   const parseRow = (row, index) => {
     const props = getTrackProps(getFiber(row)) || {};
@@ -264,13 +349,16 @@ $captureExpression = @"
     const hasExplicitMarker = lines[offset + 1] === 'E';
     const artistLine = hasExplicitMarker ? lines[offset + 2] : lines[offset + 1];
     const albumLine = hasExplicitMarker ? lines[offset + 3] : lines[offset + 2];
+    const durationLine = [...lines].reverse().find((line) => /^\d+:\d{2}(:\d{2})?$/.test(line)) || '';
+    const title = props.name || props.title || lines[offset] || '';
+    if (!title || /^(#|Title|Album|Date added|Custom order)$/i.test(title)) return null;
     return {
       index: rowNumber,
-      uri: props.uri || '',
-      title: props.name || props.title || lines[offset] || '',
+      uri: props.uri || getTrackHref(row) || '',
+      title,
       artists: Array.isArray(props.artists) ? props.artists.map((artist) => artist.name || artist.title || artist).filter(Boolean) : ((artistLine || '').split(',').map((artist) => artist.trim()).filter(Boolean)),
       album: props.albumName || props.album || albumLine || '',
-      duration: lines[lines.length - 1] || '',
+      duration: durationLine || lines[lines.length - 1] || '',
       contextUri: props.contextUri || '',
       isPlayable: props.isPlayable,
       isActive: props.isActive,
@@ -290,9 +378,9 @@ $captureExpression = @"
   if (host) host.scrollTop = 0;
   await sleep(900);
   for (let i = 0; i < 80; i += 1) {
-    const rows = document.querySelectorAll('[data-testid="tracklist-row"]');
+    const rows = getCandidateRows();
     const before = captured.size;
-    Array.from(rows).map(parseRow).filter((track) => track.uri || track.title).forEach((track) => {
+    Array.from(rows).map(parseRow).filter((track) => track && (track.uri || track.title)).forEach((track) => {
       captured.set(track.uri || (String(track.index) + ':' + String(track.title || '')), track);
     });
     if (captured.size === before) {
@@ -310,6 +398,8 @@ $captureExpression = @"
     await sleep(250);
   }
   const tracks = Array.from(captured.values()).sort((a, b) => a.index - b.index);
+  const mainHost = getMainHost();
+  const mainText = (mainHost && (mainHost.innerText || mainHost.textContent) || '').slice(0, 1600);
   return JSON.stringify({
     capturedAt: new Date().toISOString(),
     href: location.href,
@@ -318,7 +408,17 @@ $captureExpression = @"
     playlistUri: $playlistUriJson,
     trackCount: tracks.length,
     tracks,
-    bodyText: document.body.innerText.slice(0, 1000)
+    bodyText: document.body.innerText.slice(0, 1000),
+    debug: {
+      dataTestRows: document.querySelectorAll('[data-testid="tracklist-row"]').length,
+      ariaRows: document.querySelectorAll('[role="row"][aria-rowindex]').length,
+      roleRows: document.querySelectorAll('[role="row"]').length,
+      encoreRows: document.querySelectorAll('[data-encore-id="listRow"]').length,
+      candidateRows: getCandidateRows().length,
+      mainHostTag: mainHost && mainHost.tagName || '',
+      mainHostClass: mainHost && mainHost.className || '',
+      mainText
+    }
   });
 })()
 "@
@@ -334,6 +434,17 @@ do {
 } while ((Get-Date) -lt $deadline)
 
 if (-not $seed -or $seed.trackCount -le 0) {
+    if ($seed -and $seed.debug) {
+        Write-Host "Seed capture diagnostics:"
+        Write-Host "  href        : $($seed.href)"
+        Write-Host "  dataTestRows: $($seed.debug.dataTestRows)"
+        Write-Host "  ariaRows    : $($seed.debug.ariaRows)"
+        Write-Host "  roleRows    : $($seed.debug.roleRows)"
+        Write-Host "  encoreRows  : $($seed.debug.encoreRows)"
+        Write-Host "  candidateRows: $($seed.debug.candidateRows)"
+        Write-Host "  mainHost    : $($seed.debug.mainHostTag) $($seed.debug.mainHostClass)"
+        Write-Host "  mainText    : $($seed.debug.mainText)"
+    }
     throw "Timed out waiting for track rows for '$PlaylistName'."
 }
 

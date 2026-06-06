@@ -1,0 +1,97 @@
+{
+  "id": "studify-offline-native-click-play-pause",
+  "description": "Start online, switch offline, open Kale, click an offline song, then click Spotify's default play/pause button to pause and resume Studify audio.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "offline-native-click-play-pause"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "offline row starts audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click Spotify native play/pause to pause",
+      "action": "togglePlay"
+    },
+    {
+      "name": "native click paused Studify audio",
+      "assert": "studifyOfflineNativeClickPausedStudifyAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-native-click-paused"
+    },
+    {
+      "name": "click Spotify native play/pause to resume",
+      "action": "togglePlay"
+    },
+    {
+      "name": "native click resumed Studify audio",
+      "assert": "studifyOfflineNativeClickResumedStudifyAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "captureProgressBaseline",
+      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; window.__studifyProgressBaseline = { trackKey: snap.currentTrackKey || '', currentTimeMs: Number(snap.audioCurrentTimeMs || 0) }; return { success: Boolean(window.__studifyProgressBaseline.trackKey), baseline: window.__studifyProgressBaseline }; })()"
+    },
+    {
+      "type": "wait",
+      "milliseconds": 900
+    },
+    {
+      "name": "progress advances after native resume",
+      "assert": "studifyOfflineAudioProgressAdvancedSinceBaseline",
+      "minDeltaMs": 250,
+      "timeoutMs": 1200,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-native-click-resumed"
+    }
+  ],
+  "expected": {
+    "outcome": "Spotify's native play/pause button toggles Studify offline audio, not stale Spotify online playback."
+  }
+}

@@ -7,12 +7,17 @@ param(
     [switch]$NoProbe,
     [switch]$DeepElementPatch,
     [switch]$PatchNetworkData,
-    [switch]$NoForceOffline
+    [switch]$NoForceOffline,
+    [string]$LocalDownloadsPath = 'C:\Users\William\Desktop\Spotify',
+    [string]$LocalMediaBaseUrl = 'http://127.0.0.1:43879/media',
+    [string]$OutputDirectory,
+    [switch]$ReplaceLibrary,
+    [switch]$SetDefaultPlaylist
 )
 
 $ErrorActionPreference = 'Stop'
-$HardcodedLocalDownloadsPath = 'C:\Users\William\Desktop\Spotify'
-$HardcodedLocalMediaBaseUrl = 'http://127.0.0.1:43879/media'
+$HardcodedLocalDownloadsPath = $LocalDownloadsPath
+$HardcodedLocalMediaBaseUrl = $LocalMediaBaseUrl.TrimEnd('/')
 
 function Get-RepoRoot {
     return (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -150,7 +155,7 @@ function ConvertTo-LocalMediaUrl {
     param([string]$FileName)
 
     if (-not $FileName) { return $null }
-    return "$HardcodedLocalMediaBaseUrl/$([Uri]::EscapeDataString($FileName))"
+    return "$($HardcodedLocalMediaBaseUrl.TrimEnd('/'))/$([Uri]::EscapeDataString($FileName))"
 }
 
 function ConvertTo-StudifyKeyPart {
@@ -231,6 +236,80 @@ function Convert-DurationToMilliseconds {
     }
 
     return $null
+}
+
+function ConvertTo-PropertyMap {
+    param($Value)
+
+    $map = [ordered]@{}
+    if ($null -eq $Value) {
+        return $map
+    }
+
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in $Value.Keys) {
+            $map[[string]$key] = $Value[$key]
+        }
+        return $map
+    }
+
+    foreach ($property in $Value.PSObject.Properties) {
+        $map[$property.Name] = $property.Value
+    }
+    return $map
+}
+
+function Copy-PropertyMapEntries {
+    param(
+        [System.Collections.Specialized.OrderedDictionary]$Target,
+        $Source
+    )
+
+    $sourceMap = ConvertTo-PropertyMap -Value $Source
+    foreach ($key in $sourceMap.Keys) {
+        $Target[$key] = $sourceMap[$key]
+    }
+}
+
+function Merge-StudifyLibraryManifest {
+    param(
+        $Existing,
+        $Incoming,
+        [bool]$UseIncomingDefault
+    )
+
+    if ($null -eq $Existing -or -not $Existing.playlists -or -not $Existing.tracks -or -not $Existing.playlistTracks) {
+        return $Incoming
+    }
+
+    $mergedPlaylists = ConvertTo-PropertyMap -Value $Existing.playlists
+    $mergedTracks = ConvertTo-PropertyMap -Value $Existing.tracks
+    $mergedPlaylistTracks = ConvertTo-PropertyMap -Value $Existing.playlistTracks
+    $mergedDownloads = ConvertTo-PropertyMap -Value $Existing.downloads
+    $mergedArtwork = ConvertTo-PropertyMap -Value $Existing.artwork
+    $mergedIndexes = ConvertTo-PropertyMap -Value $Existing.indexes
+
+    Copy-PropertyMapEntries -Target $mergedPlaylists -Source $Incoming.playlists
+    Copy-PropertyMapEntries -Target $mergedTracks -Source $Incoming.tracks
+    Copy-PropertyMapEntries -Target $mergedPlaylistTracks -Source $Incoming.playlistTracks
+    Copy-PropertyMapEntries -Target $mergedDownloads -Source $Incoming.downloads
+    Copy-PropertyMapEntries -Target $mergedArtwork -Source $Incoming.artwork
+
+    $incomingDefault = $Incoming.indexes.defaultPlaylistKey
+    if ($UseIncomingDefault -or -not $mergedIndexes.Contains('defaultPlaylistKey') -or -not $mergedIndexes['defaultPlaylistKey']) {
+        $mergedIndexes['defaultPlaylistKey'] = $incomingDefault
+    }
+
+    return [ordered]@{
+        schemaVersion = 1
+        profile = $Incoming.profile
+        playlists = $mergedPlaylists
+        tracks = $mergedTracks
+        playlistTracks = $mergedPlaylistTracks
+        downloads = $mergedDownloads
+        artwork = $mergedArtwork
+        indexes = $mergedIndexes
+    }
 }
 
 function New-StudifyLibraryManifest {
@@ -544,17 +623,37 @@ $fixture = [ordered]@{
     builtAt = (Get-Date).ToUniversalTime().ToString('o')
     localDownloadsPath = $HardcodedLocalDownloadsPath
     localMediaBaseUrl = $HardcodedLocalMediaBaseUrl
-    library = $library
-    tracks = $tracks
 }
 
-$fixturePath = Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\offline-fixtures.json"
-$fixtureDir = Split-Path -Parent $fixturePath
+$fixtureDir = if ($OutputDirectory) {
+    if (-not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) {
+        New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    }
+    (Resolve-Path -LiteralPath $OutputDirectory).Path
+}
+else {
+    Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile"
+}
+
+$fixturePath = Join-Path $fixtureDir 'offline-fixtures.json'
 if (-not (Test-Path -LiteralPath $fixtureDir -PathType Container)) {
     New-Item -ItemType Directory -Path $fixtureDir -Force | Out-Null
 }
 
 $libraryPath = Join-Path $fixtureDir 'studify-library.json'
+$existingLibrary = $null
+if (-not $ReplaceLibrary -and (Test-Path -LiteralPath $libraryPath -PathType Leaf)) {
+    $existingLibraryRaw = Get-Content -LiteralPath $libraryPath -Raw -Encoding UTF8
+    if (-not [string]::IsNullOrWhiteSpace($existingLibraryRaw)) {
+        $existingLibrary = $existingLibraryRaw | ConvertFrom-Json
+    }
+}
+
+if ($existingLibrary) {
+    $library = Merge-StudifyLibraryManifest -Existing $existingLibrary -Incoming $library -UseIncomingDefault ([bool]$SetDefaultPlaylist)
+    $fixture['library'] = $library
+}
+
 $libraryJson = $library | ConvertTo-Json -Depth 30
 [System.IO.File]::WriteAllText($libraryPath, $libraryJson + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 
@@ -565,6 +664,8 @@ Write-Host "Built offline fixture from seed:"
 Write-Host "  Seed   : $resolvedSeedPath"
 Write-Host "  Fixture: $fixturePath"
 Write-Host "  Library: $libraryPath"
+Write-Host "  Downloads: $HardcodedLocalDownloadsPath"
+Write-Host "  Media URL: $HardcodedLocalMediaBaseUrl"
 Write-Host "Tracks marked downloaded: $($tracks.Count)"
 $availableCount = @($tracks | Where-Object { $_.localDownloadAvailable }).Count
 $unavailableCount = @($tracks | Where-Object { -not $_.localDownloadAvailable }).Count

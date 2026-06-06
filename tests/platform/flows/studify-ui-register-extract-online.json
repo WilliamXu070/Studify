@@ -1,0 +1,47 @@
+{
+  "id": "studify-ui-register-extract-online",
+  "description": "Open Spotify online, navigate to a real playlist, and extract the full DOM/style/icon registry for matching Studify offline UI.",
+  "metadata": {
+    "component": "SpotifyUiRegistry",
+    "runtimeMode": "online",
+    "testType": "ui-registry-extraction"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale online playlist",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "online playlist title is visible",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "online-playlist-reference"
+    },
+    {
+      "type": "capture",
+      "name": "spotifyUiRegistry",
+      "outputFile": "spotify-ui-registry-online.json",
+      "expression": "(() => { if (!window.__studifySemanticRuntime) return { success: false, reason: 'missing-semantic-runtime' }; return window.__studifySemanticRuntime.action('extractSpotifyUiRegistry', { rowLimit: 16, playlistItemLimit: 16, globalIconLimit: 220 }); })()"
+    },
+    {
+      "type": "screenshot",
+      "name": "online-playlist-reference-after-registry"
+    }
+  ],
+  "expected": {
+    "outcome": "A standalone spotify-ui-registry-online.json artifact contains playlist, row, sidebar, right panel, bottom player, and icon layout data."
+  }
+}

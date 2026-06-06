@@ -8,6 +8,12 @@ param(
     [switch]$OfflineMode,
     [switch]$Online,
     [switch]$NoClientOffline,
+    [switch]$NetworkBlock,
+    [switch]$StudifyHelper,
+    [switch]$DisableOfflineHome,
+    [switch]$DisableOfflinePlaylists,
+    [ValidateSet('', 'online', 'offline')]
+    [string]$StudifyInitialMode = '',
     [string]$ArtifactsDir
 )
 
@@ -24,6 +30,34 @@ $runId = Get-Date -Format 'yyyyMMdd_HHmmss'
 $artifactsDir = if ($ArtifactsDir) { $ArtifactsDir } else { Join-Path $testsRoot "platform\\artifacts\\$runId" }
 New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 
+function Test-StudifyMediaServer {
+    try {
+        $response = Invoke-WebRequest -Uri 'http://127.0.0.1:43879/health' -UseBasicParsing -TimeoutSec 1
+        return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+    }
+    catch {
+        return $false
+    }
+}
+
+$mediaServerProcess = $null
+if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
+    $mediaRoot = 'C:\Users\William\Desktop\Spotify'
+    $mediaServerScript = Join-Path $repoRoot 'scripts\Start-StudifyLocalMediaServer.ps1'
+    if ((Test-Path -LiteralPath $mediaRoot -PathType Container) -and (Test-Path -LiteralPath $mediaServerScript -PathType Leaf)) {
+        $mediaStdout = Join-Path $artifactsDir 'media-server.stdout.log'
+        $mediaStderr = Join-Path $artifactsDir 'media-server.stderr.log'
+        $mediaServerProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-File', $mediaServerScript,
+            '-RootPath', $mediaRoot,
+            '-Port', '43879'
+        ) -WindowStyle Hidden -PassThru -RedirectStandardOutput $mediaStdout -RedirectStandardError $mediaStderr
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 $sessionFile = Join-Path $artifactsDir 'session.json'
 $flowPath = Join-Path $testsRoot "platform\\flows\\$Flow.json"
 $selectorMapPath = Join-Path $testsRoot 'platform\\maps\\spotify-selectors.json'
@@ -36,20 +70,29 @@ if (-not (Test-Path -LiteralPath $selectorMapPath -PathType Leaf)) {
 }
 
 Write-Host "Starting SpotX lab session..."
+$effectiveNoClientOffline = $NoClientOffline
+if ($OfflineMode -and -not $Online -and -not $NetworkBlock) {
+    $effectiveNoClientOffline = $true
+    Write-Host "Offline UI mode requested without -NetworkBlock; network isolation is disabled for non-admin test launch."
+}
 & (Join-Path $testsRoot 'platform\\orchestrator\\Start-TestSession.ps1') `
     -Profile $Profile `
     -SpotifySourcePath $SpotifySourcePath `
     -RemoteDebugPort $RemoteDebugPort `
         -StartupTimeoutSeconds $StartupTimeoutSeconds `
     -Online:$Online `
-    -NoClientOffline:$NoClientOffline `
+    -NoClientOffline:$effectiveNoClientOffline `
+    -StudifyHelper:$StudifyHelper `
+    -DisableOfflineHome:$DisableOfflineHome `
+    -DisableOfflinePlaylists:$DisableOfflinePlaylists `
+    -StudifyInitialMode $StudifyInitialMode `
     -Probe:(-not $Online) `
     -OfflineMode:$OfflineMode `
     -OutputPath $sessionFile `
     -RepoRoot $repoRoot
 
 $session = Get-Content -LiteralPath $sessionFile -Raw -Encoding UTF8 | ConvertFrom-Json
-Write-Host "Session started. SpotifyPid=$($session.spotifyProcessId)"
+Write-Host "Session started. SpotifyPid=$($session.spotifyProcessId) RemoteDebugPort=$($session.remoteDebugPort) RemoteDebugReady=$($session.remoteDebugReady)"
 
 try {
     Write-Host "Running flow: $Flow"
@@ -69,5 +112,8 @@ finally {
     }
     else {
         Write-Host "Session kept running by request. Artifacts: $artifactsDir"
+    }
+    if ($mediaServerProcess -and -not $mediaServerProcess.HasExited) {
+        Stop-Process -Id $mediaServerProcess.Id -Force -ErrorAction SilentlyContinue
     }
 }

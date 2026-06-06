@@ -6,10 +6,35 @@ param(
     [ValidateSet('online', 'offline')]
     [string]$Mode,
 
-    [bool]$ProbeEnabled = $false
+    [bool]$ProbeEnabled = $false,
+    [bool]$DisableOfflineHome = $false,
+    [bool]$DisableOfflinePlaylists = $false,
+    [bool]$ResetPlaylistCaptureCache = $false
 )
 
 $ErrorActionPreference = 'Stop'
+$MaxFixtureReadBytes = 5MB
+$AllowedFixtureFields = @(
+    'enabled',
+    'forceOffline',
+    'showMarkers',
+    'probe',
+    'deepElementPatch',
+    'patchNetworkData',
+    'renderSeededPlaylistFallback',
+    'playlistName',
+    'playlistUri',
+    'seedPath',
+    'seededAt',
+    'builtAt',
+    'localDownloadsPath',
+    'localMediaBaseUrl',
+    'runtimeMode',
+    'disableOfflineHome',
+    'disableOfflinePlaylists',
+    'studifyRuntimeConfig',
+    'studifyDownloadCacheSeed'
+)
 
 function Get-ExistingProp {
     param(
@@ -27,16 +52,49 @@ function Get-ExistingProp {
 
 $fixture = $null
 if (Test-Path -LiteralPath $FixturePath -PathType Leaf) {
-    $raw = Get-Content -Raw -LiteralPath $FixturePath
+    $fixtureItem = Get-Item -LiteralPath $FixturePath
+    if ($fixtureItem.Length -le $MaxFixtureReadBytes) {
+        $raw = Get-Content -Raw -LiteralPath $FixturePath
     if (-not [string]::IsNullOrWhiteSpace($raw)) {
         $fixture = $raw | ConvertFrom-Json
+    }
+    }
+    else {
+        Write-Warning "Ignoring oversized offline fixture ($($fixtureItem.Length) bytes): $FixturePath"
     }
 }
 
 $properties = [ordered]@{}
 if ($null -ne $fixture) {
     foreach ($property in $fixture.PSObject.Properties) {
-        $properties[$property.Name] = $property.Value
+        if ($AllowedFixtureFields -contains $property.Name) {
+            $properties[$property.Name] = $property.Value
+        }
+    }
+}
+
+$parent = Split-Path -Parent $FixturePath
+$sidecarLibraryPath = if ($parent) { Join-Path $parent 'studify-library.json' } else { $null }
+$sidecarDownloadSeedPath = if ($parent) { Join-Path $parent 'studify-download-cache.seed.json' } else { $null }
+if ($ResetPlaylistCaptureCache -and $sidecarLibraryPath -and (Test-Path -LiteralPath $sidecarLibraryPath -PathType Leaf)) {
+    Remove-Item -LiteralPath $sidecarLibraryPath -Force -ErrorAction SilentlyContinue
+}
+if (-not $ResetPlaylistCaptureCache -and $sidecarLibraryPath -and (Test-Path -LiteralPath $sidecarLibraryPath -PathType Leaf)) {
+    $sidecarLibraryRaw = Get-Content -LiteralPath $sidecarLibraryPath -Raw -Encoding UTF8
+    if (-not [string]::IsNullOrWhiteSpace($sidecarLibraryRaw)) {
+        $sidecarLibrary = $sidecarLibraryRaw | ConvertFrom-Json
+        if ($sidecarLibrary -and $sidecarLibrary.schemaVersion -eq 1 -and $sidecarLibrary.playlists -and $sidecarLibrary.tracks -and $sidecarLibrary.playlistTracks) {
+            $properties['library'] = $sidecarLibrary
+        }
+    }
+}
+if (-not $ResetPlaylistCaptureCache -and $sidecarDownloadSeedPath -and (Test-Path -LiteralPath $sidecarDownloadSeedPath -PathType Leaf)) {
+    $sidecarDownloadSeedRaw = Get-Content -LiteralPath $sidecarDownloadSeedPath -Raw -Encoding UTF8
+    if (-not [string]::IsNullOrWhiteSpace($sidecarDownloadSeedRaw)) {
+        $sidecarDownloadSeed = $sidecarDownloadSeedRaw | ConvertFrom-Json
+        if ($sidecarDownloadSeed -and $sidecarDownloadSeed.schemaVersion -eq 2) {
+            $properties['studifyDownloadCacheSeed'] = $sidecarDownloadSeed
+        }
     }
 }
 
@@ -66,10 +124,12 @@ $properties['studifyRuntimeConfig'] = [ordered]@{
         downloadMarkers = $false
         onlineSignalsPatch = $false
         offlineShell = $isOffline
+        disableOfflineHome = [bool]$DisableOfflineHome
+        disableOfflinePlaylists = [bool]$DisableOfflinePlaylists
+        resetPlaylistCaptureCache = [bool]$ResetPlaylistCaptureCache
     }
 }
 
-$parent = Split-Path -Parent $FixturePath
 if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
 }

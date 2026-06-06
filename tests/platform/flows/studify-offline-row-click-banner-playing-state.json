@@ -1,0 +1,88 @@
+{
+  "id": "studify-offline-row-click-banner-playing-state",
+  "description": "Start online, switch offline, open Kale, click an offline song, and verify the bottom banner contract, native play/pause state, right panel, selected row, and audio progress.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "offline-row-click-banner-playing-state",
+    "layoutBaseline": "spotify-ui-registry-online-rerun"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 1,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "banner is correct playing state",
+      "assert": "studifyOfflineRowClickBannerPlayingState",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "captureProgressBaseline",
+      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; window.__studifyProgressBaseline = { trackKey: snap.currentTrackKey || '', currentTimeMs: Number(snap.audioCurrentTimeMs || 0) }; return { success: Boolean(window.__studifyProgressBaseline.trackKey), baseline: window.__studifyProgressBaseline }; })()"
+    },
+    {
+      "type": "wait",
+      "milliseconds": 900
+    },
+    {
+      "name": "offline audio progress advances",
+      "assert": "studifyOfflineAudioProgressAdvancedSinceBaseline",
+      "minDeltaMs": 250,
+      "timeoutMs": 1200,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-row-click-banner-playing-state"
+    }
+  ],
+  "expected": {
+    "outcome": "The clicked offline song owns the selected row, bottom banner, right panel, native pause state, and advancing Studify audio progress without custom next/previous controls in the banner."
+  }
+}

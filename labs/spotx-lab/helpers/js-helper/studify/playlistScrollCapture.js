@@ -1,0 +1,829 @@
+(function installStudifyPlaylistScrollCapture(global) {
+  if (!global || global.__studifyPlaylistScrollCapture && global.__studifyPlaylistScrollCapture.version === "1.4.1") {
+    return;
+  }
+
+  const CACHE_KEY = "studify.playlistDownloadCache.v1";
+
+  const state = {
+    version: "1.4.1",
+    status: "idle",
+    lastSnapshot: null,
+    rowsByKey: new Map(),
+    activeJob: null,
+    error: null,
+    cacheResetAt: null,
+    applyTimer: null,
+    observer: null,
+    captureMode: "download",
+    seedInstalledAt: null
+  };
+
+  function normalize(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function runtimeConfig() {
+    return global.__studifyEmbeddedFixture && global.__studifyEmbeddedFixture.studifyRuntimeConfig || {};
+  }
+
+  function embeddedFixture() {
+    return global.__studifyEmbeddedFixture || {};
+  }
+
+  function resetToken() {
+    const config = runtimeConfig();
+    return String(config.generatedAt || "manual");
+  }
+
+  function keyPart(value) {
+    return normalize(value).replace(/\s+/g, "-") || "unknown";
+  }
+
+  function visible(node) {
+    if (!node || !node.getBoundingClientRect) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) return false;
+    const style = global.getComputedStyle ? global.getComputedStyle(node) : null;
+    return !(style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0"));
+  }
+
+  function toArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function unique(items) {
+    const seen = new Set();
+    return items.filter(function keep(item) {
+      const key = item && item.url || item;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+
+  function parseSrcset(value) {
+    return String(value || "").split(",").map(function parseCandidate(part) {
+      const pieces = part.trim().split(/\s+/);
+      const url = pieces[0] || "";
+      const size = pieces[1] || "";
+      const widthMatch = size.match(/^(\d+)w$/);
+      return url ? {
+        url: url,
+        width: widthMatch ? Number(widthMatch[1]) : null,
+        height: widthMatch ? Number(widthMatch[1]) : null,
+        quality: widthMatch && Number(widthMatch[1]) >= 300 ? "high" : "visible"
+      } : null;
+    }).filter(Boolean);
+  }
+
+  function imageCandidatesFrom(node, fallbackQuality) {
+    if (!node) return [];
+    const candidates = [];
+    const imageNodes = [];
+    if (node.matches && node.matches("img")) imageNodes.push(node);
+    if (node.querySelectorAll) {
+      Array.prototype.forEach.call(node.querySelectorAll("img"), function add(img) { imageNodes.push(img); });
+    }
+    imageNodes.forEach(function addImage(img) {
+      const src = img.currentSrc || img.src || img.getAttribute("src") || "";
+      if (src) {
+        candidates.push({
+          url: src,
+          width: img.naturalWidth || null,
+          height: img.naturalHeight || null,
+          quality: fallbackQuality || "visible"
+        });
+      }
+      parseSrcset(img.getAttribute("srcset")).forEach(function add(candidate) { candidates.push(candidate); });
+    });
+    if (global.getComputedStyle) {
+      const style = global.getComputedStyle(node);
+      const background = style && style.backgroundImage || "";
+      const match = background.match(/url\(["']?([^"')]+)["']?\)/);
+      if (match) {
+        candidates.push({ url: match[1], width: null, height: null, quality: fallbackQuality || "visible" });
+      }
+    }
+    return unique(candidates);
+  }
+
+  function durationToMs(duration) {
+    const text = String(duration || "");
+    if (!/^\d+:\d{2}(:\d{2})?$/.test(text)) return null;
+    const parts = text.split(":").map(function number(part) { return Number(part); });
+    if (parts.length === 2) return ((parts[0] * 60) + parts[1]) * 1000;
+    return ((parts[0] * 3600) + (parts[1] * 60) + parts[2]) * 1000;
+  }
+
+  function parseDateAddedText(lines) {
+    const text = toArray(lines).find(function findDate(line) {
+      return /^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\s+\d{1,2},\s+\d{4}$/i.test(String(line || "").trim()) ||
+        /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(String(line || "").trim()) ||
+        /^\d{4}-\d{2}-\d{2}$/.test(String(line || "").trim());
+    });
+    return text || "";
+  }
+
+  function dateAddedTimestamp(value) {
+    const parsed = Date.parse(String(value || ""));
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function escapeRegExp(value) {
+    return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function getTrackHref(row) {
+    const link = row && row.querySelector && row.querySelector("a[href*='/track/'],a[href*='spotify:track:']");
+    const href = link && (link.getAttribute("href") || link.href) || "";
+    const match = String(href).match(/track[:/]([^:?/#]+)/i);
+    return {
+      href: href,
+      uri: match ? "spotify:track:" + match[1] : ""
+    };
+  }
+
+  function rowTextLines(row) {
+    return String(row && (row.innerText || row.textContent) || "")
+      .split(/\n+/)
+      .map(function trim(line) { return line.trim(); })
+      .filter(Boolean);
+  }
+
+  function looksLikeTrackRow(row) {
+    if (!row || !visible(row)) return false;
+    if (row.closest && row.closest("#studify-offline-root,[data-studify-owned],[data-studify-track-row]")) return false;
+    const lines = rowTextLines(row);
+    if (!lines.length) return false;
+    const text = normalize(lines.join(" "));
+    if (/^(# )?title album|date added|custom order|your library|create|recents$/.test(text)) return false;
+    return Boolean(getTrackHref(row).uri || lines.some(function hasDuration(line) { return /^\d+:\d{2}(:\d{2})?$/.test(line); }));
+  }
+
+  function readRow(row, index) {
+    const captureMode = arguments.length > 2 && arguments[2] === "capture";
+    if (!looksLikeTrackRow(row)) return null;
+    const lines = rowTextLines(row);
+    const numericFirst = lines[0] && /^\d+$/.test(lines[0]);
+    const position = numericFirst ? Number(lines[0]) : index + 1;
+    const offset = numericFirst ? 1 : 0;
+    const duration = lines.slice().reverse().find(function isDuration(line) { return /^\d+:\d{2}(:\d{2})?$/.test(line); }) || "";
+    const durationIndex = duration ? lines.indexOf(duration) : -1;
+    const content = durationIndex >= 0 ? lines.slice(offset, durationIndex) : lines.slice(offset);
+    const title = content[0] || "";
+    if (!title || /^(title|album|date added)$/i.test(title)) return null;
+    const explicitOffset = content[1] === "E" ? 1 : 0;
+    const artistLine = content[1 + explicitOffset] || "";
+    const album = content[2 + explicitOffset] || "";
+    const dateAddedText = parseDateAddedText(content);
+    const trackRef = getTrackHref(row);
+    const artists = artistLine ? artistLine.split(",").map(function trim(artist) { return artist.trim(); }).filter(Boolean) : [];
+    const key = trackRef.uri || ["fallback", keyPart(title), keyPart(artistLine), keyPart(duration)].join(":");
+    const images = imageCandidatesFrom(row, "visible");
+    return {
+      position: position,
+      key: key,
+      uri: trackRef.uri,
+      spotifyHref: trackRef.href,
+      title: title,
+      artists: artists,
+      album: album,
+      duration: duration,
+      durationMs: durationToMs(duration),
+      dateAdded: dateAddedText,
+      dateAddedText: dateAddedText,
+      dateAddedTimestamp: dateAddedTimestamp(dateAddedText),
+      explicit: content[1] === "E",
+      imageUrl: images[0] && images[0].url || "",
+      imageCandidates: images,
+      rowText: lines.join("\n"),
+      downloadState: captureMode ? "downloaded" : getDownloadStateForTrack(key, row),
+      capturedFrom: "dom-row"
+    };
+  }
+
+  function emptyDownloadCache() {
+    return {
+      schemaVersion: 2,
+      updatedAt: "",
+      playlists: {},
+      songs: {},
+      songPlaylists: {},
+      downloads: {},
+      indexes: {
+        playlistAliases: {},
+        songAliases: {},
+        downloadedSongKeys: []
+      }
+    };
+  }
+
+  function normalizeDownloadStatus(value) {
+    const status = String(value || "").toLowerCase();
+    if (status === "audio" || status === "downloaded") return "audio";
+    if (status === "missing" || status === "unavailable") return "missing";
+    return "metadata";
+  }
+
+  function normalizeMediaText(value) {
+    return normalize(value).replace(/\b(official|audio|video|lyrics|lyric|remaster|remastered|feat|ft)\b/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function getSeedCache() {
+    const seed = embeddedFixture().studifyDownloadCacheSeed;
+    return seed && seed.schemaVersion === 2 ? normalizeDownloadCache(seed) : null;
+  }
+
+  function getLocalMediaIndex() {
+    const raw = embeddedFixture().studifyDownloadCacheSeed && embeddedFixture().studifyDownloadCacheSeed.localMediaIndex || embeddedFixture().studifyLocalMediaIndex || [];
+    return toArray(raw).map(function mapMedia(entry) {
+      const fileName = String(entry && entry.fileName || "");
+      const baseName = String(entry && entry.baseName || fileName.replace(/\.[^.]+$/, ""));
+      const normalizedName = String(entry && entry.normalizedName || normalizeMediaText(baseName));
+      return {
+        fileName: fileName,
+        baseName: baseName,
+        normalizedName: normalizedName,
+        localFilePath: String(entry && entry.localFilePath || ""),
+        localMediaUrl: String(entry && entry.localMediaUrl || ""),
+        lengthBytes: Number(entry && entry.lengthBytes || 0) || 0
+      };
+    }).filter(function hasUrl(entry) { return Boolean(entry.localMediaUrl); });
+  }
+
+  function matchLocalMedia(track) {
+    const mediaIndex = getLocalMediaIndex();
+    if (!track || !mediaIndex.length) return null;
+    const title = normalizeMediaText(track.title);
+    const artists = normalizeMediaText(toArray(track.artists).join(" "));
+    const titleArtist = normalizeMediaText([track.title, toArray(track.artists).join(" ")].filter(Boolean).join(" "));
+    if (!title) return null;
+    return mediaIndex.find(function exact(media) {
+      return media.normalizedName === title || media.normalizedName === titleArtist;
+    }) || mediaIndex.find(function contains(media) {
+      return media.normalizedName.includes(title) && (!artists || media.normalizedName.includes(artists.split(" ")[0] || artists));
+    }) || mediaIndex.find(function titleOnly(media) {
+      return media.normalizedName.includes(title) || title.includes(media.normalizedName);
+    }) || null;
+  }
+
+  function mergeDownloadCache(base, incoming) {
+    const cache = normalizeDownloadCache(base || {});
+    const seed = normalizeDownloadCache(incoming || {});
+    cache.playlists = Object.assign({}, seed.playlists || {}, cache.playlists || {});
+    cache.songs = Object.assign({}, seed.songs || {}, cache.songs || {});
+    cache.downloads = Object.assign({}, seed.downloads || {}, cache.downloads || {});
+    cache.songPlaylists = Object.assign({}, seed.songPlaylists || {}, cache.songPlaylists || {});
+    cache.indexes = Object.assign({}, seed.indexes || {}, cache.indexes || {});
+    cache.indexes.downloadedSongKeys = Object.keys(cache.downloads || {}).filter(function downloaded(songKey) {
+      return cache.downloads[songKey] && normalizeDownloadStatus(cache.downloads[songKey].status) !== "missing";
+    });
+    return cache;
+  }
+
+  function installSeedDownloadCacheIfProvided() {
+    const seed = getSeedCache();
+    if (!seed) return false;
+    const cache = loadDownloadCache();
+    const merged = mergeDownloadCache(cache, seed);
+    saveDownloadCache(merged);
+    state.seedInstalledAt = new Date().toISOString();
+    return true;
+  }
+
+  function songFromTrack(track, seenAt) {
+    return {
+      songKey: String(track && (track.songKey || track.key) || ""),
+      key: String(track && (track.songKey || track.key) || ""),
+      uri: String(track && track.uri || ""),
+      spotifyHref: String(track && track.spotifyHref || ""),
+      title: String(track && track.title || ""),
+      artists: toArray(track && track.artists),
+      artistList: toArray(track && track.artistList || track && track.artists),
+      album: String(track && track.album || ""),
+      albumUri: String(track && track.albumUri || ""),
+      albumHref: String(track && track.albumHref || ""),
+      duration: String(track && track.duration || ""),
+      durationMs: track && track.durationMs || null,
+      explicit: Boolean(track && track.explicit),
+      imageUrl: String(track && track.imageUrl || ""),
+      imageCandidates: toArray(track && track.imageCandidates),
+      rowText: String(track && track.rowText || ""),
+      capturedFrom: String(track && track.capturedFrom || "dom-row"),
+      metadataAvailable: true,
+      firstSeenAt: String(track && track.firstSeenAt || seenAt || ""),
+      lastSeenAt: String(seenAt || track && track.lastSeenAt || "")
+    };
+  }
+
+  function trackRefFromTrack(track, playlistKey, playlistName, capturedAt, index) {
+    return {
+      songKey: String(track && (track.songKey || track.key) || ""),
+      trackKey: String(track && (track.songKey || track.key) || ""),
+      playlistKey: String(playlistKey || ""),
+      playlistName: String(playlistName || ""),
+      position: Number(track && track.position || index + 1),
+      dateAdded: String(track && (track.dateAdded || track.dateAddedText) || ""),
+      dateAddedText: String(track && (track.dateAddedText || track.dateAdded) || ""),
+      dateAddedTimestamp: Number(track && track.dateAddedTimestamp || 0) || null,
+      addedBy: String(track && track.addedBy || ""),
+      capturedAt: String(capturedAt || "")
+    };
+  }
+
+  function mergeSong(previous, next) {
+    const merged = Object.assign({}, previous || {}, next || {});
+    merged.songKey = String(merged.songKey || merged.key || "");
+    merged.key = merged.songKey;
+    merged.artists = toArray(merged.artists);
+    merged.artistList = toArray(merged.artistList && merged.artistList.length ? merged.artistList : merged.artists);
+    merged.imageCandidates = unique(toArray(previous && previous.imageCandidates).concat(toArray(next && next.imageCandidates)));
+    merged.firstSeenAt = String(previous && previous.firstSeenAt || next && next.firstSeenAt || "");
+    merged.lastSeenAt = String(next && next.lastSeenAt || previous && previous.lastSeenAt || "");
+    merged.metadataAvailable = true;
+    return merged;
+  }
+
+  function upsertSongPlaylist(cache, songKey, ref) {
+    if (!songKey) return;
+    cache.songPlaylists[songKey] = toArray(cache.songPlaylists[songKey]);
+    const existingIndex = cache.songPlaylists[songKey].findIndex(function sameMembership(membership) {
+      return membership && membership.playlistKey === ref.playlistKey;
+    });
+    const membership = {
+      playlistKey: ref.playlistKey,
+      playlistName: ref.playlistName,
+      position: ref.position,
+      dateAddedText: ref.dateAddedText,
+      dateAddedTimestamp: ref.dateAddedTimestamp,
+      seenAt: ref.capturedAt
+    };
+    if (existingIndex >= 0) {
+      cache.songPlaylists[songKey][existingIndex] = Object.assign({}, cache.songPlaylists[songKey][existingIndex], membership);
+    }
+    else {
+      cache.songPlaylists[songKey].push(membership);
+    }
+  }
+
+  function normalizeDownloadCache(parsed) {
+    const cache = emptyDownloadCache();
+    if (!parsed || typeof parsed !== "object") return cache;
+    cache.updatedAt = String(parsed.updatedAt || "");
+
+    if (parsed.schemaVersion === 2) {
+      cache.playlists = parsed.playlists || {};
+      cache.songs = parsed.songs || {};
+      cache.songPlaylists = parsed.songPlaylists || {};
+      cache.downloads = parsed.downloads || {};
+      cache.indexes = Object.assign(cache.indexes, parsed.indexes || {});
+    }
+    else if (parsed.schemaVersion === 1) {
+      const oldTracks = parsed.tracks || {};
+      const oldPlaylists = parsed.playlists || {};
+      Object.keys(oldTracks).forEach(function migrateSong(songKey) {
+        const track = Object.assign({}, oldTracks[songKey] || {}, { key: songKey, songKey: songKey });
+        cache.songs[songKey] = songFromTrack(track, track.updatedAt || parsed.updatedAt || "");
+        if (track.downloadState === "downloaded" || track.metadataAvailable) {
+          cache.downloads[songKey] = {
+            songKey: songKey,
+            status: normalizeDownloadStatus(track.localDownloadUrl || track.localMediaUrl ? "audio" : "metadata"),
+            localMediaUrl: String(track.localDownloadUrl || track.localMediaUrl || ""),
+            localFileName: String(track.localDownloadFile || track.localFileName || ""),
+            localFilePath: String(track.localFilePath || ""),
+            downloadedAt: String(track.updatedAt || parsed.updatedAt || ""),
+            sourcePlaylistKey: "",
+            sourcePlaylistName: "",
+            unavailableReason: String(track.unavailableReason || "")
+          };
+        }
+      });
+      Object.keys(oldPlaylists).forEach(function migratePlaylist(playlistKey) {
+        const playlist = oldPlaylists[playlistKey] || {};
+        const refs = toArray(playlist.trackKeys).map(function mapRef(songKey, index) {
+          const track = oldTracks[songKey] || {};
+          return trackRefFromTrack(Object.assign({}, track, { key: songKey, songKey: songKey, position: index + 1 }), playlistKey, playlist.name, playlist.capturedAt || parsed.updatedAt || "", index);
+        });
+        cache.playlists[playlistKey] = Object.assign({}, playlist, {
+          key: String(playlist.key || playlistKey),
+          playlistKey: String(playlist.key || playlistKey),
+          trackRefs: refs,
+          trackKeys: refs.map(function keyOf(ref) { return ref.songKey; })
+        });
+        refs.forEach(function indexRef(ref) { upsertSongPlaylist(cache, ref.songKey, ref); });
+      });
+    }
+    return cache;
+  }
+
+  function loadDownloadCache() {
+    try {
+      const storage = global.localStorage;
+      const raw = storage && storage.getItem && storage.getItem(CACHE_KEY);
+      if (!raw) return emptyDownloadCache();
+      const parsed = JSON.parse(raw);
+      return normalizeDownloadCache(parsed);
+    }
+    catch (_) {
+      return emptyDownloadCache();
+    }
+  }
+
+  function saveDownloadCache(cache) {
+    try {
+      const storage = global.localStorage;
+      if (!storage || !storage.setItem) return;
+      cache.updatedAt = new Date().toISOString();
+      storage.setItem(CACHE_KEY, JSON.stringify(cache));
+    }
+    catch (_) {}
+  }
+
+  function resetDownloadCacheIfRequested() {
+    const config = runtimeConfig();
+    const capabilities = config.capabilities || {};
+    if (capabilities.resetPlaylistCaptureCache !== true) return false;
+
+    const guardKey = CACHE_KEY + ".resetToken";
+    const token = resetToken();
+    try {
+      const session = global.sessionStorage;
+      if (session && session.getItem && session.getItem(guardKey) === token) return false;
+      const storage = global.localStorage;
+      if (storage && storage.removeItem) {
+        storage.removeItem(CACHE_KEY);
+      }
+      else if (storage && storage.setItem) {
+        storage.setItem(CACHE_KEY, "");
+      }
+      if (session && session.setItem) session.setItem(guardKey, token);
+      state.cacheResetAt = new Date().toISOString();
+      return true;
+    }
+    catch (_) {
+      return false;
+    }
+  }
+
+  function isGenericPlaylistHref(value) {
+    const href = String(value || "");
+    return /xpui\.app\.spotify\.com\/index\.html/i.test(href) || /^about:blank$/i.test(href);
+  }
+
+  function playlistKeyFromUri(value) {
+    const raw = String(value || "").trim();
+    if (!raw || isGenericPlaylistHref(raw)) return "";
+    if (/collection\/tracks/i.test(raw) || /spotify:collection:tracks/i.test(raw)) {
+      return "studify:special:liked-songs";
+    }
+    const match = raw.match(/playlist[:/]([^:?/#]+)/i);
+    if (match) return "spotify:playlist:" + match[1];
+    return "";
+  }
+
+  function playlistCacheKey(playlist) {
+    const uriKey = playlistKeyFromUri(playlist && playlist.uri);
+    if (uriKey) return uriKey.toLowerCase();
+    const hrefKey = playlistKeyFromUri(playlist && playlist.href);
+    if (hrefKey) return hrefKey.toLowerCase();
+    const nameKey = keyPart(playlist && playlist.name);
+    return nameKey && nameKey !== "unknown" ? "studify:name:" + nameKey : "unknown-playlist";
+  }
+
+  function persistSnapshot(snapshotValue) {
+    if (!snapshotValue || !snapshotValue.tracks) return;
+    const cache = loadDownloadCache();
+    const playlist = snapshotValue.playlist || {};
+    const key = playlistCacheKey(playlist);
+    const capturedAt = snapshotValue.capturedAt || new Date().toISOString();
+    const refs = snapshotValue.tracks.map(function mapRef(track, index) {
+      return trackRefFromTrack(track, key, playlist.name, capturedAt, index);
+    }).filter(function hasSong(ref) { return Boolean(ref.songKey); });
+    cache.playlists[key] = Object.assign({}, playlist, {
+      key: key,
+      playlistKey: key,
+      capturedAt: capturedAt,
+      updatedAt: capturedAt,
+      trackRefs: refs,
+      trackKeys: refs.map(function trackKey(ref) { return ref.songKey; }).filter(Boolean)
+    });
+    const shouldMarkDownloaded = snapshotValue.captureMode !== "membership";
+    snapshotValue.tracks.forEach(function storeTrack(track) {
+      if (!track || !track.key) return;
+      const songKey = String(track.songKey || track.key);
+      cache.songs[songKey] = mergeSong(cache.songs[songKey], songFromTrack(Object.assign({}, track, { songKey: songKey }), capturedAt));
+      if (shouldMarkDownloaded) {
+        const localMedia = matchLocalMedia(track);
+        cache.downloads[songKey] = Object.assign({}, cache.downloads[songKey] || {}, {
+          songKey: songKey,
+          status: normalizeDownloadStatus(track.localDownloadUrl || track.localMediaUrl || localMedia ? "audio" : "metadata"),
+          localMediaUrl: String(track.localDownloadUrl || track.localMediaUrl || localMedia && localMedia.localMediaUrl || ""),
+          localFileName: String(track.localDownloadFile || track.localFileName || localMedia && localMedia.fileName || ""),
+          localFilePath: String(track.localFilePath || localMedia && localMedia.localFilePath || ""),
+          downloadedAt: capturedAt,
+          sourcePlaylistKey: key,
+          sourcePlaylistName: String(playlist.name || ""),
+          unavailableReason: String(track.unavailableReason || (localMedia ? "" : "local audio file not matched"))
+        });
+      }
+    });
+    refs.forEach(function indexRef(ref) { upsertSongPlaylist(cache, ref.songKey, ref); });
+    cache.indexes.downloadedSongKeys = Object.keys(cache.downloads || {}).filter(function downloaded(songKey) {
+      return cache.downloads[songKey] && normalizeDownloadStatus(cache.downloads[songKey].status) !== "missing";
+    });
+    saveDownloadCache(cache);
+  }
+
+  function getFixtureLibrary() {
+    const fixture = global.__studifyEmbeddedFixture || {};
+    return fixture.library && fixture.library.schemaVersion === 1 ? fixture.library : null;
+  }
+
+  function getDownloadStateForTrack(trackKey, row) {
+    const cache = loadDownloadCache();
+    const download = cache.downloads && cache.downloads[trackKey];
+    if (download && normalizeDownloadStatus(download.status) !== "missing") return "downloaded";
+    const library = getFixtureLibrary();
+    const downloads = library && library.downloads || {};
+    const fixtureDownload = downloads[trackKey];
+    if (fixtureDownload && (fixtureDownload.localMediaUrl || fixtureDownload.available)) return "downloaded";
+    const rowText = normalize(row && (row.getAttribute("aria-label") || row.innerText || row.textContent) || "");
+    if (rowText.includes("downloaded") || rowText.includes("available offline")) return "downloaded";
+    return "none";
+  }
+
+  function ensureStyle() {
+    if (document.getElementById("studify-playlist-scroll-capture-style")) return;
+    const style = document.createElement("style");
+    style.id = "studify-playlist-scroll-capture-style";
+    style.textContent = [
+      "[data-studify-download-marker]{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:8px;border-radius:50%;vertical-align:middle;background:#1ed760;color:#000;position:relative;flex:0 0 auto;}",
+      "[data-studify-download-marker]::after{content:'';display:block;width:7px;height:4px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);margin-top:-2px;}",
+      "[data-studify-download-marker][hidden]{display:none;}"
+    ].join("\n");
+    document.head.appendChild(style);
+  }
+
+  function markerTarget(row) {
+    if (!row || !row.querySelectorAll) return row;
+    const cells = Array.prototype.slice.call(row.querySelectorAll("[role='gridcell'],[role='cell']"));
+    if (cells.length) return cells[cells.length - 1];
+    return row.querySelector("[data-testid='internal-track-link']") ||
+      row.querySelector("a[href*='track']") ||
+      row.querySelector("[dir='auto']") ||
+      row;
+  }
+
+  function markRow(row, track) {
+    if (!row || !track || track.downloadState !== "downloaded") return;
+    ensureStyle();
+    row.setAttribute("data-studify-scroll-captured", "true");
+    row.setAttribute("data-studify-scroll-track-key", track.key || "");
+    let marker = row.querySelector("[data-studify-download-marker]");
+    if (!marker) {
+      marker = document.createElement("span");
+      marker.setAttribute("aria-label", "Downloaded");
+      marker.setAttribute("title", "Downloaded");
+      marker.setAttribute("role", "img");
+      markerTarget(row).appendChild(marker);
+    }
+    marker.setAttribute("data-studify-download-marker", "downloaded");
+    marker.textContent = "";
+  }
+
+  function getPlaylistRows() {
+    const host = findMainHost();
+    const root = host || document;
+    const selectors = [
+      "[data-testid='tracklist-row']",
+      "[role='row'][aria-rowindex]",
+      "[role='row']"
+    ];
+    const seen = [];
+    selectors.forEach(function collect(selector) {
+      Array.prototype.forEach.call(root.querySelectorAll(selector), function add(row) {
+        if (seen.indexOf(row) === -1 && looksLikeTrackRow(row)) seen.push(row);
+      });
+    });
+    return seen;
+  }
+
+  function findMainHost() {
+    return document.querySelector(".main-view-container__scroll-node-child") ||
+      document.querySelector("[data-testid='playlist-page']") ||
+      document.querySelector("main") ||
+      document.querySelector("#main-view") ||
+      document.body;
+  }
+
+  function findScrollHost() {
+    const child = document.querySelector(".main-view-container__scroll-node-child");
+    const candidates = [
+      child && child.parentElement,
+      document.querySelector("[data-overlayscrollbars-viewport]"),
+      document.querySelector("main"),
+      document.querySelector("#main-view")
+    ].filter(Boolean);
+    Array.prototype.forEach.call(document.querySelectorAll("*"), function addScrollable(node) {
+      if (candidates.length > 30) return;
+      if (node && node.scrollHeight > node.clientHeight + 120 && typeof node.scrollTop === "number") candidates.push(node);
+    });
+    return candidates.find(function isScrollable(node) {
+      return node && node.scrollHeight > node.clientHeight + 80 && typeof node.scrollTop === "number";
+    }) || document.scrollingElement || document.documentElement;
+  }
+
+  function readPlaylist(detail) {
+    const heading = document.querySelector("h1");
+    const host = findMainHost();
+    const images = imageCandidatesFrom(host, "high");
+    const bodyText = String(document.body && document.body.innerText || "");
+    const titleMatch = String(document.title || "").match(/^(.+?)\s+-\s+playlist\s+by\s+(.+?)(?:\s+\|\s+Spotify)?$/i);
+    const titleName = titleMatch && titleMatch[1] ? titleMatch[1].trim() : "";
+    const titleOwner = titleMatch && titleMatch[2] ? titleMatch[2].trim() : "";
+    const headingName = heading && String(heading.textContent || "").trim() || "";
+    const ownerMatch = bodyText.match(/(?:^|\n)\s*([^\n•·]{1,80})\s*[•·]\s*(\d[\d,]*)\s+(items|songs|tracks)(?:,\s*([^\n]+))?/i);
+    const ownerName = titleOwner || ownerMatch && ownerMatch[1] ? (titleOwner || ownerMatch[1]).trim() : "";
+    const ownerStatsMatch = ownerName
+      ? bodyText.match(new RegExp(escapeRegExp(ownerName) + "\\s*[•·]\\s*(\\d[\\d,]*)\\s+(items|songs|tracks)(?:,\\s*([^\\n]+))?", "i"))
+      : null;
+    const countMatch = ownerStatsMatch || bodyText.match(/(\d[\d,]*)\s+(items|songs|tracks)/i);
+    const durationMatch = ownerStatsMatch && ownerStatsMatch[4]
+      ? [ownerStatsMatch[4], ownerStatsMatch[4]]
+      : bodyText.match(/(\d+\s*hr(?:\s*\d+\s*min)?|\d+\s*min)/i);
+    const trackCount = countMatch ? Number(String(countMatch[1]).replace(/,/g, "")) : null;
+    const style = global.getComputedStyle && host ? global.getComputedStyle(host) : null;
+    const backgroundColor = style && style.backgroundColor || "";
+    const backgroundImage = style && style.backgroundImage || "";
+    const dominantColor = backgroundColor && backgroundColor !== "rgba(0, 0, 0, 0)" ? backgroundColor : "";
+    const trackCountText = countMatch ? countMatch[1] + " " + (countMatch[2] || "items") : "";
+    const durationText = durationMatch ? durationMatch[0] : "";
+    const subtitleText = [ownerName, trackCountText, durationText].filter(Boolean).join(" • ");
+    return {
+      name: titleName || detail && detail.playlist && detail.playlist.name || headingName,
+      uri: detail && detail.playlist && detail.playlist.uri || "",
+      href: detail && detail.playlist && detail.playlist.href || String(global.location && global.location.href || ""),
+      ownerName: ownerName,
+      trackCount: trackCount,
+      trackCountText: trackCountText,
+      durationText: durationText,
+      subtitleText: subtitleText,
+      descriptionText: "",
+      imageUrl: images[0] && images[0].url || "",
+      imageCandidates: images,
+      heroBackground: backgroundImage || backgroundColor || "",
+      dominantColor: dominantColor,
+      capturedFrom: "playlist-header-dom"
+    };
+  }
+
+  function captureVisibleRows() {
+    const rows = getPlaylistRows();
+    rows.forEach(function capture(row, index) {
+      const track = readRow(row, index, state.captureMode === "membership" ? "membership" : "capture");
+      if (!track) return;
+      state.rowsByKey.set(track.key, track);
+      if (state.captureMode !== "membership") markRow(row, track);
+    });
+  }
+
+  function applyCachedDownloadedMarkers() {
+    getPlaylistRows().forEach(function apply(row, index) {
+      const track = readRow(row, index);
+      if (track && track.downloadState === "downloaded") markRow(row, track);
+    });
+  }
+
+  function scheduleApplyCachedDownloadedMarkers() {
+    if (state.applyTimer || typeof global.setTimeout !== "function") return;
+    state.applyTimer = true;
+    global.setTimeout(function apply() {
+      state.applyTimer = null;
+      applyCachedDownloadedMarkers();
+    }, 120);
+  }
+
+  function installCachedMarkerObserver() {
+    if (state.observer || typeof global.MutationObserver !== "function") return;
+    const target = document.body || document.documentElement;
+    if (!target) return;
+    state.observer = new global.MutationObserver(function onMutations(mutations) {
+      const shouldApply = mutations.some(function relevant(mutation) {
+        return mutation && mutation.type === "childList" &&
+          ((mutation.addedNodes && mutation.addedNodes.length) || (mutation.removedNodes && mutation.removedNodes.length));
+      });
+      if (shouldApply) scheduleApplyCachedDownloadedMarkers();
+    });
+    state.observer.observe(target, { childList: true, subtree: true });
+  }
+
+  function snapshot(startedAt, detail, stats) {
+    const tracks = Array.from(state.rowsByKey.values()).sort(function sortRows(a, b) {
+      return Number(a.position || 0) - Number(b.position || 0);
+    });
+    return {
+      schemaVersion: 1,
+      source: "spotify-dom-scroll",
+      captureMode: detail && detail.captureMode || "download",
+      capturedAt: new Date().toISOString(),
+      playlist: readPlaylist(detail || {}),
+      tracks: tracks,
+      stats: Object.assign({
+        rowCount: tracks.length,
+        downloadedMarkerCount: tracks.filter(function downloaded(track) { return track.downloadState === "downloaded"; }).length,
+        scrollSteps: 0,
+        elapsedMs: Date.now() - startedAt
+      }, stats || {})
+    };
+  }
+
+  function start(detail, options) {
+    if (state.status === "running" && state.activeJob) return state.activeJob;
+    const startedAt = Date.now();
+    const settings = Object.assign({ maxSteps: 80, delayMs: 180, maxElapsedMs: 15000 }, options || {});
+    state.status = "running";
+    state.error = null;
+    state.rowsByKey = new Map();
+    state.captureMode = detail && detail.captureMode === "membership" ? "membership" : "download";
+    const scrollHost = findScrollHost();
+    let staleRounds = 0;
+    let lastCount = 0;
+    let step = 0;
+    if (scrollHost && typeof scrollHost.scrollTop === "number") {
+      scrollHost.scrollTop = 0;
+    }
+    state.activeJob = new Promise(function run(resolve) {
+      function tick() {
+        try {
+          captureVisibleRows();
+          const count = state.rowsByKey.size;
+          staleRounds = count === lastCount ? staleRounds + 1 : 0;
+          lastCount = count;
+          const atBottom = !scrollHost || scrollHost.scrollTop + scrollHost.clientHeight >= scrollHost.scrollHeight - 8;
+          const timedOut = Date.now() - startedAt > settings.maxElapsedMs;
+          if (atBottom || step >= settings.maxSteps || staleRounds >= 4 || timedOut) {
+            state.status = "completed";
+            state.lastSnapshot = snapshot(startedAt, detail, { scrollSteps: step, elapsedMs: Date.now() - startedAt });
+            persistSnapshot(state.lastSnapshot);
+            scheduleApplyCachedDownloadedMarkers();
+            global.__studifyPlaylistScrollCaptureLastSnapshot = state.lastSnapshot;
+            state.activeJob = null;
+            resolve(state.lastSnapshot);
+            return;
+          }
+          step += 1;
+          scrollHost.scrollTop = Math.min(scrollHost.scrollHeight, scrollHost.scrollTop + Math.max(160, scrollHost.clientHeight * 0.82));
+          scrollHost.dispatchEvent(new Event("scroll", { bubbles: true }));
+          setTimeout(tick, settings.delayMs);
+        }
+        catch (error) {
+          state.status = "failed";
+          state.error = error && error.message || String(error);
+          state.lastSnapshot = snapshot(startedAt, detail, { scrollSteps: step, elapsedMs: Date.now() - startedAt, error: state.error });
+          state.activeJob = null;
+          resolve(state.lastSnapshot);
+        }
+      }
+      setTimeout(tick, 80);
+    });
+    return state.activeJob;
+  }
+
+  global.addEventListener("studify:playlist-download-requested", function onDownloadRequested(event) {
+    start(event && event.detail || {});
+  });
+
+  resetDownloadCacheIfRequested();
+  installSeedDownloadCacheIfProvided();
+
+  if (typeof global.setTimeout === "function") {
+    global.setTimeout(applyCachedDownloadedMarkers, 500);
+    global.setTimeout(applyCachedDownloadedMarkers, 1500);
+  }
+  installCachedMarkerObserver();
+  global.addEventListener("popstate", scheduleApplyCachedDownloadedMarkers);
+  global.addEventListener("hashchange", scheduleApplyCachedDownloadedMarkers);
+
+  global.__studifyPlaylistScrollCapture = {
+    version: state.version,
+    start: start,
+    resetDownloadCacheIfRequested: resetDownloadCacheIfRequested,
+    installSeedDownloadCacheIfProvided: installSeedDownloadCacheIfProvided,
+    scheduleApplyCachedDownloadedMarkers: scheduleApplyCachedDownloadedMarkers,
+    applyCachedDownloadedMarkers: applyCachedDownloadedMarkers,
+    getDownloadCache: loadDownloadCache,
+    getSnapshot: function getSnapshot() { return state.lastSnapshot; },
+    get status() { return state.status; },
+    get lastSnapshot() { return state.lastSnapshot; },
+    get rowCount() { return state.rowsByKey.size; },
+    get cacheResetAt() { return state.cacheResetAt; },
+    get seedInstalledAt() { return state.seedInstalledAt; },
+    get error() { return state.error; }
+  };
+})(window);

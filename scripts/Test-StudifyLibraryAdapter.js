@@ -4,7 +4,11 @@ const vm = require("vm");
 
 const repoRoot = path.resolve(__dirname, "..");
 const fixturePath = process.argv[2] || path.join(repoRoot, "labs", "spotx-lab", "workspace", "default", "offline-fixtures.json");
-const helperPath = process.argv[3] || path.join(repoRoot, "js-helper", "offlineFixture.js");
+const defaultHelperCandidates = [
+  path.join(repoRoot, "labs", "spotx-lab", "helpers", "js-helper", "offlineFixture.js"),
+  path.join(repoRoot, "js-helper", "offlineFixture.js"),
+];
+const helperPath = process.argv[3] || defaultHelperCandidates.find((candidate) => fs.existsSync(candidate)) || defaultHelperCandidates[0];
 
 function noop() {}
 

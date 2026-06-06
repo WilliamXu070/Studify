@@ -1,0 +1,28 @@
+{
+  "id": "studify-mode-toggle-detect",
+  "description": "Studify-owned mode toggle detects online/offline without changing Spotify native offline state.",
+  "metadata": {
+    "component": "StudifyModeToggle",
+    "runtimeMode": "online"
+  },
+  "actions": [
+    { "assert": "studifyToggleVisible", "name": "studify.toggle.visible", "timeoutMs": 15000 },
+    { "assert": "studifyModeOnline", "name": "studify.mode.initial.online", "timeoutMs": 15000 },
+    { "type": "screenshot", "name": "studify.mode.online" },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.offline" },
+    { "assert": "studifyModeOffline", "name": "studify.mode.offline", "timeoutMs": 15000 },
+    { "type": "screenshot", "name": "studify.mode.offline" },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.online" },
+    { "assert": "studifyModeOnline", "name": "studify.mode.online.restored", "timeoutMs": 15000 },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.offline.again" },
+    { "assert": "studifyModeOffline", "name": "studify.mode.offline.again", "timeoutMs": 15000 },
+    { "type": "screenshot", "name": "studify.mode.offline.again" },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.online.final" },
+    { "assert": "studifyModeOnline", "name": "studify.mode.online.final", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "studify.mode.toggle" },
+    { "type": "screenshot", "name": "studify.mode.online.restored" }
+  ],
+  "expected": {
+    "outcome": "The top-right Studify button starts neutral online, turns blue offline, and returns to neutral online."
+  }
+}

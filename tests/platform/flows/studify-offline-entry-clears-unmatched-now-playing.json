@@ -1,0 +1,95 @@
+{
+  "id": "studify-offline-entry-clears-unmatched-now-playing",
+  "description": "Start online, enter offline, verify unmatched native now-playing does not become Studify selected state, then real-click an offline row and verify Spotify bottom player injection.",
+  "metadata": {
+    "component": "StudifyOfflineShell",
+    "runtimeMode": "online",
+    "testType": "offline-entry-now-playing-reconcile"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline entry clears unmatched native now playing",
+      "assert": "studifyOfflineEntryClearsUnmatchedNowPlaying",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "focusDocumentBeforeOfflineSpace",
+      "expression": "(() => { document.body.setAttribute('tabindex', '-1'); document.body.focus(); return { success: document.activeElement === document.body, activeTag: document.activeElement && document.activeElement.tagName }; })()"
+    },
+    {
+      "name": "press Space while offline has no selected track",
+      "type": "keyPress",
+      "key": "Space",
+      "code": "Space",
+      "windowsVirtualKeyCode": 32
+    },
+    {
+      "name": "Space is blocked without offline selection",
+      "assert": "studifyOfflineSpaceBlockedWithoutSelection",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 1,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "first playable row is topmost clickable",
+      "assert": "studifyOfflineFirstPlayableRowTopmostTarget",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "row selection and Spotify bottom player injection are visible",
+      "assert": "studifyOfflineRowSelectionNowPlayingVisible",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-entry-clear-then-row-click"
+    }
+  ],
+  "expected": {
+    "outcome": "Entering offline mode clears unmatched native now-playing from Studify state, while a later real-clicked offline row updates row visuals and Spotify bottom player injection."
+  }
+}

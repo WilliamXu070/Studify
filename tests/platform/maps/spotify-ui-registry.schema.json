@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Studify Spotify UI Registry",
+  "type": "object",
+  "required": ["success", "schemaVersion", "capturedAt", "components", "icons", "stats"],
+  "properties": {
+    "success": { "type": "boolean" },
+    "schemaVersion": { "type": "integer" },
+    "capturedAt": { "type": "string" },
+    "href": { "type": "string" },
+    "title": { "type": "string" },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "devicePixelRatio": { "type": "number" }
+      }
+    },
+    "components": {
+      "type": "object",
+      "description": "Named Spotify UI surfaces sampled from the live DOM. Each component includes selector, attrs, box, style, children, and icons."
+    },
+    "icons": {
+      "type": "array",
+      "description": "Global sampled SVG/image/icon nodes with boxes, relative boxes, colors, image sources, and SVG path data.",
+      "items": { "type": "object" }
+    },
+    "stats": {
+      "type": "object",
+      "properties": {
+        "trackRowCount": { "type": "number" },
+        "sampledTrackRowCount": { "type": "number" },
+        "playlistItemCount": { "type": "number" },
+        "sampledPlaylistItemCount": { "type": "number" },
+        "globalIconCount": { "type": "number" },
+        "sampledGlobalIconCount": { "type": "number" }
+      }
+    }
+  }
+}

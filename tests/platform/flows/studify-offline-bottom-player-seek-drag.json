@@ -1,0 +1,33 @@
+﻿{
+  "id": "studify-offline-bottom-player-seek-drag",
+  "description": "Start online, switch offline, play a local song, drag the Studify-owned progress slider, and verify the local audio seek position updates.",
+  "metadata": {
+    "component": "StudifyOfflineBottomPlayer",
+    "runtimeMode": "online",
+    "testType": "offline-bottom-player-seek-drag"
+  },
+  "actions": [
+    { "name": "home is loaded online", "assert": "homeLoaded", "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "toggle starts visibly online", "assert": "studifyToggleGreenOnline", "timeoutMs": 1000, "intervalMs": 100 },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length }; })()"
+    },
+    { "name": "toggle to offline", "action": "toggleStudifyMode" },
+    { "name": "open Kale offline", "action": "openPlaylist", "playlist": "Kale wll def like", "forceClick": true },
+    { "name": "Kale has playable rows", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "minPlayableRows": 1, "minUnplayableRows": 1, "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "real click first playable offline row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "selected song owns banner and playback state", "assert": "studifyOfflineRowClickBannerPlayingState", "timeoutMs": 1000, "intervalMs": 100 },
+    {
+      "type": "capture",
+      "name": "dragProgressSlider",
+      "expression": "(() => { const slider = document.querySelector('[data-studify-slider=\\'progress\\']'); if (!slider) return { success: false, reason: 'missing-progress-slider' }; const rect = slider.getBoundingClientRect(); const y = Math.round(rect.top + rect.height / 2); const startRatio = 0.10; const endRatio = 0.55; const startX = Math.round(rect.left + rect.width * startRatio); const endX = Math.round(rect.left + rect.width * endRatio); const mouse = (target, type, x, ratio) => { const event = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 }); Object.defineProperty(event, '__studifySliderRatio', { value: ratio }); return target.dispatchEvent(event); }; mouse(slider, 'mousedown', startX, startRatio); mouse(document, 'mousemove', endX, endRatio); mouse(document, 'mouseup', endX, endRatio); return { success: true, startX, endX, startRatio, endRatio, width: rect.width }; })()"
+    },
+    { "name": "seek drag updated local audio", "assert": "studifyOfflineBottomPlayerSeekDragged", "minPositionMs": 45000, "timeoutMs": 1000, "intervalMs": 100 },
+    { "type": "screenshot", "name": "offline-bottom-player-seek-drag" }
+  ],
+  "expected": {
+    "outcome": "Progress slider drag updates Studify local audio position and keeps the Spotify-shaped banner intact."
+  }
+}

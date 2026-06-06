@@ -11,6 +11,15 @@ const root = process.cwd();
 const suite = readJson(path.join(root, 'tests', 'platform', 'suites', 'golden-flows.json'));
 const flowRoot = path.join(root, 'tests', 'platform', 'flows');
 const registry = readJson(path.join(root, 'tests', 'platform', 'core', 'spotify-component-registry.json'));
+const requiredRegistrySlots = {
+  Home: ['root'],
+  Library: ['root', 'playlistItem', 'playlistSectionTitle', 'playlistItemDownloadState', 'playlistItemKey'],
+  Playlist: ['root', 'headerTitle', 'headerSummary', 'headerCover', 'trackHeader', 'playButton', 'downloadButton'],
+  TrackRow: ['root', 'index', 'title', 'artists', 'album', 'dateAdded', 'duration', 'downloadIcon', 'playButton'],
+  PlayerControls: ['root', 'playPause', 'next', 'previous', 'repeat', 'progress', 'volume'],
+  NowPlaying: ['root'],
+  DownloadState: ['indicator']
+};
 
 test('golden flows are high-level component contracts', () => {
   for (const flowId of suite.requiredFlowIds) {
@@ -27,6 +36,41 @@ test('golden flows are high-level component contracts', () => {
       assert.equal(Boolean(step.selector || step.selectorKey || step.selectors), false, `${flowId} should not hard-code selectors`);
     }
   }
+});
+
+test('semantic component registry includes required component slots for Studify/OFFLINE integration probes', () => {
+  for (const [componentName, requiredSlots] of Object.entries(requiredRegistrySlots)) {
+    const component = registry.components?.[componentName];
+    assert.ok(component, `registry missing component ${componentName}`);
+    for (const slotName of requiredSlots) {
+      const slot = component[slotName];
+      assert.ok(slot, `registry missing required slot ${componentName}.${slotName}`);
+      assert.ok(Array.isArray(slot.spotify), `${componentName}.${slotName} spotify selectors must be an array`);
+      assert.ok(Array.isArray(slot.studify), `${componentName}.${slotName} studify selectors must be an array`);
+      assert.ok(Array.isArray(slot.spotx), `${componentName}.${slotName} spotx selectors must be an array`);
+      assert.ok(Array.isArray(slot.fallback), `${componentName}.${slotName} fallback selectors must be an array`);
+      assert.ok(slot.spotify.length > 0, `${componentName}.${slotName} must include at least one spotify selector`);
+      assert.ok(slot.fallback.length > 0, `${componentName}.${slotName} must include at least one fallback selector`);
+    }
+  }
+});
+
+test('offline registry slots include known probe-backed UI attributes', () => {
+  const playlistSlot = registry.components?.Playlist || {};
+  const trackRowSlot = registry.components?.TrackRow || {};
+  assert.ok((playlistSlot.headerTitle?.studify || []).includes('[data-studify-playlist-title=\'true\']'), 'Playlist.headerTitle should map to offline title probe hook');
+  assert.ok((playlistSlot.headerSummary?.studify || []).includes('[data-studify-playlist-summary=\'true\']'), 'Playlist.headerSummary should map to offline summary probe hook');
+  assert.ok((playlistSlot.headerCover?.studify || []).includes('.studify-playlist-cover img'), 'Playlist.headerCover should map to offline cover probe hook');
+  assert.ok((trackRowSlot.title?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-title'), 'TrackRow.title should map to offline title field');
+  assert.ok((trackRowSlot.artists?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-artists'), 'TrackRow.artists should map to offline artists field');
+  assert.ok((trackRowSlot.album?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-album'), 'TrackRow.album should map to offline album field');
+  assert.ok((trackRowSlot.dateAdded?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-date'), 'TrackRow.dateAdded should map to offline date field');
+  assert.ok((trackRowSlot.duration?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-duration'), 'TrackRow.duration should map to offline duration field');
+  assert.ok((trackRowSlot.downloadIcon?.studify || []).includes('[data-studify-offline-download-icon=\'true\']'), 'TrackRow.downloadIcon should map to offline downloaded marker');
+
+  const librarySlot = registry.components?.Library || {};
+  assert.ok((librarySlot.playlistItemDownloadState?.studify || []).includes('[data-studify-offline-playlist=\'true\'][data-studify-playlist-key]'), 'Library.playlistItemDownloadState should map to offline playlist marker');
+  assert.ok((librarySlot.playlistItemKey?.studify || []).includes('[data-studify-playlist-key]'), 'Library.playlistItemKey should map to offline key marker');
 });
 
 test('suite entries map to flow files', () => {

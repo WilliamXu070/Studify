@@ -1,0 +1,65 @@
+{
+  "id": "studify-offline-registry-layout-match",
+  "description": "Start online, switch offline, open Kale, click a playable row, and verify offline row/banner layout follows the extracted Spotify UI registry baseline.",
+  "metadata": {
+    "component": "StudifyOfflineLayout",
+    "runtimeMode": "online",
+    "testType": "offline-registry-layout-match"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length }; })()"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "offline playlist rows are visible",
+      "type": "assert",
+      "condition": "(() => document.querySelectorAll('[data-studify-track-row]').length > 0)()",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "registry row and banner layout match",
+      "type": "assert",
+      "condition": "(() => { const row = document.querySelector('[data-studify-track-row]'); const injection = document.querySelector('[data-studify-bottom-player-injection=\"true\"]'); const rowRect = row && row.getBoundingClientRect(); const controls = document.querySelectorAll('[data-studify-bottom-player-controls=\"true\"], [data-studify-bottom-player-injection=\"true\"] [data-studify-prev], [data-studify-bottom-player-injection=\"true\"] [data-studify-next]'); const title = document.querySelector('[data-studify-bottom-player-title=\"true\"]'); const artist = document.querySelector('[data-studify-bottom-player-artist=\"true\"]'); const check = document.querySelector('[data-studify-bottom-player-check=\"true\"]'); return !!rowRect && Math.abs(rowRect.height - 56) <= 2 && !!injection && !!title && !!artist && !!check && controls.length === 0; })()",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-registry-layout-match"
+    }
+  ],
+  "expected": {
+    "outcome": "Offline track rows use the extracted 56px Spotify row rhythm, and the now-playing banner metadata has no wrong inline previous/next controls."
+  }
+}

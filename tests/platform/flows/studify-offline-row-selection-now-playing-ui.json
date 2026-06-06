@@ -1,0 +1,96 @@
+{
+  "id": "studify-offline-row-selection-now-playing-ui",
+  "description": "Start online, hydrate seeded Kale cache, switch offline, open Kale, verify row hover affordance, selected row visual, equalizer, Spotify bottom player injection, and Spotify right-panel injection.",
+  "metadata": {
+    "component": "StudifyOfflineShell",
+    "runtimeMode": "online",
+    "testType": "ui-row-selection-now-playing"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "download cache contains Kale",
+      "assert": "studifyDownloadCacheHasPlaylists",
+      "playlists": [
+        "Kale wll def like"
+      ],
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline home is integrated",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale offline",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 1,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "hover first playable offline row",
+      "action": "studifyHoverFirstPlayableOfflineRow"
+    },
+    {
+      "name": "hover play affordance is visible",
+      "assert": "studifyOfflineRowHoverAffordanceVisible",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "first playable row is topmost clickable",
+      "assert": "studifyOfflineFirstPlayableRowTopmostTarget",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "row selection, Spotify bottom player, and right panel injection are visible",
+      "assert": "studifyOfflineRowSelectionNowPlayingVisible",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-row-selection-now-playing-ui"
+    }
+  ],
+  "expected": {
+    "outcome": "A playable offline row behaves like Spotify UI: hover reveals play affordance, click marks the row active/green with equalizer, and Spotify's bottom player plus right panel show the selected offline song."
+  }
+}

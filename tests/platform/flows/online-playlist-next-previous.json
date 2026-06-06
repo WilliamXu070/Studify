@@ -1,0 +1,33 @@
+{
+  "id": "online-playlist-next-previous",
+  "description": "Base online flow: play a playlist song, press next, then previous.",
+  "metadata": {
+    "baseOnlineFlow": "playlist-next-previous",
+    "component": "Playback",
+    "runtimeMode": "online"
+  },
+  "actions": [
+    { "action": "openHome", "name": "home.open" },
+    { "assert": "homeLoaded", "name": "home.loaded", "timeoutMs": 15000 },
+    { "action": "openPlaylist", "name": "playlist.open.kale", "playlist": "Kale wll def like", "forceClick": true },
+    { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
+    { "action": "playTrack", "name": "track.play.first", "index": 0 },
+    { "assert": "playbackStarted", "name": "playback.started", "timeoutMs": 15000 },
+    { "action": "pause", "name": "playback.pause" },
+    { "assert": "playbackPaused", "name": "playback.paused", "timeoutMs": 15000 },
+    { "action": "resume", "name": "playback.resume" },
+    { "assert": "playbackStarted", "name": "playback.resumed", "timeoutMs": 15000 },
+    { "type": "capture", "name": "trackBeforeNext", "expression": "window.__studifySemanticRuntime.probe().currentTrack" },
+    { "action": "next", "name": "playback.next" },
+    { "assert": "trackChanged", "name": "track.changed.afterNext", "before": "{{trackBeforeNext}}", "timeoutMs": 15000 },
+    { "type": "capture", "name": "trackAfterNext", "expression": "window.__studifySemanticRuntime.probe().currentTrack" },
+    { "action": "previous", "name": "playback.previous" },
+    { "assert": "trackChanged", "name": "track.changed.afterPrevious", "before": "{{trackAfterNext}}", "timeoutMs": 15000 },
+    { "assert": "playbackStarted", "name": "playback.stillStarted", "timeoutMs": 15000 },
+    { "type": "snapshot", "name": "online.playback.next.previous" },
+    { "type": "screenshot", "name": "online.playback.next.previous" }
+  ],
+  "expected": {
+    "outcome": "Next and previous controls both change the current track while playback remains active."
+  }
+}

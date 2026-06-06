@@ -29,6 +29,21 @@
     "[data-testid='main']",
     "[data-testid='spotify-app']"
   ],
+  "home_button": [
+    "a[href='/']",
+    "a[href='https://xpui.app.spotify.com/']",
+    "a[href='/home']",
+    "a[role='link'][aria-label='Home']",
+    "[role='link'][aria-label*='Home']",
+    "[role='link'][aria-label='Home']",
+    "[role='link'][title='Home']",
+    "button[aria-label='Home']",
+    "[aria-label='Home']",
+    "button[data-testid='home-button']",
+    "[data-testid='home-button']",
+    "a[data-testid='Root__main-view']",
+    "a[data-testid='nav-item']"
+  ],
   "playlist_list": [
     "[data-testid='rootlist-link']",
     "a[data-testid='rootlist-link']",

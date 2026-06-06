@@ -1,0 +1,58 @@
+{
+  "id": "online-playlist-download-intercept",
+  "description": "Stay online, open a playlist, click Spotify's playlist download button, and verify Studify intercepts it instead of showing the Premium popup.",
+  "metadata": {
+    "component": "StudifyDownloadInterceptor",
+    "runtimeMode": "online",
+    "testType": "ui-intercept"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Studify toggle remains online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale playlist online",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "playlist page is loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click playlist download button",
+      "action": "triggerDownload"
+    },
+    {
+      "name": "Studify download interceptor fired",
+      "assert": "studifyDownloadIntercepted",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Premium download popup is suppressed",
+      "assert": "premiumDownloadPopupSuppressed",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "online-download-intercept"
+    }
+  ],
+  "expected": {
+    "outcome": "Clicking the Spotify playlist download button in online mode records a Studify hello-world intercept and does not show the Premium upsell."
+  }
+}

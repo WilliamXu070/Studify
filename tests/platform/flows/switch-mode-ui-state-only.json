@@ -7,11 +7,16 @@
     "runtimeMode": "offline"
   },
   "actions": [
+    { "action": "setStudifyMode", "name": "studify.force.offline", "mode": "offline" },
     { "assert": "offlineShellVisible", "name": "offline.shell.initial", "timeoutMs": 15000 },
     { "action": "toggleStudifyMode", "name": "studify.toggle.online" },
     { "assert": "studifyModeOnlineOnly", "name": "studify.mode.online-shell-hidden", "timeoutMs": 15000 },
     { "action": "toggleStudifyMode", "name": "studify.toggle.offline" },
     { "assert": "offlineShellVisible", "name": "studify.mode.offline-shell-visible", "timeoutMs": 15000 },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.online.again" },
+    { "assert": "studifyModeOnlineOnly", "name": "studify.mode.online-shell-hidden.again", "timeoutMs": 15000 },
+    { "action": "toggleStudifyMode", "name": "studify.toggle.offline.again" },
+    { "assert": "offlineShellVisible", "name": "studify.mode.offline-shell-visible.again", "timeoutMs": 15000 },
     { "assert": "studifyUiStateOnly", "name": "studify.mode.no-legacy-patches", "timeoutMs": 15000 },
     { "type": "snapshot", "name": "studify.mode.switch" },
     { "type": "screenshot", "name": "studify.mode.switch" }

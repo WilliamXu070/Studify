@@ -1,0 +1,96 @@
+{
+  "id": "online-download-then-offline-playlist-view",
+  "description": "Start online, capture a playlist through the Studify download button, switch offline, click that playlist, and verify cached songs render in date-added order with offline-owned download icons.",
+  "metadata": {
+    "component": "StudifyOfflinePlaylistCacheViewer",
+    "runtimeMode": "online",
+    "testType": "ui-cache-to-offline"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale playlist online",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "playlist page is loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click playlist download button",
+      "action": "triggerDownload"
+    },
+    {
+      "name": "scroll capture completed",
+      "assert": "studifyPlaylistScrollCaptureCompleted",
+      "minRows": 5,
+      "timeoutMs": 17000,
+      "intervalMs": 250
+    },
+    {
+      "name": "click toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline home is integrated into main content only",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click cached Kale playlist",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "cached playlist renders in offline viewer",
+      "assert": "studifyOfflineSeededPlaylistIntegrated",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "offline rows preserve date-added playlist order",
+      "assert": "studifyOfflinePlaylistCapturedOrder",
+      "firstTrack": "summer depression",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "offline downloaded icons are owned by offline UI",
+      "assert": "studifyOfflineDownloadIconsOwned",
+      "minIcons": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "offline playlist header comes from cached online metadata",
+      "assert": "studifyOfflinePlaylistHeaderCached",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "online-download-then-offline-playlist-view"
+    }
+  ],
+  "expected": {
+    "outcome": "The offline playlist viewer renders the playlist captured by the online download intercept in date-added order and uses offline-owned downloaded icons."
+  }
+}

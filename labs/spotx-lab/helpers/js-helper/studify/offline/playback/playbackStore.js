@@ -1,0 +1,245 @@
+(function installStudifyOfflinePlaybackStore(global) {
+  const API_NAME = "__studifyOfflinePlaybackStoreFactory";
+  const queueApi = global && global.__studifyOfflinePlaybackQueue || (typeof require === "function" ? require("./playbackQueue.js") : null);
+
+  function createPlaybackStore(options) {
+    const queue = queueApi && queueApi.createQueue ? queueApi : null;
+    if (!queue) {
+      throw new Error("Studify playback queue module is required.");
+    }
+
+    const listeners = [];
+    let state = initialState(options || {});
+
+    function snapshot() {
+      return freezeSnapshot(state);
+    }
+
+    function emit() {
+      const next = snapshot();
+      listeners.slice().forEach(function notify(listener) {
+        listener(next);
+      });
+      return next;
+    }
+
+    function setState(patch) {
+      state = Object.assign({}, state, patch, { updatedAt: Date.now() });
+      return emit();
+    }
+
+    function loadPlaylist(payload) {
+      const nextQueue = queue.createQueue(payload && payload.tracks || []);
+      const requestedIndex = queue.indexOfTrack(nextQueue, payload && (payload.startTrackKey || payload.currentTrackKey));
+      const queueIndex = queue.playableOrFirst(nextQueue, requestedIndex);
+      const currentTrack = queueIndex >= 0 ? nextQueue.entries[queueIndex] : null;
+      return setState({
+        playlistKey: String(payload && (payload.playlistKey || payload.key) || ""),
+        playlistName: String(payload && payload.playlistName || ""),
+        queue: nextQueue,
+        queueIndex: queueIndex,
+        currentTrackKey: currentTrack ? currentTrack.key : "",
+        isPlaying: Boolean(payload && payload.autoPlay && currentTrack),
+        positionMs: 0,
+        durationMs: Number(currentTrack && currentTrack.durationMs || 0),
+        lastAction: "loadPlaylist"
+      });
+    }
+
+    function play() {
+      if (!currentPlayableTrack()) {
+        return setState({ isPlaying: false, lastAction: "playBlocked" });
+      }
+      return setState({ isPlaying: true, lastAction: "play" });
+    }
+
+    function pause() {
+      return setState({ isPlaying: false, lastAction: "pause" });
+    }
+
+    function togglePlay() {
+      return state.isPlaying ? pause() : play();
+    }
+
+    function playTrack(trackKey) {
+      const index = queue.indexOfTrack(state.queue, trackKey);
+      if (index < 0) {
+        return setState({ isPlaying: false, lastAction: "playTrackMissing" });
+      }
+      const track = state.queue.entries[index];
+      if (!track || !track.playable) {
+        return setState({
+          selectedTrackKey: track ? track.key : "",
+          isPlaying: false,
+          lastAction: "playTrackBlocked"
+        });
+      }
+      return setState({
+        queueIndex: index,
+        currentTrackKey: track.key,
+        selectedTrackKey: track.key,
+        isPlaying: true,
+        positionMs: 0,
+        durationMs: Number(track.durationMs || 0),
+        lastAction: "playTrack"
+      });
+    }
+
+    function next(options) {
+      return move(1, options || {});
+    }
+
+    function previous(options) {
+      return move(-1, options || {});
+    }
+
+    function markEnded() {
+      return next({ fromEnded: true });
+    }
+
+    function move(direction, options) {
+      const repeatMode = state.repeatMode;
+      const index = state.shuffleEnabled
+        ? (direction < 0
+            ? queue.previousShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed)
+            : queue.nextShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed))
+        : (direction < 0
+            ? queue.previousLinearIndex(state.queue, state.queueIndex, repeatMode)
+            : queue.nextLinearIndex(state.queue, state.queueIndex, repeatMode));
+
+      if (index < 0) {
+        return setState({
+          isPlaying: false,
+          positionMs: 0,
+          lastAction: options.fromEnded ? "ended" : (direction < 0 ? "previousBlocked" : "nextBlocked")
+        });
+      }
+
+      const track = state.queue.entries[index];
+      return setState({
+        queueIndex: index,
+        currentTrackKey: track ? track.key : "",
+        selectedTrackKey: track ? track.key : "",
+        isPlaying: options.fromEnded ? repeatMode !== "off" || index !== state.queueIndex : state.isPlaying,
+        positionMs: 0,
+        durationMs: Number(track && track.durationMs || 0),
+        lastAction: direction < 0 ? "previous" : "next"
+      });
+    }
+
+    function cycleRepeat() {
+      const nextMode = state.repeatMode === "off" ? "all" : (state.repeatMode === "all" ? "one" : "off");
+      return setState({ repeatMode: nextMode, lastAction: "cycleRepeat" });
+    }
+
+    function setRepeatMode(mode) {
+      const nextMode = mode === "one" || mode === "all" ? mode : "off";
+      return setState({ repeatMode: nextMode, lastAction: "setRepeatMode" });
+    }
+
+    function toggleShuffle() {
+      return setState({
+        shuffleEnabled: !state.shuffleEnabled,
+        shuffleSeed: state.shuffleSeed || String(Date.now()),
+        lastAction: "toggleShuffle"
+      });
+    }
+
+    function seekTo(positionMs) {
+      const duration = Number(state.durationMs || currentPlayableTrack() && currentPlayableTrack().durationMs || 0);
+      const nextPosition = Math.max(0, duration ? Math.min(Number(positionMs || 0), duration) : Number(positionMs || 0));
+      return setState({ positionMs: nextPosition, lastAction: "seekTo" });
+    }
+
+    function updateProgress(positionMs, durationMs) {
+      const nextDuration = Number(durationMs || state.durationMs || 0);
+      const nextPosition = Math.max(0, nextDuration ? Math.min(Number(positionMs || 0), nextDuration) : Number(positionMs || 0));
+      return setState({
+        positionMs: nextPosition,
+        durationMs: nextDuration,
+        lastAction: "updateProgress"
+      });
+    }
+
+    function subscribe(listener) {
+      if (typeof listener !== "function") {
+        return function noop() {};
+      }
+      listeners.push(listener);
+      listener(snapshot());
+      return function unsubscribe() {
+        const index = listeners.indexOf(listener);
+        if (index >= 0) listeners.splice(index, 1);
+      };
+    }
+
+    function currentPlayableTrack() {
+      const track = state.queue && state.queue.entries[state.queueIndex];
+      return track && track.playable ? track : null;
+    }
+
+    return {
+      version: "1.0.0",
+      cycleRepeat: cycleRepeat,
+      loadPlaylist: loadPlaylist,
+      markEnded: markEnded,
+      next: next,
+      pause: pause,
+      play: play,
+      playTrack: playTrack,
+      previous: previous,
+      seekTo: seekTo,
+      setRepeatMode: setRepeatMode,
+      snapshot: snapshot,
+      subscribe: subscribe,
+      togglePlay: togglePlay,
+      toggleShuffle: toggleShuffle,
+      updateProgress: updateProgress
+    };
+  }
+
+  function initialState(options) {
+    const queue = queueApi.createQueue(options.tracks || []);
+    const queueIndex = queueApi.firstPlayableIndex(queue);
+    const currentTrack = queueIndex >= 0 ? queue.entries[queueIndex] : null;
+    return {
+      playlistKey: String(options.playlistKey || ""),
+      playlistName: String(options.playlistName || ""),
+      queue: queue,
+      queueIndex: queueIndex,
+      currentTrackKey: currentTrack ? currentTrack.key : "",
+      selectedTrackKey: currentTrack ? currentTrack.key : "",
+      isPlaying: false,
+      repeatMode: "off",
+      shuffleEnabled: false,
+      shuffleSeed: "",
+      positionMs: 0,
+      durationMs: Number(currentTrack && currentTrack.durationMs || 0),
+      lastAction: "initial",
+      updatedAt: Date.now()
+    };
+  }
+
+  function freezeSnapshot(state) {
+    return Object.freeze(Object.assign({}, state, {
+      queue: Object.freeze({
+        entries: Object.freeze(state.queue.entries.slice()),
+        playableIndexes: Object.freeze(state.queue.playableIndexes.slice()),
+        trackKeys: Object.freeze(state.queue.trackKeys.slice()),
+        playableTrackKeys: Object.freeze(state.queue.playableTrackKeys.slice())
+      })
+    }));
+  }
+
+  const api = {
+    version: "1.0.0",
+    createPlaybackStore: createPlaybackStore
+  };
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  if (global) {
+    global[API_NAME] = api;
+  }
+})(typeof window !== "undefined" ? window : (typeof globalThis !== "undefined" ? globalThis : null));

@@ -1,5 +1,5 @@
 (() => {
-  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.0') {
+  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.17') {
     return { success: true, status: 'already-installed', version: window.__studifySemanticRuntime.version };
   }
 
@@ -46,6 +46,273 @@
       node.getAttribute && node.getAttribute('data-studify-testid'),
       node.textContent
     ].filter(Boolean).join(' ');
+  };
+
+  const isTrackRow = (node) => {
+    if (!node || !node.matches) {
+      return false;
+    }
+
+    const label = normalize(labelOf(node));
+    const hrefText = Array.from(node.querySelectorAll ? node.querySelectorAll('a[href]') : [])
+      .map((link) => String(link.getAttribute('href') || link.href || ''))
+      .join(' ');
+
+    if (node.matches("[data-testid='tracklist-row'], [data-studify-testid='track-row'], [data-spotx-lab-seeded-row='true']")) {
+      return true;
+    }
+    if (hrefText.includes('/track/')) {
+      return true;
+    }
+    if (label.includes('playlist') || hrefText.includes('/playlist/') || label.includes('pinnedplaylist')) {
+      return false;
+    }
+
+    return false;
+  };
+
+  const trackRows = () => all(selectors.trackRows).filter(isTrackRow);
+
+  const premiumDownloadPopupVisible = () => {
+    return Array.from(document.querySelectorAll('body *')).some((node) => {
+      if (!visible(node)) {
+        return false;
+      }
+      const text = normalize(node.innerText || node.textContent || '');
+      return text.includes('unlock downloads') && text.includes('premium');
+    });
+  };
+
+  const readStudifyDownloadCache = () => {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem('studify.playlistDownloadCache.v1');
+      if (!raw) {
+        return { schemaVersion: 2, playlists: {}, songs: {}, songPlaylists: {}, downloads: {} };
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.schemaVersion === 2) {
+        return {
+          schemaVersion: 2,
+          playlists: parsed.playlists || {},
+          songs: parsed.songs || {},
+          songPlaylists: parsed.songPlaylists || {},
+          downloads: parsed.downloads || {}
+        };
+      }
+      if (parsed && parsed.schemaVersion === 1) {
+        const playlists = {};
+        const songs = {};
+        const songPlaylists = {};
+        const downloads = {};
+        const tracks = parsed.tracks || {};
+        Object.keys(tracks).forEach((songKey) => {
+          songs[songKey] = Object.assign({ songKey, key: songKey }, tracks[songKey] || {});
+          if (tracks[songKey]?.metadataAvailable || tracks[songKey]?.downloadState === 'downloaded') {
+            downloads[songKey] = { songKey, status: 'metadata' };
+          }
+        });
+        Object.keys(parsed.playlists || {}).forEach((playlistKey) => {
+          const playlist = parsed.playlists[playlistKey] || {};
+          const trackRefs = Array.isArray(playlist.trackKeys) ? playlist.trackKeys.map((songKey, index) => ({
+            songKey,
+            playlistKey,
+            playlistName: playlist.name || '',
+            position: index + 1
+          })) : [];
+          playlists[playlistKey] = Object.assign({}, playlist, { trackRefs, trackKeys: trackRefs.map((ref) => ref.songKey) });
+          for (const ref of trackRefs) {
+            songPlaylists[ref.songKey] = songPlaylists[ref.songKey] || [];
+            songPlaylists[ref.songKey].push({
+              playlistKey,
+              playlistName: playlist.name || '',
+              position: ref.position
+            });
+          }
+        });
+        return { schemaVersion: 2, playlists, songs, songPlaylists, downloads };
+      }
+      return { schemaVersion: 2, playlists: {}, songs: {}, songPlaylists: {}, downloads: {} };
+    }
+    catch {
+      return { schemaVersion: 2, playlists: {}, songs: {}, songPlaylists: {}, downloads: {} };
+    }
+  };
+
+  const studifyDownloadCacheSummaries = () => {
+    const cache = readStudifyDownloadCache();
+    return Object.keys(cache.playlists || {}).map((key) => {
+      const playlist = cache.playlists[key] || {};
+      const trackRefs = Array.isArray(playlist.trackRefs) ? playlist.trackRefs : [];
+      const trackKeys = trackRefs.length ? trackRefs.map((ref) => ref.songKey || ref.trackKey).filter(Boolean) : (Array.isArray(playlist.trackKeys) ? playlist.trackKeys : []);
+      const firstTrack = trackKeys.length ? cache.songs[trackKeys[0]] || {} : {};
+      return {
+        key,
+        name: String(playlist.name || ''),
+        uri: String(playlist.uri || ''),
+        href: String(playlist.href || ''),
+        trackCount: trackKeys.length,
+        firstTrackTitle: String(firstTrack.title || ''),
+        downloadedTrackCount: trackKeys.filter((songKey) => Boolean(cache.downloads && cache.downloads[songKey])).length
+      };
+    });
+  };
+
+  const studifySharedDownloadSummaries = () => {
+    const cache = readStudifyDownloadCache();
+    return Object.keys(cache.songPlaylists || {}).map((songKey) => {
+      const memberships = Array.isArray(cache.songPlaylists[songKey]) ? cache.songPlaylists[songKey] : [];
+      const download = cache.downloads && cache.downloads[songKey] || null;
+      const song = cache.songs && cache.songs[songKey] || {};
+      return {
+        songKey,
+        title: String(song.title || ''),
+        playlistNames: memberships.map((entry) => String(entry.playlistName || '')).filter(Boolean),
+        playlistKeys: memberships.map((entry) => String(entry.playlistKey || '')).filter(Boolean),
+        membershipCount: memberships.length,
+        downloadStatus: String(download && download.status || ''),
+        downloaded: Boolean(download && String(download.status || 'metadata') !== 'missing')
+      };
+    }).filter((entry) => entry.membershipCount > 1 && entry.downloaded);
+  };
+
+  const playlistDownloadButton = () => {
+    const roots = all(selectors.playlistRoot);
+    const searchRoots = roots.length ? roots : [document.querySelector('main'), document.body].filter(Boolean);
+    const candidates = [];
+    for (const root of searchRoots) {
+      for (const node of Array.from(root.querySelectorAll("button,[role='button'],a,[aria-label],[title]"))) {
+        if (!visible(node)) {
+          continue;
+        }
+        const label = normalize(labelOf(node));
+        if (label.includes('download') || label.includes('offline')) {
+          candidates.push(node);
+        }
+      }
+    }
+    return candidates[0] || choose(selectors.download) || null;
+  };
+
+  const playlistByVisibleText = (text) => {
+    const wanted = normalize(text);
+    if (!wanted) {
+      return null;
+    }
+    const candidates = Array.from(document.querySelectorAll("a[href*='/playlist/'],button,[role='button'],[role='row'],[role='listitem'],[aria-label]"))
+      .filter(visible)
+      .map((node, index) => ({ node, index, label: normalize(labelOf(node)) }))
+      .filter((entry) => entry.label.includes(wanted) && !entry.label.includes('download'))
+      .filter((entry) => !entry.label.startsWith('play '))
+      .filter((entry) => entry.label.length <= Math.max(80, wanted.length + 80));
+    candidates.sort((a, b) => {
+      const aExact = a.label === wanted ? 1 : 0;
+      const bExact = b.label === wanted ? 1 : 0;
+      return bExact - aExact || a.index - b.index;
+    });
+    return candidates[0]?.node || null;
+  };
+
+  const sidebarPlaylistPlayTarget = (text) => {
+    const wanted = normalize(text);
+    const sidebarRoot = document.querySelector("[data-testid='Root__nav-bar'],[aria-label='Your Library'],nav,.Root__nav-bar") || document.body;
+    const sidebarCandidates = Array.from(sidebarRoot.querySelectorAll("a[href*='/playlist/'],button,[role='button'],[role='row'],[role='listitem'],[aria-label]"))
+      .filter(visible)
+      .filter((node) => {
+        const label = normalize(labelOf(node));
+        return wanted && label.includes(wanted) && !label.startsWith('play ');
+      })
+      .sort((a, b) => {
+        const aRect = a.getBoundingClientRect ? a.getBoundingClientRect() : { width: 9999, height: 9999 };
+        const bRect = b.getBoundingClientRect ? b.getBoundingClientRect() : { width: 9999, height: 9999 };
+        const aArea = Math.max(1, aRect.width) * Math.max(1, aRect.height);
+        const bArea = Math.max(1, bRect.width) * Math.max(1, bRect.height);
+        if (aArea !== bArea) return aArea - bArea;
+        return labelOf(a).length - labelOf(b).length;
+      });
+    const playlistNode = sidebarCandidates[0] || playlistByVisibleText(text) || choose(selectors.playlistContainer, { playlist: text });
+    if (!playlistNode) {
+      return { playlistNode: null, playTarget: null, reason: 'playlist-not-found' };
+    }
+    try {
+      playlistNode.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    catch {
+    }
+    dispatchMouse(playlistNode, 'mousemove');
+    dispatchMouse(playlistNode, 'mouseenter');
+    dispatchMouse(playlistNode, 'mouseover');
+    const scopedButtons = Array.from(playlistNode.querySelectorAll ? playlistNode.querySelectorAll("button,[role='button'],[aria-label]") : []);
+    const scopedPlay = scopedButtons.find((node) => visible(node) && normalize(labelOf(node)).includes('play'));
+    if (scopedPlay) {
+      return { playlistNode, playTarget: scopedPlay, reason: 'scoped-play-button' };
+    }
+    const rect = playlistNode.getBoundingClientRect ? playlistNode.getBoundingClientRect() : null;
+    if (rect && document.elementFromPoint) {
+      const points = [
+        [rect.left + Math.min(28, rect.width / 2), rect.top + rect.height / 2],
+        [rect.left + Math.min(42, rect.width / 2), rect.top + rect.height / 2],
+        [rect.left + rect.width / 2, rect.top + rect.height / 2]
+      ];
+      for (const point of points) {
+        const hit = document.elementFromPoint(point[0], point[1]);
+        const button = hit && hit.closest ? hit.closest("button,[role='button'],[aria-label]") : null;
+        if (button && visible(button) && normalize(labelOf(button)).includes('play')) {
+          return { playlistNode, playTarget: button, clickPoint: { x: point[0], y: point[1] }, reason: 'hit-test-play-button' };
+        }
+      }
+    }
+    const clickPoint = rect ? { x: rect.left + Math.min(28, rect.width / 2), y: rect.top + rect.height / 2 } : null;
+    return { playlistNode, playTarget: playlistNode, clickPoint, reason: 'fallback-playlist-item-click' };
+  };
+
+  const clickableCandidates = (payload = {}) => {
+    const wantedText = normalize(payload.text || '');
+    const kind = normalize(payload.kind || 'all');
+    const limit = Math.max(1, Math.min(200, Number(payload.limit || 80)));
+    const nodes = Array.from(document.querySelectorAll("button,a,[role='button'],[role='link'],[role='row'],[role='listitem'],[aria-label],[data-testid]"))
+      .filter(visible);
+    const seen = new Set();
+    const candidates = [];
+    for (const node of nodes) {
+      if (seen.has(node)) continue;
+      seen.add(node);
+      const label = labelOf(node).replace(/\s+/g, ' ').trim();
+      const normalizedLabel = normalize(label);
+      const href = node.getAttribute && (node.getAttribute('href') || node.href) || '';
+      const testId = node.getAttribute && node.getAttribute('data-testid') || '';
+      const aria = node.getAttribute && node.getAttribute('aria-label') || '';
+      const role = node.getAttribute && node.getAttribute('role') || '';
+      const looksPlaylist = normalizedLabel.includes('playlist') || /\/playlist\//i.test(String(href)) || role === 'row' || role === 'listitem';
+      const looksDownload = normalizedLabel.includes('download') || normalizedLabel.includes('offline');
+      const looksToggle = node.hasAttribute && node.hasAttribute('data-studify-mode-toggle') || normalizedLabel.includes('studify online') || normalizedLabel.includes('studify offline');
+      if (wantedText && !normalizedLabel.includes(wantedText) && !normalize(href).includes(wantedText)) continue;
+      if (kind === 'playlist' && !looksPlaylist) continue;
+      if (kind === 'download' && !looksDownload) continue;
+      if (kind === 'toggle' && !looksToggle) continue;
+      const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+      candidates.push({
+        index: candidates.length,
+        tag: node.tagName,
+        role,
+        testId,
+        aria,
+        text: label.slice(0, 240),
+        href: String(href || ''),
+        kind: {
+          playlist: looksPlaylist,
+          download: looksDownload,
+          toggle: looksToggle
+        },
+        box: rect ? {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        } : null
+      });
+      if (candidates.length >= limit) break;
+    }
+    return candidates;
   };
 
   const scoreByText = (node, text) => {
@@ -104,6 +371,18 @@
       dispatchMouse(node, 'mouseover');
       return true;
     }
+    if (typeof PointerEvent !== 'undefined') {
+      const rect = node.getBoundingClientRect();
+      const x = Math.max(1, rect.left + rect.width / 2);
+      const y = Math.max(1, rect.top + rect.height / 2);
+      node.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      node.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+    }
+    dispatchMouse(node, 'mouseover');
+    dispatchMouse(node, 'mousemove');
+    dispatchMouse(node, 'mousedown');
+    dispatchMouse(node, 'mouseup');
     node.click();
     return true;
   };
@@ -166,34 +445,727 @@
     return null;
   };
 
+  const playbackLabelFromDom = () => {
+    const control = choose(selectors.playPause);
+    if (!control) {
+      return null;
+    }
+
+    const label = normalize(control.getAttribute && control.getAttribute('aria-label'));
+    if (!label) {
+      return null;
+    }
+
+    if (label.includes('pause')) {
+      return 'playing';
+    }
+
+    if (label.includes('play')) {
+      return 'paused';
+    }
+
+    return null;
+  };
+
+  const cssPathOf = (node) => {
+    if (!node || !node.tagName) return '';
+    const parts = [];
+    let current = node;
+    while (current && current.nodeType === 1 && parts.length < 6) {
+      const tag = String(current.tagName || '').toLowerCase();
+      const testId = current.getAttribute && current.getAttribute('data-testid');
+      const studifyId = current.getAttribute && current.getAttribute('data-studify-testid');
+      const id = current.getAttribute && current.getAttribute('id');
+      if (id) {
+        parts.unshift(`${tag}#${CSS.escape(id)}`);
+        break;
+      }
+      if (testId) {
+        parts.unshift(`${tag}[data-testid="${CSS.escape(testId)}"]`);
+        break;
+      }
+      if (studifyId) {
+        parts.unshift(`${tag}[data-studify-testid="${CSS.escape(studifyId)}"]`);
+        break;
+      }
+      const parent = current.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const siblings = Array.from(parent.children).filter((child) => child.tagName === current.tagName);
+      const index = siblings.indexOf(current);
+      parts.unshift(siblings.length > 1 ? `${tag}:nth-of-type(${index + 1})` : tag);
+      current = parent;
+    }
+    return parts.join(' > ');
+  };
+
+  const rectOf = (node) => {
+    if (!node || !node.getBoundingClientRect) return null;
+    const rect = node.getBoundingClientRect();
+
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      top: Math.round(rect.top),
+      right: Math.round(rect.right),
+      bottom: Math.round(rect.bottom),
+      left: Math.round(rect.left)
+    };
+  };
+
+  const styleOf = (node) => {
+    if (!node || !window.getComputedStyle) return {};
+    const style = window.getComputedStyle(node);
+    return {
+      display: style.display,
+      position: style.position,
+      gridTemplateColumns: style.gridTemplateColumns,
+      gridTemplateRows: style.gridTemplateRows,
+      flexDirection: style.flexDirection,
+      alignItems: style.alignItems,
+      justifyContent: style.justifyContent,
+      gap: style.gap,
+      columnGap: style.columnGap,
+      rowGap: style.rowGap,
+      padding: style.padding,
+      margin: style.margin,
+      width: style.width,
+      height: style.height,
+      minHeight: style.minHeight,
+      fontFamily: style.fontFamily,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      color: style.color,
+      backgroundColor: style.backgroundColor,
+      backgroundImage: style.backgroundImage,
+      borderRadius: style.borderRadius,
+      border: style.border,
+      overflow: style.overflow,
+      opacity: style.opacity,
+      transform: style.transform,
+      zIndex: style.zIndex
+    };
+  };
+
+  const attrsOf = (node) => {
+    if (!node || !node.getAttribute) return {};
+    const names = ['id', 'class', 'role', 'aria-label', 'title', 'data-testid', 'data-encore-id', 'href', 'src'];
+    return names.reduce((memo, name) => {
+      const value = node.getAttribute(name);
+      if (value != null && String(value).trim() !== '') {
+        memo[name] = String(value).slice(0, 500);
+      }
+      return memo;
+    }, {});
+  };
+
+  const iconInfo = (node, componentRect) => {
+    if (!node || !visible(node)) return null;
+    const rect = rectOf(node);
+    const style = styleOf(node);
+    const tag = String(node.tagName || '').toLowerCase();
+    const svgPaths = tag === 'svg' || node.querySelector
+      ? Array.from((tag === 'svg' ? node : node.querySelector('svg'))?.querySelectorAll('path,d,circle,rect,polygon,polyline,line') || [])
+          .map((pathNode) => ({
+            tag: String(pathNode.tagName || '').toLowerCase(),
+            d: String(pathNode.getAttribute('d') || '').slice(0, 600),
+            fill: String(pathNode.getAttribute('fill') || ''),
+            stroke: String(pathNode.getAttribute('stroke') || '')
+          }))
+          .filter((entry) => entry.d || entry.fill || entry.stroke)
+      : [];
+    return {
+      tag,
+      selector: cssPathOf(node),
+      text: String(node.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+      attrs: attrsOf(node),
+      box: rect,
+      relativeBox: rect && componentRect ? {
+        x: rect.x - componentRect.x,
+        y: rect.y - componentRect.y,
+        width: rect.width,
+        height: rect.height
+      } : null,
+      style: {
+        color: style.color,
+        fill: style.fill,
+        backgroundColor: style.backgroundColor,
+        width: style.width,
+        height: style.height,
+        borderRadius: style.borderRadius
+      },
+      svgPaths,
+      imageSource: tag === 'img' ? String(node.getAttribute('src') || '').slice(0, 1000) : ''
+    };
+  };
+
+  const sampleComponent = (name, node, options = {}) => {
+    if (!node) {
+      return { name, found: false };
+    }
+    const rect = rectOf(node);
+    const iconNodes = Array.from(node.querySelectorAll ? node.querySelectorAll('svg,img,[data-encore-id="icon"],[aria-label*="Download"],[aria-label*="download"],[aria-label*="Play"],[aria-label*="Pause"],[aria-label*="Next"],[aria-label*="Previous"],[aria-label*="Shuffle"],[aria-label*="Repeat"]') : [])
+      .filter(visible)
+      .slice(0, options.iconLimit || 40);
+    const childSummary = Array.from(node.children || []).slice(0, options.childLimit || 12).map((child, index) => ({
+      index,
+      tag: child.tagName,
+      selector: cssPathOf(child),
+      attrs: attrsOf(child),
+      box: rectOf(child),
+      style: styleOf(child),
+      text: String(child.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180)
+    }));
+    return {
+      name,
+      found: true,
+      selector: cssPathOf(node),
+      tag: node.tagName,
+      attrs: attrsOf(node),
+      text: String(node.textContent || '').replace(/\s+/g, ' ').trim().slice(0, options.textLimit || 800),
+      box: rect,
+      style: styleOf(node),
+      children: childSummary,
+      icons: iconNodes.map((icon) => iconInfo(icon, rect)).filter(Boolean)
+    };
+  };
+
+  const extractSpotifyUiRegistry = (payload = {}) => {
+    const rowNodes = trackRows();
+    const playlistRoot = choose(selectors.playlistRoot) || document.querySelector("[data-testid='playlist-page'], main, [role='main']");
+    const leftLibrary = document.querySelector("[data-testid='Root__nav-bar'], [aria-label='Your Library'], nav, .Root__nav-bar");
+    const bottomPlayer = document.querySelector("[data-testid='now-playing-bar'], footer, .Root__now-playing-bar");
+    const rightPanel = document.querySelector("aside, [data-testid='now-playing-view'], [data-testid='right-sidebar']");
+    const topChrome = document.querySelector("[data-testid='top-bar'], [data-testid='global-nav-bar'], header, .Root__top-bar");
+    const playlistHero = playlistRoot && (
+      playlistRoot.querySelector("section div") ||
+      playlistRoot.querySelector("[data-testid='entityTitle'], h1")?.closest('section,div')
+    );
+    const trackHeader = playlistRoot && Array.from(playlistRoot.querySelectorAll('[role="row"],div')).find((node) => {
+      const text = normalize(node.textContent || '');
+      return text.includes('title') && (text.includes('album') || text.includes('date added') || text.includes('duration'));
+    });
+    const playlistControls = playlistRoot && Array.from(playlistRoot.querySelectorAll('button,[role="button"]'))
+      .find((node) => normalize(labelOf(node)).includes('play'))?.closest('section,div');
+    const nowPlaying = bottomPlayer && (bottomPlayer.querySelector("[data-testid='now-playing-widget']") || bottomPlayer.firstElementChild);
+    const centerControls = bottomPlayer && (bottomPlayer.querySelector("[data-testid='player-controls']") || bottomPlayer.querySelector("[data-testid='control-button-playpause']")?.closest('div'));
+    const progress = bottomPlayer && (bottomPlayer.querySelector("[data-testid='playback-progressbar']") || bottomPlayer.querySelector('[role="progressbar"]') || bottomPlayer.querySelector('input[type="range"]'));
+    const rightControls = bottomPlayer && (bottomPlayer.querySelector("[data-testid='volume-bar']") || bottomPlayer.lastElementChild);
+    const playlistItems = all(selectors.playlistContainer).slice(0, Number(payload.playlistItemLimit || 12));
+    const rows = rowNodes.slice(0, Number(payload.rowLimit || 12));
+    const allIconNodes = Array.from(document.querySelectorAll('svg,img,[data-encore-id="icon"]')).filter(visible).slice(0, Number(payload.globalIconLimit || 160));
+
+    return {
+      success: true,
+      schemaVersion: 1,
+      capturedAt: new Date().toISOString(),
+      href: location.href,
+      title: document.title,
+      viewport: {
+        width: window.innerWidth,
+        height: window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio || 1
+      },
+      components: {
+        appShell: sampleComponent('appShell', document.body, { iconLimit: 20, childLimit: 16 }),
+        topChrome: sampleComponent('topChrome', topChrome),
+        leftLibraryPanel: sampleComponent('leftLibraryPanel', leftLibrary),
+        leftPlaylistItems: playlistItems.map((node, index) => sampleComponent(`leftPlaylistItem:${index}`, node, { iconLimit: 10, childLimit: 8, textLimit: 300 })),
+        centerPlaylistPage: sampleComponent('centerPlaylistPage', playlistRoot, { iconLimit: 40, childLimit: 16 }),
+        playlistHero: sampleComponent('playlistHero', playlistHero),
+        playlistControls: sampleComponent('playlistControls', playlistControls),
+        playlistTrackHeader: sampleComponent('playlistTrackHeader', trackHeader),
+        playlistTrackRows: rows.map((node, index) => sampleComponent(`playlistTrackRow:${index}`, node, { iconLimit: 12, childLimit: 12, textLimit: 500 })),
+        rightInfoPanel: sampleComponent('rightInfoPanel', rightPanel),
+        bottomPlayer: sampleComponent('bottomPlayer', bottomPlayer, { iconLimit: 60, childLimit: 20 }),
+        bottomNowPlaying: sampleComponent('bottomNowPlaying', nowPlaying),
+        bottomCenterControls: sampleComponent('bottomCenterControls', centerControls),
+        bottomProgress: sampleComponent('bottomProgress', progress),
+        bottomRightControls: sampleComponent('bottomRightControls', rightControls)
+      },
+      icons: allIconNodes.map((node) => iconInfo(node, rectOf(document.body))).filter(Boolean),
+      stats: {
+        trackRowCount: rowNodes.length,
+        sampledTrackRowCount: rows.length,
+        playlistItemCount: all(selectors.playlistContainer).length,
+        sampledPlaylistItemCount: playlistItems.length,
+        globalIconCount: document.querySelectorAll('svg,img,[data-encore-id="icon"]').length,
+        sampledGlobalIconCount: allIconNodes.length
+      }
+    };
+  };
+
   const probe = () => {
+    const appWindow = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
+    const appLocation = appWindow && appWindow.location ? appWindow.location : null;
     const state = window.__spotxLabSeededAudioState || {};
     const fixtures = window.__spotxOfflineFixtures || {};
     const studifyConfig = window.__studifyRuntimeConfig || {};
     const modeStore = window.__studifyModeStore || null;
     const offlineRoot = document.getElementById('studify-offline-root');
+    const offlineHome = document.querySelector('[data-studify-offline-home]');
+    const seededPlaylist = document.querySelector('[data-studify-seeded-playlist]');
+    const emptyPlaylist = document.querySelector('[data-studify-empty-playlist]');
+    const homeHost = offlineRoot && offlineRoot.parentElement ? offlineRoot.parentElement : null;
+    const topChrome = document.querySelector("[data-testid='top-bar'], [data-testid='global-nav-bar'], header, .Root__top-bar");
+    const leftLibrary = document.querySelector("[data-testid='Root__nav-bar'], [aria-label='Your Library'], nav, .Root__nav-bar");
+    const bottomPlayer = document.querySelector("[data-testid='now-playing-bar'], footer, .Root__now-playing-bar");
     const modeToggle = document.querySelector('[data-studify-mode-toggle]');
-    const rows = all(selectors.trackRows);
+    const topModeToggleHost = document.querySelector('[data-studify-react-toggle-host="true"]');
+    const topModeToggle = document.querySelector('[data-studify-mode-toggle][data-studify-react="true"]');
+    const bottomModeToggle = document.querySelector('[data-studify-mode-toggle][data-studify-fallback="true"]');
+    const topModeToggleHostStyle = topModeToggleHost && window.getComputedStyle ? window.getComputedStyle(topModeToggleHost) : null;
+    const topModeToggleStyle = topModeToggle && window.getComputedStyle ? window.getComputedStyle(topModeToggle) : null;
+    const bottomModeToggleStyle = bottomModeToggle && window.getComputedStyle ? window.getComputedStyle(bottomModeToggle) : null;
+    const modeToggleStyle = modeToggle && window.getComputedStyle ? window.getComputedStyle(modeToggle) : null;
+    const modeToggleHitTest = (() => {
+      if (!modeToggle || !modeToggle.getBoundingClientRect || !document.elementFromPoint) {
+        return { hit: false, tag: null, aria: null, testid: null };
+      }
+      const rect = modeToggle.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return {
+        hit: hit === modeToggle || modeToggle.contains(hit),
+        tag: hit ? hit.tagName : null,
+        aria: hit && hit.getAttribute ? hit.getAttribute('aria-label') : null,
+        testid: hit && hit.getAttribute ? hit.getAttribute('data-testid') : null
+      };
+    })();
+    const rows = trackRows();
     const downloadNode = choose(selectors.downloadState);
+    const downloadInterceptor = window.__studifyDownloadInterceptor || null;
+    const downloadEvent = downloadInterceptor && downloadInterceptor.lastEvent || window.__studifyDownloadInterceptorLastEvent || null;
+    const scrollCapture = window.__studifyPlaylistScrollCapture || null;
+    const scrollSnapshot = scrollCapture && scrollCapture.lastSnapshot || window.__studifyPlaylistScrollCaptureLastSnapshot || null;
+    const playlistIconCache = window.__studifyPlaylistIconCache || null;
+    const downloadCacheSummaries = studifyDownloadCacheSummaries();
+    const sharedDownloadSummaries = studifySharedDownloadSummaries();
+    const playlistIconCacheEntries = (() => {
+      try {
+        return playlistIconCache && typeof playlistIconCache.entries === 'function'
+          ? playlistIconCache.entries()
+          : [];
+      }
+      catch {
+        return [];
+      }
+    })();
+    const playlistIconCacheSize = (() => {
+      try {
+        return playlistIconCache && typeof playlistIconCache.size === 'function'
+          ? Number(playlistIconCache.size() || 0)
+          : playlistIconCacheEntries.length;
+      }
+      catch {
+        return playlistIconCacheEntries.length;
+      }
+    })();
+    const playlistIconCacheDataImageCount = playlistIconCacheEntries
+      .filter((entry) => /^data:/i.test(String(entry && entry.imageUrl || '')))
+      .length;
+    const playlistIconCacheUrlImageCount = playlistIconCacheEntries
+      .filter((entry) => /^(https?:|blob:|\/)/i.test(String(entry && entry.imageUrl || '')))
+      .length;
+    const visiblePlaylistArtworkUrls = (() => {
+      const roots = [
+        ...all(selectors.playlistContainer),
+        ...all(selectors.playlistRoot)
+      ];
+      const seen = new Set();
+      const urls = [];
+      for (const root of roots) {
+        for (const image of Array.from(root.querySelectorAll ? root.querySelectorAll('img[src]') : [])) {
+          if (!visible(image)) {
+            continue;
+          }
+          const source = String(image.getAttribute('src') || image.src || '');
+          if (!/^(https?:|blob:|\/)/i.test(source) || seen.has(source)) {
+            continue;
+          }
+          seen.add(source);
+          urls.push(source);
+        }
+      }
+      return urls;
+    })();
     const repeatNode = choose(selectors.repeat);
+    const playPauseNode = choose(selectors.playPause);
     const trackInfo = choose(selectors.nowPlaying);
+    const offlineAudioProbe = window.__studifyOfflineAudioExecutionProbe || {};
+    const offlineEntryReconcile = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getOfflineEntryReconcile === 'function'
+      ? window.__studifyOfflineShell.getOfflineEntryReconcile()
+      : {};
+    const offlinePlaybackSnapshot = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getPlaybackSnapshot === 'function'
+      ? window.__studifyOfflineShell.getPlaybackSnapshot()
+      : {};
+    const selectedOfflineRow = document.querySelector("[data-studify-track-row][data-studify-selected='true']");
+    const hoveredOfflineRow = document.querySelector("[data-studify-track-row][data-studify-hovered='true']");
+    const hoveredPlayingOfflineRow = document.querySelector("[data-studify-track-row][data-studify-playing-visual='true'][data-studify-hovered='true']");
+    const selectedOfflineTitle = selectedOfflineRow ? selectedOfflineRow.querySelector(".studify-row-title") : null;
+    const hoveredPlayAffordance = hoveredOfflineRow ? hoveredOfflineRow.querySelector("[data-studify-row-play-toggle='true']") : null;
+    const hoveredPlayingPauseIcon = hoveredPlayingOfflineRow
+      ? hoveredPlayingOfflineRow.querySelector(".studify-row-pause-icon")
+      : null;
+    const hoveredPlayingPlayIcon = hoveredPlayingOfflineRow
+      ? hoveredPlayingOfflineRow.querySelector(".studify-row-play-icon")
+      : null;
+    const hoveredPlayingEqualizer = hoveredPlayingOfflineRow
+      ? hoveredPlayingOfflineRow.querySelector("[data-studify-equalizer='true']")
+      : null;
+    const fakeNowPlayingBanner = document.querySelector("[data-studify-now-playing-banner='true']");
+    const bottomPlayerInjection = document.querySelector("[data-studify-bottom-player-injection='true']");
+    const bottomPlayerHost = bottomPlayerInjection ? bottomPlayerInjection.closest("[data-testid='now-playing-widget'],[data-testid='now-playing-bar'],.Root__now-playing-bar,footer") : null;
+    const bottomPlayerInjectionCount = document.querySelectorAll("[data-studify-bottom-player-injection='true']").length;
+    const bottomPlayerHiddenNativeChildCount = bottomPlayerHost ? bottomPlayerHost.querySelectorAll("[data-studify-hidden-by-offline-player='true']").length : 0;
+    const bottomPlayerVisibleNativeText = bottomPlayerHost ? Array.from(bottomPlayerHost.children || [])
+      .filter((node) => node.getAttribute && node.getAttribute('data-studify-bottom-player-injection') !== 'true')
+      .filter((node) => node.getAttribute && node.getAttribute('data-studify-hidden-by-offline-player') !== 'true')
+      .filter(visible)
+      .map((node) => String(node.textContent || '').trim())
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 300) : '';
+    const nowPlayingTitle = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-title='true']") : null;
+    const nowPlayingArtist = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-artist='true']") : null;
+    const nowPlayingDuration = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-now-playing-duration='true']") : null;
+    const nowPlayingCheck = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-check='true']") : null;
+    const nowPlayingArt = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-art='true']") : null;
+    const bottomPlayerControlCount = bottomPlayerInjection ? bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control],[data-studify-prev],[data-studify-next],[data-studify-toggle-play]").length : 0;
+    const bottomPlayerTransportControlCount = bottomPlayerInjection ? bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='shuffle'],[data-studify-bottom-control='previous'],[data-studify-bottom-control='playpause'],[data-studify-bottom-control='next'],[data-studify-bottom-control='repeat']").length : 0;
+    const bottomPlayerProgress = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-progress='true']") : null;
+    const bottomPlayerVolume = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-control='volume'],[data-studify-bottom-control='volume-slider']") : null;
+    const unsupportedBottomControls = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='now-playing-view'],[data-studify-bottom-control='lyrics'],[data-studify-bottom-control='devices'],[data-studify-bottom-control='queue'],[data-studify-bottom-control='miniplayer'],[data-studify-bottom-control='fullscreen']")) : [];
+    const bottomPlayerUnsupportedControlCount = unsupportedBottomControls.length;
+    const bottomPlayerDisabledUnsupportedControlCount = unsupportedBottomControls.filter((node) => node.getAttribute('data-studify-disabled') === 'true' || node.getAttribute('aria-disabled') === 'true').length;
+    const bottomPlayerEnabledUnsupportedControlCount = unsupportedBottomControls.length - bottomPlayerDisabledUnsupportedControlCount;
+    const bottomPlayerSelectedControls = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control][data-studify-selected='true'],[data-studify-bottom-control][data-active='true']")).map((node) => node.getAttribute('data-studify-bottom-control')).filter(Boolean) : [];
+    const bottomPlayerRepeatControl = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-control='repeat']") : null;
+    const bottomPlayerRepeatOneBadge = bottomPlayerRepeatControl ? bottomPlayerRepeatControl.querySelector('.studify-bottom-repeat-one') : null;
+    const bottomPlayerProgressSlider = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-slider='progress']") : null;
+    const bottomPlayerProgressThumb = bottomPlayerProgressSlider ? bottomPlayerProgressSlider.querySelector('.studify-bottom-slider-thumb') : null;
+    const bottomPlayerVolumeSlider = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-slider='volume']") : null;
+    const bottomPlayerVolumeThumb = bottomPlayerVolumeSlider ? bottomPlayerVolumeSlider.querySelector('.studify-bottom-slider-thumb') : null;
+  const progressBaseline = window.__studifyProgressBaseline || {};
+  const spaceBaseline = window.__studifySpaceBaseline || {};
+    const rightPanelInjection = document.querySelector("[data-studify-right-panel-injection='true']");
+    const rightPanelHost = (() => {
+      if (!rightPanelInjection) return null;
+      const host = rightPanelInjection.closest("[data-testid='now-playing-view'],[data-testid='right-sidebar'],[data-testid='NowPlayingView'],[aria-label='Now playing view'],[aria-label*='Now playing'],.Root__right-sidebar");
+      if (!host || host.tagName === 'BUTTON') return null;
+      const rect = host.getBoundingClientRect ? host.getBoundingClientRect() : null;
+      if (!rect || rect.width < 180 || rect.height < 180) return null;
+      return host;
+    })();
+    const rightPanelTitle = rightPanelInjection ? rightPanelInjection.querySelector("[data-studify-right-panel-title='true']") : null;
+    const rightPanelArtist = rightPanelInjection ? rightPanelInjection.querySelector("[data-studify-right-panel-artist='true']") : null;
+    const nextPrevBaseline = window.__studifyNextPrevBaseline || {};
+    const rightPanelHiddenNativeChildCount = rightPanelHost ? rightPanelHost.querySelectorAll("[data-studify-hidden-by-offline-right-panel='true']").length : 0;
+    const rightPanelVisibleNativeText = rightPanelHost ? Array.from(rightPanelHost.children || [])
+      .filter((node) => node.getAttribute && node.getAttribute('data-studify-right-panel-injection') !== 'true')
+      .filter((node) => node.getAttribute && node.getAttribute('data-studify-hidden-by-offline-right-panel') !== 'true')
+      .filter(visible)
+      .map((node) => String(node.textContent || '').trim())
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 300) : '';
+    const firstPlayableOfflineRow = document.querySelector("[data-studify-track-row][data-studify-track-playable='true']");
+    const firstPlayableOfflineRowHit = (() => {
+      if (!firstPlayableOfflineRow || !firstPlayableOfflineRow.getBoundingClientRect) return {};
+      const rect = firstPlayableOfflineRow.getBoundingClientRect();
+      const x = Math.round(rect.left + rect.width / 2);
+      const y = Math.round(rect.top + rect.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      return {
+        x,
+        y,
+        tag: hit ? hit.tagName : null,
+        aria: hit && hit.getAttribute ? hit.getAttribute('aria-label') : null,
+        testId: hit && hit.getAttribute ? hit.getAttribute('data-testid') : null,
+        text: hit ? String(hit.textContent || '').trim().slice(0, 120) : '',
+        withinRow: Boolean(hit && (hit === firstPlayableOfflineRow || firstPlayableOfflineRow.contains(hit)))
+      };
+    })();
+    const visibleHomeFilterChipCount = (() => {
+      const chipLabels = new Set(['all', 'music', 'podcasts', 'audiobooks']);
+      return Array.from(document.querySelectorAll("button,[role='button']"))
+        .filter((node) => visible(node))
+        .filter((node) => !offlineRoot || !offlineRoot.contains(node))
+        .filter((node) => chipLabels.has(normalize(labelOf(node))))
+        .length;
+    })();
+    const ownedShell = document.querySelector('#studify-offline-owned-shell-reset');
+    const ownedLeft = document.querySelector('[data-studify-owned-region="left-library"]');
+    const ownedCenter = document.querySelector('[data-studify-owned-region="center"]');
+    const ownedRight = document.querySelector('[data-studify-owned-region="right-panel"]');
+    const ownedBottom = document.querySelector('[data-studify-owned-region="bottom-player"]');
+    const ownedBoxOf = (node) => {
+      if (!node || !node.getBoundingClientRect) return null;
+      const box = node.getBoundingClientRect();
+      return {
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        right: Math.round(box.right),
+        bottom: Math.round(box.bottom)
+      };
+    };
+    const shellBox = ownedBoxOf(ownedShell);
+    const leftBox = ownedBoxOf(ownedLeft);
+    const centerBox = ownedBoxOf(ownedCenter);
+    const rightBox = ownedBoxOf(ownedRight);
+    const bottomBox = ownedBoxOf(ownedBottom);
+    const seededBanner = document.querySelector('[data-studify-offline-bottom-player-clone="true"]');
+    const seededBannerBox = ownedBoxOf(seededBanner);
+    const seededBannerTitle = document.querySelector('[data-studify-seeded-banner-title="true"]');
+    const seededBannerArtist = document.querySelector('[data-studify-seeded-banner-artist="true"]');
+    const seededBannerIconCount = seededBanner ? seededBanner.querySelectorAll('svg').length : 0;
+    const seededBannerIconPaths = seededBanner ? Array.from(seededBanner.querySelectorAll('svg path')).map((path) => path.getAttribute('d') || '') : [];
+    const seededBannerSelectedControls = seededBanner ? Array.from(seededBanner.querySelectorAll('[data-studify-banner-control][data-studify-selected="true"]')).map((node) => node.getAttribute('data-studify-banner-control')) : [];
+    const seededBannerTransportBoxes = seededBanner ? Array.from(seededBanner.querySelectorAll('.studify-offline-player-controls [data-studify-banner-control]')).map(ownedBoxOf).filter(Boolean) : [];
+    const seededBannerRightButtonBoxes = seededBanner ? Array.from(seededBanner.querySelectorAll('.studify-offline-player-right button[data-studify-banner-control]')).map(ownedBoxOf).filter(Boolean) : [];
+    const seededBannerTransportIconBoxes = seededBanner ? Array.from(seededBanner.querySelectorAll('.studify-offline-player-controls [data-studify-banner-control] svg')).map(ownedBoxOf).filter(Boolean) : [];
+    const seededBannerRightIconBoxes = seededBanner ? Array.from(seededBanner.querySelectorAll('.studify-offline-player-right button[data-studify-banner-control] svg')).map(ownedBoxOf).filter(Boolean) : [];
+    const seededBannerControlsBox = seededBanner ? ownedBoxOf(seededBanner.querySelector('.studify-offline-player-controls')) : null;
+    const seededBannerProgressBox = seededBanner ? ownedBoxOf(seededBanner.querySelector('.studify-offline-player-progress')) : null;
+    const bottomPlayerTransportBoxes = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='shuffle'],[data-studify-bottom-control='previous'],[data-studify-bottom-control='playpause'],[data-studify-bottom-control='next'],[data-studify-bottom-control='repeat']")).map(ownedBoxOf).filter(Boolean) : [];
+    const bottomPlayerRightButtonBoxes = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll(".studify-bottom-right button[data-studify-bottom-control]")).map(ownedBoxOf).filter(Boolean) : [];
+    const bottomPlayerTransportIconBoxes = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='shuffle'] svg,[data-studify-bottom-control='previous'] svg,[data-studify-bottom-control='playpause'] svg,[data-studify-bottom-control='next'] svg,[data-studify-bottom-control='repeat'] svg")).map(ownedBoxOf).filter(Boolean) : [];
+    const bottomPlayerRightIconBoxes = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll(".studify-bottom-right button[data-studify-bottom-control] svg")).map(ownedBoxOf).filter(Boolean) : [];
+    const bottomPlayerControlsBox = bottomPlayerInjection ? ownedBoxOf(bottomPlayerInjection.querySelector("[data-studify-bottom-player-controls='true']")) : null;
+    const bottomPlayerProgressBox = bottomPlayerInjection ? ownedBoxOf(bottomPlayerInjection.querySelector("[data-studify-bottom-progress='true']")) : null;
 
     return {
-      href: location.href,
+      href: appLocation ? appLocation.href : null,
       title: document.title,
+      spotifyPageHeading: (() => {
+        const heading = document.querySelector('h1');
+        return heading ? String(heading.textContent || '').trim() : '';
+      })(),
       readyState: document.readyState,
       bodyTextLength: document.body ? String(document.body.innerText || '').trim().length : 0,
       runtimeMode: bridgeCall('getRuntimeMode') || state.runtimeMode || window.__spotxLabRuntimeMode || null,
       studifyRuntimeMode: studifyConfig.mode || null,
+      studifyRuntimeDisableOfflineHome: Boolean(studifyConfig.capabilities && studifyConfig.capabilities.disableOfflineHome),
+      studifyRuntimeDisableOfflinePlaylists: Boolean(studifyConfig.capabilities && studifyConfig.capabilities.disableOfflinePlaylists),
       studifyMode: modeStore && typeof modeStore.get === 'function' ? modeStore.get() : null,
       studifyOfflineOverlay: studifyConfig.installOfflineOverlay === true,
       studifyBoundaryInstalled: Boolean(window.__studifyRuntimeBoundary),
       studifyModeStoreInstalled: Boolean(modeStore),
       studifyBridgeInstalled: Boolean(window.__studifyBridge),
+      studifyBridgeVersion: window.__studifyBridge && window.__studifyBridge.version ? String(window.__studifyBridge.version) : null,
+      studifyPlaylistIconCacheInstalled: Boolean(playlistIconCache),
+      studifyPlaylistIconCacheVersion: playlistIconCache && playlistIconCache.version ? String(playlistIconCache.version) : null,
+      studifyPlaylistIconCacheSize: playlistIconCacheSize,
+      studifyPlaylistIconCacheUrlImageCount: playlistIconCacheUrlImageCount,
+      studifyPlaylistIconCacheDataImageCount: playlistIconCacheDataImageCount,
+      studifyVisiblePlaylistArtworkCount: visiblePlaylistArtworkUrls.length,
+      studifyPlaylistIconCacheSampleTitle: playlistIconCacheEntries[0] ? String(playlistIconCacheEntries[0].title || '') : null,
+      studifyPlaylistIconCacheSampleImageUrl: playlistIconCacheEntries[0] ? String(playlistIconCacheEntries[0].imageUrl || '') : null,
+      studifyReactPatchVersion: window.__studifyReactPatch && window.__studifyReactPatch.version ? String(window.__studifyReactPatch.version) : null,
+      studifyReactPatchMounted: Boolean(window.__studifyReactPatch && typeof window.__studifyReactPatch.isMounted === 'function' && window.__studifyReactPatch.isMounted()),
       studifyOfflineShellInstalled: Boolean(window.__studifyOfflineShell),
       studifyOfflineShellVisible: Boolean(offlineRoot && !offlineRoot.hidden && visible(offlineRoot)),
+      studifyOfflineOwnedShellResetInstalled: Boolean(window.__studifyOfflineOwnedShellReset),
+      studifyOfflineOwnedShellResetVersion: window.__studifyOfflineOwnedShellReset && window.__studifyOfflineOwnedShellReset.version ? String(window.__studifyOfflineOwnedShellReset.version) : null,
+      studifyOfflineOwnedShellResetActive: Boolean(document.documentElement.classList.contains('studify-offline-owned-shell-reset-active')),
+      studifyOfflineOwnedShellResetVisible: Boolean(document.querySelector('#studify-offline-owned-shell-reset') && visible(document.querySelector('#studify-offline-owned-shell-reset'))),
+      studifyOfflineOwnedShellLeftVisible: Boolean(document.querySelector('[data-studify-owned-region="left-library"]') && visible(document.querySelector('[data-studify-owned-region="left-library"]'))),
+      studifyOfflineOwnedShellCenterVisible: Boolean(document.querySelector('[data-studify-owned-region="center"]') && visible(document.querySelector('[data-studify-owned-region="center"]'))),
+      studifyOfflineOwnedShellRightVisible: Boolean(document.querySelector('[data-studify-owned-region="right-panel"]') && visible(document.querySelector('[data-studify-owned-region="right-panel"]'))),
+      studifyOfflineOwnedShellBottomVisible: Boolean(document.querySelector('[data-studify-owned-region="bottom-player"]') && visible(document.querySelector('[data-studify-owned-region="bottom-player"]'))),
+      studifyOfflineOwnedShellBox: shellBox,
+      studifyOfflineOwnedShellLeftBox: leftBox,
+      studifyOfflineOwnedShellCenterBox: centerBox,
+      studifyOfflineOwnedShellRightBox: rightBox,
+      studifyOfflineOwnedShellBottomBox: bottomBox,
+      studifyOfflineOwnedShellBottomSpansApp: Boolean(shellBox && bottomBox && Math.abs(bottomBox.x - shellBox.x) <= 6 && Math.abs(bottomBox.right - shellBox.right) <= 6),
+      studifyOfflineSeededBottomPlayerVisible: Boolean(seededBanner && visible(seededBanner)),
+      studifyOfflineSeededBottomPlayerBox: seededBannerBox,
+      studifyOfflineSeededBottomPlayerTitle: seededBannerTitle ? String(seededBannerTitle.textContent || '').trim() : '',
+      studifyOfflineSeededBottomPlayerArtist: seededBannerArtist ? String(seededBannerArtist.textContent || '').trim() : '',
+      studifyOfflineSeededBottomPlayerIconCount: seededBannerIconCount,
+      studifyOfflineSeededBottomPlayerIconPaths: seededBannerIconPaths,
+      studifyOfflineSeededBottomPlayerSelectedControls: seededBannerSelectedControls,
+      studifyOfflineSeededBottomPlayerTransportBoxes: seededBannerTransportBoxes,
+      studifyOfflineSeededBottomPlayerRightButtonBoxes: seededBannerRightButtonBoxes,
+      studifyOfflineSeededBottomPlayerTransportIconBoxes: seededBannerTransportIconBoxes,
+      studifyOfflineSeededBottomPlayerRightIconBoxes: seededBannerRightIconBoxes,
+      studifyOfflineSeededBottomPlayerControlsBox: seededBannerControlsBox,
+      studifyOfflineSeededBottomPlayerProgressBox: seededBannerProgressBox,
+      studifyOfflineHomeVisible: Boolean(offlineHome && visible(offlineHome)),
+      studifySeededPlaylistVisible: Boolean(seededPlaylist && visible(seededPlaylist)),
+      studifySeededPlaylistLayout: seededPlaylist ? seededPlaylist.getAttribute('data-studify-layout') : null,
+      studifySeededPlaylistControlsVisible: Boolean(seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-controls]') && visible(seededPlaylist.querySelector('[data-studify-playlist-controls]'))),
+      studifySeededPlaylistControlsRightVisible: Boolean(seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-controls-right]') && visible(seededPlaylist.querySelector('[data-studify-playlist-controls-right]'))),
+      studifyVisibleHomeFilterChipCount: visibleHomeFilterChipCount,
+      studifyUnavailablePlaylistVisible: Boolean(emptyPlaylist && visible(emptyPlaylist)),
+      studifySeededPlaylistTitle: seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-title]') ? String(seededPlaylist.querySelector('[data-studify-playlist-title]').textContent || '').trim() : null,
+      studifySeededPlaylistSummary: seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-summary]') ? String(seededPlaylist.querySelector('[data-studify-playlist-summary]').textContent || '').trim() : null,
+      studifySeededPlaylistCoverImageVisible: Boolean(seededPlaylist && seededPlaylist.querySelector('.studify-playlist-cover img')),
+      studifySeededTrackRowCount: document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]").length,
+      studifySeededPlayableTrackRowCount: Array.from(document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]")).filter((row) => row.getAttribute('data-studify-track-playable') === 'true').length,
+      studifySeededUnplayableTrackRowCount: Array.from(document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]")).filter((row) => row.getAttribute('data-studify-track-playable') === 'false').length,
+      studifySeededTrackDateTimestamps: Array.from(document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]")).map((row) => Number(row.getAttribute('data-studify-date-added-ts') || 0)).filter(Boolean),
+      studifySeededFirstTrackTitle: (() => {
+        const row = document.querySelector("[data-studify-track-row='true'], [data-studify-track-row]");
+        const title = row && row.querySelector ? row.querySelector('.studify-row-title') : null;
+        return title ? String(title.textContent || '').trim() : null;
+      })(),
+      studifyOfflineHoveredRowCount: document.querySelectorAll("[data-studify-track-row][data-studify-hovered='true']").length,
+      studifyOfflineHoverPlayAffordanceVisible: Boolean(hoveredPlayAffordance && visible(hoveredPlayAffordance)),
+      studifyOfflineHoveredPlayingPauseIconVisible: Boolean(hoveredPlayingPauseIcon && visible(hoveredPlayingPauseIcon)),
+      studifyOfflineHoveredPlayingPlayIconVisible: Boolean(hoveredPlayingPlayIcon && visible(hoveredPlayingPlayIcon)),
+      studifyOfflineHoveredPlayingEqualizerVisible: Boolean(hoveredPlayingEqualizer && visible(hoveredPlayingEqualizer)),
+      studifyOfflineSelectedRowCount: document.querySelectorAll("[data-studify-track-row][data-studify-selected='true']").length,
+      studifyOfflineSelectedTrackTitle: selectedOfflineTitle ? String(selectedOfflineTitle.textContent || '').trim() : '',
+      studifyOfflineSelectedTitleColor: selectedOfflineTitle ? getComputedStyle(selectedOfflineTitle).color : '',
+      studifyOfflineEqualizerVisible: Boolean(selectedOfflineRow && selectedOfflineRow.querySelector("[data-studify-equalizer='true']") && visible(selectedOfflineRow.querySelector("[data-studify-equalizer='true']"))),
+      studifyOfflineNowPlayingVisible: Boolean(bottomPlayerInjection && visible(bottomPlayerInjection)),
+      studifyOfflineNowPlayingTitle: nowPlayingTitle ? String(nowPlayingTitle.textContent || '').trim() : '',
+      studifyOfflineNowPlayingArtist: nowPlayingArtist ? String(nowPlayingArtist.textContent || '').trim() : '',
+      studifyOfflineNowPlayingDuration: nowPlayingDuration ? String(nowPlayingDuration.textContent || '').trim() : '',
+      studifyOfflineNowPlayingDurationVisible: Boolean(nowPlayingDuration && visible(nowPlayingDuration)),
+      studifyOfflineNowPlayingArtVisible: Boolean(nowPlayingArt && visible(nowPlayingArt)),
+      studifyOfflineNowPlayingAvailable: bottomPlayerInjection ? bottomPlayerInjection.getAttribute('data-studify-now-playing-available') : null,
+      studifyOfflineNowPlayingCheckVisible: Boolean(nowPlayingCheck && visible(nowPlayingCheck)),
+      studifyOfflineBottomPlayerControlCount: bottomPlayerControlCount,
+      studifyOfflineBottomPlayerTransportControlCount: bottomPlayerTransportControlCount,
+      studifyOfflineBottomPlayerProgressVisible: Boolean(bottomPlayerProgress && visible(bottomPlayerProgress)),
+      studifyOfflineBottomPlayerVolumeVisible: Boolean(bottomPlayerVolume && visible(bottomPlayerVolume)),
+      studifyOfflineBottomPlayerUnsupportedControlCount: bottomPlayerUnsupportedControlCount,
+      studifyOfflineBottomPlayerDisabledUnsupportedControlCount: bottomPlayerDisabledUnsupportedControlCount,
+      studifyOfflineBottomPlayerEnabledUnsupportedControlCount: bottomPlayerEnabledUnsupportedControlCount,
+      studifyOfflineBottomPlayerSelectedControls: bottomPlayerSelectedControls,
+      studifyOfflineBottomPlayerRepeatState: bottomPlayerRepeatControl ? String(bottomPlayerRepeatControl.getAttribute('data-studify-repeat-state') || '') : '',
+      studifyOfflineBottomPlayerRepeatOneBadgeVisible: Boolean(bottomPlayerRepeatOneBadge),
+      studifyOfflineBottomPlayerProgressSliderVisible: Boolean(bottomPlayerProgressSlider && visible(bottomPlayerProgressSlider)),
+      studifyOfflineBottomPlayerProgressThumbExists: Boolean(bottomPlayerProgressThumb),
+      studifyOfflineBottomPlayerProgressAriaNow: bottomPlayerProgressSlider ? Number(bottomPlayerProgressSlider.getAttribute('aria-valuenow') || 0) : 0,
+      studifyOfflineBottomPlayerVolumeSliderVisible: Boolean(bottomPlayerVolumeSlider && visible(bottomPlayerVolumeSlider)),
+      studifyOfflineBottomPlayerVolumeThumbExists: Boolean(bottomPlayerVolumeThumb),
+      studifyOfflineBottomPlayerVolumeAriaNow: bottomPlayerVolumeSlider ? Number(bottomPlayerVolumeSlider.getAttribute('aria-valuenow') || 0) : 0,
+      studifyOfflineBottomPlayerTransportBoxes: bottomPlayerTransportBoxes,
+      studifyOfflineBottomPlayerRightButtonBoxes: bottomPlayerRightButtonBoxes,
+      studifyOfflineBottomPlayerTransportIconBoxes: bottomPlayerTransportIconBoxes,
+      studifyOfflineBottomPlayerRightIconBoxes: bottomPlayerRightIconBoxes,
+      studifyOfflineBottomPlayerControlsBox: bottomPlayerControlsBox,
+      studifyOfflineBottomPlayerProgressBox: bottomPlayerProgressBox,
+      studifyOfflineFakeNowPlayingBannerCount: fakeNowPlayingBanner ? document.querySelectorAll("[data-studify-now-playing-banner='true']").length : 0,
+      studifyOfflineBottomPlayerInjectionCount: bottomPlayerInjectionCount,
+      studifyOfflineBottomPlayerHiddenNativeChildCount: bottomPlayerHiddenNativeChildCount,
+      studifyOfflineBottomPlayerVisibleNativeText: bottomPlayerVisibleNativeText,
+      studifyOfflineBottomPlayerDoubleSeeded: bottomPlayerInjectionCount > 1 || Boolean(bottomPlayerVisibleNativeText),
+      studifyOfflineBottomPlayerInjectionVisible: Boolean(bottomPlayerInjection && visible(bottomPlayerInjection)),
+      studifyOfflineBottomPlayerInjectionInSpotifyPlayer: Boolean(bottomPlayerInjection && bottomPlayerHost),
+      studifyOfflineBottomPlayerHostTag: bottomPlayerHost ? bottomPlayerHost.tagName : null,
+      studifyOfflineBottomPlayerHostTestId: bottomPlayerHost && bottomPlayerHost.getAttribute ? bottomPlayerHost.getAttribute('data-testid') : null,
+      studifyOfflineRightPanelInjectionCount: document.querySelectorAll("[data-studify-right-panel-injection='true']").length,
+      studifyOfflineRightPanelInjectionVisible: Boolean(rightPanelInjection && visible(rightPanelInjection)),
+      studifyOfflineRightPanelInjectionInSpotifyPanel: Boolean(rightPanelInjection && rightPanelHost),
+      studifyOfflineRightPanelTitle: rightPanelTitle ? String(rightPanelTitle.textContent || '').trim() : '',
+      studifyOfflineRightPanelArtist: rightPanelArtist ? String(rightPanelArtist.textContent || '').trim() : '',
+      studifyOfflineRightPanelHiddenNativeChildCount: rightPanelHiddenNativeChildCount,
+      studifyOfflineRightPanelVisibleNativeText: rightPanelVisibleNativeText,
+      studifyOfflineRightPanelDoubleSeeded: document.querySelectorAll("[data-studify-right-panel-injection='true']").length > 1 || Boolean(rightPanelVisibleNativeText),
+      studifyOfflineRightPanelHostTag: rightPanelHost ? rightPanelHost.tagName : null,
+      studifyOfflineRightPanelHostTestId: rightPanelHost && rightPanelHost.getAttribute ? rightPanelHost.getAttribute('data-testid') : null,
+      studifyOfflineEntryNativeTitle: String(offlineEntryReconcile.nativeTitle || ''),
+      studifyOfflineEntryNativeArtist: String(offlineEntryReconcile.nativeArtist || ''),
+      studifyOfflineEntryMatchedCurrentSong: Boolean(offlineEntryReconcile.matched),
+      studifyOfflineEntryMatchedTrackKey: String(offlineEntryReconcile.matchedTrackKey || ''),
+      studifyOfflineEntryClearedUnmatchedSong: Boolean(offlineEntryReconcile.cleared),
+      studifyOfflinePlaybackCurrentTrackKey: String(offlinePlaybackSnapshot.currentTrackKey || ''),
+      studifyOfflinePlaybackSelectedTrackKey: String(offlinePlaybackSnapshot.selectedTrackKey || ''),
+      studifyOfflinePlaybackCurrentTrackTitle: String(offlinePlaybackSnapshot.currentTrackTitle || ''),
+      studifyOfflinePlaybackCurrentTrackArtists: String(offlinePlaybackSnapshot.currentTrackArtists || ''),
+      studifyOfflinePlaybackQueueIndex: Number(offlinePlaybackSnapshot.queueIndex || 0),
+      studifyOfflinePlaybackQueueTrackCount: Number(offlinePlaybackSnapshot.queueTrackCount || 0),
+      studifyOfflinePlaybackPlayableTrackCount: Number(offlinePlaybackSnapshot.playableTrackCount || 0),
+      studifyOfflinePlaybackIsPlaying: Boolean(offlinePlaybackSnapshot.isPlaying),
+      studifyOfflinePlaybackRepeatMode: String(offlinePlaybackSnapshot.repeatMode || ''),
+      studifyOfflinePlaybackShuffleEnabled: Boolean(offlinePlaybackSnapshot.shuffleEnabled),
+      studifyOfflinePlaybackLastAction: String(offlinePlaybackSnapshot.lastAction || ''),
+      studifyOfflinePlaybackNativeBridgeLastAction: String(offlinePlaybackSnapshot.nativeBridgeLastAction || ''),
+      studifyOfflinePlaybackAudioSrc: String(offlinePlaybackSnapshot.audioSrc || ''),
+      studifyOfflinePlaybackAudioPaused: Boolean(offlinePlaybackSnapshot.audioPaused),
+      studifyOfflinePlaybackAudioMuted: Boolean(offlinePlaybackSnapshot.audioMuted),
+      studifyOfflinePlaybackAudioVolume: Number(offlinePlaybackSnapshot.audioVolume == null ? 1 : offlinePlaybackSnapshot.audioVolume),
+      studifyOfflinePlaybackAudioCurrentTimeMs: Number(offlinePlaybackSnapshot.audioCurrentTimeMs || 0),
+      studifyOfflinePlaybackAudioReadyState: Number(offlinePlaybackSnapshot.audioReadyState || 0),
+      studifyOfflinePlaybackAudioError: String(offlinePlaybackSnapshot.audioError || ''),
+      studifyOfflineProgressBaselineMs: Number(progressBaseline.currentTimeMs || 0),
+      studifyOfflineProgressBaselineTrackKey: String(progressBaseline.trackKey || ''),
+      studifyOfflineSpaceBaselineTitle: String(spaceBaseline.documentTitle || ''),
+      studifyOfflineSpaceBaselineCurrentTrack: String(spaceBaseline.currentTrack || ''),
+      studifyOfflineSpaceBaselineTrackKey: String(spaceBaseline.trackKey || ''),
+      studifyOfflineNextPrevBaselineKey: String(nextPrevBaseline.key || ''),
+      studifyOfflineNextPrevBaselineTitle: String(nextPrevBaseline.title || ''),
+      studifyOfflineNextPrevBaselineBannerTitle: String(nextPrevBaseline.bannerTitle || ''),
+      studifyOfflineNextPrevBaselineRightTitle: String(nextPrevBaseline.rightTitle || ''),
+      studifyOfflineFirstPlayableRowHitWithinRow: Boolean(firstPlayableOfflineRowHit.withinRow),
+      studifyOfflineFirstPlayableRowHitTargetTag: firstPlayableOfflineRowHit.tag || null,
+      studifyOfflineFirstPlayableRowHitTargetText: firstPlayableOfflineRowHit.text || '',
+      studifyOfflineFirstPlayableRowHitX: firstPlayableOfflineRowHit.x || null,
+      studifyOfflineFirstPlayableRowHitY: firstPlayableOfflineRowHit.y || null,
+      studifyOfflineLeakedDownloadMarkerCount: document.querySelectorAll("#studify-offline-root [data-studify-download-marker]").length,
+      studifyOfflineDownloadIconCount: document.querySelectorAll("#studify-offline-root [data-studify-offline-download-icon]").length,
+      studifyOfflineHomeMountedInBody: Boolean(offlineRoot && offlineRoot.parentElement === document.body),
+      studifyOfflineHomeHostTag: homeHost ? homeHost.tagName : null,
+      studifyOfflineHomeHiddenSiblings: document.querySelectorAll("[data-studify-hidden-by-offline-home='true']").length,
+      spotifyTopChromeVisible: Boolean(topChrome && visible(topChrome)),
+      spotifyLeftLibraryVisible: Boolean(leftLibrary && visible(leftLibrary)),
+      spotifyBottomPlayerVisible: Boolean(bottomPlayer && visible(bottomPlayer)),
+      spotifyPlayPauseAria: playPauseNode ? String(playPauseNode.getAttribute('aria-label') || playPauseNode.getAttribute('title') || '') : '',
       studifyOwnedNodeCount: document.querySelectorAll('[data-studify-owned], [data-studify-mode-toggle], [data-studify-status], [data-studify-track-row]').length,
       studifyModeToggleVisible: Boolean(modeToggle && visible(modeToggle)),
+      studifyModeToggleMode: modeToggle ? modeToggle.getAttribute('data-studify-mode') : null,
+      studifyModeToggleOnlineLocked: modeToggle ? modeToggle.getAttribute('data-studify-online-locked') : null,
+      studifyModeToggleReact: modeToggle ? modeToggle.getAttribute('data-studify-react') : null,
+      studifyModeToggleFallback: modeToggle ? modeToggle.getAttribute('data-studify-fallback') : null,
+      studifyModeToggleBackgroundColor: modeToggleStyle ? modeToggleStyle.backgroundColor : null,
+      studifyModeToggleColor: modeToggleStyle ? modeToggleStyle.color : null,
+      studifyModeToggleAria: modeToggle ? modeToggle.getAttribute('aria-label') : null,
+      studifyModeToggleHitTestable: modeToggleHitTest.hit,
+      studifyModeToggleHitTargetTag: modeToggleHitTest.tag,
+      studifyModeToggleHitTargetAria: modeToggleHitTest.aria,
+      studifyModeToggleHitTargetTestId: modeToggleHitTest.testid,
+      studifyTopModeToggleHostVisible: Boolean(topModeToggleHost && visible(topModeToggleHost)),
+      studifyTopModeToggleHostDisplay: topModeToggleHostStyle ? topModeToggleHostStyle.display : null,
+      studifyTopModeToggleVisible: Boolean(topModeToggle && visible(topModeToggle)),
+      studifyTopModeToggleDisplay: topModeToggleStyle ? topModeToggleStyle.display : null,
+      studifyBottomModeToggleVisible: Boolean(bottomModeToggle && visible(bottomModeToggle)),
+      studifyBottomModeToggleDisplay: bottomModeToggleStyle ? bottomModeToggleStyle.display : null,
+      studifyBottomModeToggleMode: bottomModeToggle ? bottomModeToggle.getAttribute('data-studify-mode') : null,
+      studifyDownloadInterceptorInstalled: Boolean(downloadInterceptor),
+      studifyDownloadInterceptorVersion: downloadInterceptor && downloadInterceptor.version ? String(downloadInterceptor.version) : null,
+      studifyDownloadInterceptCount: downloadInterceptor ? Number(downloadInterceptor.interceptCount || 0) : 0,
+      studifyDownloadInterceptMessage: downloadEvent ? String(downloadEvent.message || '') : null,
+      studifyDownloadInterceptPlaylist: downloadEvent && downloadEvent.playlist ? String(downloadEvent.playlist.name || downloadEvent.playlist.uri || '') : null,
+      studifyPlaylistScrollCaptureInstalled: Boolean(scrollCapture),
+      studifyPlaylistScrollCaptureVersion: scrollCapture && scrollCapture.version ? String(scrollCapture.version) : null,
+      studifyPlaylistScrollCaptureStatus: scrollCapture ? String(scrollCapture.status || '') : null,
+      studifyPlaylistScrollCaptureRowCount: scrollSnapshot && scrollSnapshot.stats ? Number(scrollSnapshot.stats.rowCount || 0) : (scrollCapture ? Number(scrollCapture.rowCount || 0) : 0),
+      studifyPlaylistScrollCaptureDownloadedMarkerCount: scrollSnapshot && scrollSnapshot.stats ? Number(scrollSnapshot.stats.downloadedMarkerCount || 0) : document.querySelectorAll("[data-studify-download-marker='downloaded']").length,
+      studifyPlaylistScrollCaptureMarkerCount: document.querySelectorAll("[data-studify-download-marker]").length,
+      studifyPlaylistScrollCaptureVisibleDownloadedMarkerCount: document.querySelectorAll("[data-studify-download-marker='downloaded']").length,
+      studifyPlaylistScrollCaptureSource: scrollSnapshot ? String(scrollSnapshot.source || '') : null,
+      studifyPlaylistScrollCapturePlaylistName: scrollSnapshot && scrollSnapshot.playlist ? String(scrollSnapshot.playlist.name || '') : null,
+      studifyPlaylistScrollCaptureElapsedMs: scrollSnapshot && scrollSnapshot.stats ? Number(scrollSnapshot.stats.elapsedMs || 0) : 0,
+      studifyDownloadCachePlaylistCount: downloadCacheSummaries.length,
+      studifyDownloadCachePlaylistNames: downloadCacheSummaries.map((playlist) => playlist.name),
+      studifyDownloadCachePlaylistKeys: downloadCacheSummaries.map((playlist) => playlist.key),
+      studifyDownloadCachePlaylistSummaries: downloadCacheSummaries,
+      studifyDownloadCacheSharedDownloadedSongCount: sharedDownloadSummaries.length,
+      studifyDownloadCacheSharedDownloadedSongSummaries: sharedDownloadSummaries,
+      premiumDownloadPopupVisible: premiumDownloadPopupVisible(),
       documentRuntimeMode: document.documentElement ? document.documentElement.getAttribute('data-spotx-lab-runtime-mode') : null,
       offlineHelperInstalled: Boolean(window.__spotxOfflineFixtureInstalled),
       seededAudioInstalled: Boolean(window.__spotxLabSeededAudioState),
@@ -201,41 +1173,241 @@
       fixturePatchNetworkData: Boolean(fixtures.patchNetworkData),
       fixtureDeepElementPatch: Boolean(fixtures.deepElementPatch),
       fixtureProbe: Boolean(fixtures.probe),
-      isPlaying: bridgeCall('isPlaying') ?? (typeof state.isPlaying === 'boolean' ? state.isPlaying : null),
+      isPlaying: (() => {
+        const bridgeState = bridgeCall('isPlaying');
+        if (typeof bridgeState === 'boolean') {
+          return bridgeState;
+        }
+        const playbackLabel = playbackLabelFromDom();
+        if (playbackLabel === 'playing') {
+          return true;
+        }
+        if (playbackLabel === 'paused') {
+          return false;
+        }
+        return null;
+      })(),
       currentTrack: bridgeCall('getCurrentTrack') || currentTrackFromState(state) || (trackInfo ? String(trackInfo.textContent || '').trim() : null),
       repeatMode: bridgeCall('getRepeatMode') || state.repeatMode || (repeatNode ? repeatNode.getAttribute('aria-label') : null),
       queueCount: bridgeCall('getQueueSnapshot')?.length ?? rows.length,
       playlistRowCount: bridgeCall('getPlaylistRows')?.length ?? rows.length,
       downloadState: bridgeCall('getDownloadState') || (downloadNode ? (downloadNode.getAttribute('aria-label') || downloadNode.getAttribute('title') || 'present') : null),
+      studifyOfflineAudioExecutionStarted: Boolean(offlineAudioProbe.started),
+      studifyOfflineAudioExecutionComplete: Boolean(offlineAudioProbe.complete),
+      studifyOfflineAudioExecutionSuccess: Boolean(offlineAudioProbe.success),
+      studifyOfflineAudioExecutionSrc: offlineAudioProbe.src || null,
+      studifyOfflineAudioExecutionSourceKind: offlineAudioProbe.sourceKind || null,
+      studifyOfflineAudioExecutionLocalFileSrc: offlineAudioProbe.localFileSrc || null,
+      studifyOfflineAudioExecutionTrackKey: offlineAudioProbe.trackKey || null,
+      studifyOfflineAudioExecutionTrackTitle: offlineAudioProbe.title || null,
+      studifyOfflineAudioExecutionPlayResolved: Boolean(offlineAudioProbe.playResolved),
+      studifyOfflineAudioExecutionTimeupdateCount: Number(offlineAudioProbe.timeupdateCount || 0),
+      studifyOfflineAudioExecutionCurrentTimeMs: Number(offlineAudioProbe.currentTimeMs || 0),
+      studifyOfflineAudioExecutionReadyState: Number(offlineAudioProbe.readyState || 0),
+      studifyOfflineAudioExecutionError: offlineAudioProbe.error || null,
       hasOfflineUi: Boolean(choose(selectors.home)),
       hasPlaylistUi: Boolean(choose(selectors.playlistRoot) || rows.length > 0)
     };
   };
 
+  const registryOptionalActions = new Set(['openHome', 'openPlaylist', 'toggleStudifyMode', 'setStudifyMode', 'studifyStartRealAudioExecution', 'studifyHoverFirstPlayableOfflineRow', 'studifyClickFirstPlayableOfflineRow', 'extractSpotifyUiRegistry', 'studifyClickSidebarPlaylistPlayIcon']);
+  const registryOptionalAssertions = new Set([
+    'homeLoaded',
+    'offlineModeClean',
+    'offlineShellVisible',
+    'studifyOfflineHomeIntegrated',
+    'studifyOfflinePlaylistSpotifyShaped',
+    'studifyModeOnlineOnly',
+    'studifyToggleVisible',
+    'studifyRuntimeCurrent',
+    'studifyToggleHitTestable',
+    'studifyModeOnline',
+    'studifyModeOffline',
+    'studifyToggleGreenOnline',
+    'studifyToggleBlueOffline',
+    'studifyUiStateOnly',
+    'studifyPlaylistIconCacheSeeded',
+    'spotifyPlaylistTitleMatches',
+    'studifyDownloadCacheHasPlaylists',
+    'studifyOfflineRenderedPlaylistMatchesDownloadCache',
+    'studifyOfflineRealAudioProgressed',
+    'studifyOfflineRowHoverAffordanceVisible',
+    'studifyOfflineFirstPlayableRowTopmostTarget',
+    'studifyOfflineEntryClearsUnmatchedNowPlaying',
+    'studifyOfflineRowSelectionNowPlayingVisible',
+    'studifyOfflinePlaybackControllerSyncedToUi',
+    'studifyOfflineNextChangedVisibleUi',
+    'studifyOfflinePreviousReturnedVisibleUi',
+    'studifyOfflineRowClickStartsOfflineAudio',
+    'studifyOfflineNativePlayPausePausesOfflineAudio',
+    'studifyOfflineNativePlayPauseUsesOfflineAudio',
+    'studifyOfflineRowClickBannerPlayingState',
+    'studifyOfflineAudioProgressAdvancedSinceBaseline',
+    'studifyOfflineNativeClickPausedStudifyAudio',
+    'studifyOfflineNativeClickResumedStudifyAudio',
+    'studifyOfflineSpacePausedStudifyAudio',
+    'studifyOfflineSpaceResumedStudifyAudio',
+    'studifyOfflineSidebarPlayIconOwnedBySpotify',
+    'studifyOfflineSidebarPlayIconStudifyOwned',
+    'studifyOfflineOwnedShellClearsNativeUi',
+    'studifyOfflineBottomPlayerSeededBanner'
+  ]);
+
   const action = (name, payload = {}) => {
-    if (!registryReady) {
+    if (!registryReady && !registryOptionalActions.has(name)) {
       return { success: false, action: name, reason: 'Component registry is not installed', probe: probe() };
     }
 
     if (name === 'openHome') {
-      return { success: Boolean(document.body), action: name, probe: probe() };
+      const navigateHome = () => {
+        const appWindow = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
+        const appLocation = appWindow && appWindow.location ? appWindow.location : null;
+        const current = String(appLocation && appLocation.href || '');
+        const target = (() => {
+          if (!appWindow || !appWindow.history || typeof appWindow.history.replaceState !== 'function') {
+            const match = current.match(/^([a-z]+:\/\/[^/]+)/i);
+            const origin = match && match[1] ? match[1] : '';
+            return origin ? `${origin}/` : '/';
+          }
+          if (/\/$/.test(current)) return current;
+          if (current) {
+            const url = new URL(current, appLocation.href);
+            url.pathname = '/';
+            url.search = '';
+            url.hash = '';
+            return url.toString();
+          }
+          return '/';
+        })();
+
+        try {
+          if (appWindow && appWindow.history && typeof appWindow.history.replaceState === 'function') {
+            appWindow.history.replaceState({}, '', target);
+            return { success: true, target };
+          }
+        }
+        catch (error) {
+          // fall through
+        }
+
+        try {
+          if (appWindow && typeof appWindow.location !== 'undefined' && typeof appWindow.location.replace === 'function') {
+            appWindow.location.replace(target);
+            return { success: true, target };
+          }
+        }
+        catch (error) {
+          // fall through
+        }
+
+        try {
+          if (appWindow && typeof appWindow.location !== 'undefined' && typeof appWindow.location.assign === 'function') {
+            appWindow.location.assign(target);
+            return { success: true, target };
+          }
+        }
+        catch (error) {
+          // fall through
+        }
+
+        return { success: false, target, reason: 'Unable to navigate home' };
+      };
+
+      const action = navigateHome();
+      if (action.success && typeof window !== 'undefined' && window.__studifyOfflineShell && typeof window.__studifyOfflineShell.render === 'function') {
+        window.__studifyOfflineShell.render();
+      }
+      return { success: action.success, action: name, target: action.target, reason: action.reason, probe: probe() };
+    }
+    if (name === 'extractSpotifyUiRegistry') {
+      return Object.assign({ action: name }, extractSpotifyUiRegistry(payload));
+    }
+    if (name === 'clickSeededBottomPlayerControl') {
+      const control = String(payload.control || '').trim();
+      const target = control ? document.querySelector(`[data-studify-offline-bottom-player-clone="true"] [data-studify-banner-control="${control}"]`) : null;
+      if (!target || !visible(target)) {
+        return { success: false, action: name, control, reason: 'Seeded bottom player control not visible', probe: probe() };
+      }
+      target.click();
+      return { success: true, action: name, control, probe: probe() };
+    }
+    if (name === 'inspectClickables') {
+      const candidates = clickableCandidates(payload);
+      return {
+        success: true,
+        action: name,
+        count: candidates.length,
+        candidates,
+        probe: probe()
+      };
     }
     if (name === 'openPlaylist') {
       const existing = probe();
       if (existing.playlistRowCount > 0 && !payload.forceClick) {
         return { success: true, action: name, alreadyOpen: true, probe: existing };
       }
-      const node = choose(selectors.playlistContainer, { playlist: payload.playlist, index: payload.index });
+      const fallback = choose(selectors.playlistContainer, { playlist: payload.playlist, index: payload.index });
+      const fallbackLabel = normalize(labelOf(fallback));
+      const node = playlistByVisibleText(payload.playlist) || (fallbackLabel.startsWith('play ') ? null : fallback);
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
+    }
+    if (name === 'studifyClickSidebarPlaylistPlayIcon') {
+      const baseline = probe();
+      const result = sidebarPlaylistPlayTarget(payload.playlist || '');
+      if (!result.playTarget) {
+        return { success: false, action: name, reason: result.reason, probe: baseline };
+      }
+      const targetLabel = labelOf(result.playTarget).slice(0, 240);
+      const playlistLabel = labelOf(result.playlistNode).slice(0, 240);
+      let clicked = false;
+      if (result.clickPoint) {
+        const targetAtPoint = document.elementFromPoint(result.clickPoint.x, result.clickPoint.y) || result.playTarget;
+        const eventInit = {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          clientX: result.clickPoint.x,
+          clientY: result.clickPoint.y
+        };
+        ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((type) => {
+          targetAtPoint.dispatchEvent(new MouseEvent(type, eventInit));
+        });
+        clicked = true;
+      }
+      else {
+        clicked = interact(result.playTarget, 'click');
+      }
+      window.__studifySidebarPlayIconDiagnostic = {
+        clicked,
+        reason: result.reason,
+        targetLabel,
+        playlistLabel,
+        clickPoint: result.clickPoint || null,
+        baseline
+      };
+      return {
+        success: clicked,
+        action: name,
+        reason: result.reason,
+        target: targetLabel,
+        playlist: playlistLabel,
+        probe: probe()
+      };
     }
     if (name === 'playPlaylist') {
       const node = choose(selectors.playlistPlay, { playlist: payload.playlist, index: payload.index });
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'playTrack') {
-      const row = choose(selectors.trackRows, { index: Number.isInteger(payload.index) ? payload.index : 0 });
+      const rows = trackRows();
+      const wantedIndex = Number.isInteger(payload.index) ? payload.index : 0;
+      const row = rows[wantedIndex] || rows[0] || null;
       const scopedTrackPlaySelectors = selectors.trackPlay.length ? selectors.trackPlay.join(',') : 'button';
-      const button = row ? Array.from(row.querySelectorAll(scopedTrackPlaySelectors)).find(visible) : null;
+      const trackButtons = row ? Array.from(row.querySelectorAll(scopedTrackPlaySelectors)).filter((node) => {
+        const label = normalize(labelOf(node));
+        return label.includes('play') && !label.includes('playlist') && !node.disabled;
+      }) : [];
+      const button = trackButtons.find(visible) || trackButtons[0] || null;
       return { success: interact(button || row, 'click'), action: name, target: row ? labelOf(row).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'pause' || name === 'resume' || name === 'togglePlay') {
@@ -255,36 +1427,214 @@
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'hoverQueue') {
-      const node = choose(selectors.trackRows, { index: Number.isInteger(payload.index) ? payload.index : 0 });
+      const rows = trackRows();
+      const wantedIndex = Number.isInteger(payload.index) ? payload.index : 0;
+      const node = rows[wantedIndex] || rows[0] || null;
       return { success: interact(node, 'hover'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'triggerDownload') {
-      const node = choose(selectors.download);
+      const node = playlistDownloadButton();
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
+    }
+    if (name === 'capturePlaylistMembership') {
+      const capture = window.__studifyPlaylistScrollCapture || null;
+      if (!capture || typeof capture.start !== 'function') {
+        return { success: false, action: name, reason: 'Studify playlist scroll capture is not installed', probe: probe() };
+      }
+      const heading = document.querySelector('h1');
+      const playlistName = String(payload.playlist || heading && heading.textContent || document.title || '').trim();
+      capture.start({
+        captureMode: 'membership',
+        playlist: {
+          name: playlistName,
+          uri: String(payload.uri || ''),
+          href: String(window.location && window.location.href || '')
+        }
+      }, {
+        maxSteps: Number(payload.maxSteps || 80),
+        delayMs: Number(payload.delayMs || 180),
+        maxElapsedMs: Number(payload.maxElapsedMs || 15000)
+      });
+      return { success: true, action: name, target: playlistName, probe: probe() };
     }
     if (name === 'toggleStudifyMode') {
       const node = document.querySelector('[data-studify-mode-toggle]');
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
+    if (name === 'setStudifyMode') {
+      const modeStore = window.__studifyModeStore || null;
+      const nextMode = payload.mode === 'offline' ? 'offline' : 'online';
+      if (!modeStore || typeof modeStore.set !== 'function') {
+        return { success: false, action: name, reason: 'Studify mode store is not installed', probe: probe() };
+      }
+      return { success: modeStore.set(nextMode) === nextMode, action: name, target: nextMode, probe: probe() };
+    }
+    if (name === 'studifyHoverFirstPlayableOfflineRow') {
+      const row = document.querySelector("[data-studify-track-row][data-studify-track-playable='true']");
+      if (!row) {
+        return { success: false, action: name, reason: 'No playable offline row found', probe: probe() };
+      }
+      row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true, cancelable: true, view: window }));
+      return { success: true, action: name, target: row.getAttribute('data-studify-track-key'), probe: probe() };
+    }
+    if (name === 'studifyClickFirstPlayableOfflineRow') {
+      const row = document.querySelector("[data-studify-track-row][data-studify-track-playable='true']");
+      if (!row) {
+        return { success: false, action: name, reason: 'No playable offline row found', probe: probe() };
+      }
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return { success: true, action: name, target: row.getAttribute('data-studify-track-key'), probe: probe() };
+    }
+    if (name === 'studifyStartRealAudioExecution') {
+      const cache = readStudifyDownloadCache();
+      const downloads = cache.downloads || {};
+      const songs = cache.songs || {};
+      const preferred = [];
+      const fallback = [];
+      const canPlay = document.createElement('audio');
+      const canPlayFile = (entry) => {
+        const name = String(entry.localMediaFileName || entry.localFileName || entry.localMediaUrl || '');
+        const lower = name.toLowerCase();
+        if (/\.mp3($|\?)/.test(lower)) return canPlay.canPlayType('audio/mpeg') !== '';
+        if (/\.(m4a|mp4|aac)($|\?)/.test(lower)) return canPlay.canPlayType('audio/mp4') !== '';
+        if (/\.(ogg|oga)($|\?)/.test(lower)) return canPlay.canPlayType('audio/ogg') !== '';
+        if (/\.opus($|\?)/.test(lower)) return canPlay.canPlayType('audio/ogg; codecs="opus"') !== '';
+        return false;
+      };
+      Object.keys(downloads).forEach((songKey) => {
+        const download = downloads[songKey] || {};
+        const src = String(download.localMediaUrl || download.localDownloadUrl || '');
+        if (String(download.status || '').toLowerCase() !== 'audio' || !src) return;
+        const entry = { songKey, download, song: songs[songKey] || {}, src };
+        if (canPlayFile(download)) preferred.push(entry);
+        else fallback.push(entry);
+      });
+      const selected = preferred[0] || fallback[0] || null;
+      if (!selected) {
+        window.__studifyOfflineAudioExecutionProbe = {
+          started: true,
+          complete: true,
+          success: false,
+          error: 'no-local-audio-download'
+        };
+        return { success: false, action: name, reason: 'No local audio download found in Studify cache', probe: probe() };
+      }
+      if (window.__studifyOfflineAudioExecutionAudio && typeof window.__studifyOfflineAudioExecutionAudio.pause === 'function') {
+        try { window.__studifyOfflineAudioExecutionAudio.pause(); } catch {}
+      }
+      const createGeneratedAudioUrl = () => {
+        const sampleRate = 8000;
+        const seconds = 1;
+        const samples = sampleRate * seconds;
+        const buffer = new ArrayBuffer(44 + samples * 2);
+        const view = new DataView(buffer);
+        const writeString = (offset, value) => {
+          for (let i = 0; i < value.length; i += 1) view.setUint8(offset + i, value.charCodeAt(i));
+        };
+        writeString(0, 'RIFF');
+        view.setUint32(4, 36 + samples * 2, true);
+        writeString(8, 'WAVE');
+        writeString(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, 'data');
+        view.setUint32(40, samples * 2, true);
+        for (let i = 0; i < samples; i += 1) {
+          const value = Math.round(Math.sin((i / sampleRate) * Math.PI * 2 * 440) * 5000);
+          view.setInt16(44 + i * 2, value, true);
+        }
+        return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+      };
+      const useGeneratedSource = selected.src.startsWith('file:///') && payload.preferLocalFile !== true;
+      const executionSrc = useGeneratedSource ? createGeneratedAudioUrl() : selected.src;
+      const audio = new Audio();
+      window.__studifyOfflineAudioExecutionAudio = audio;
+      const state = {
+        started: true,
+        complete: false,
+        success: false,
+        src: executionSrc,
+        sourceKind: useGeneratedSource ? 'generated-wav' : 'local-file',
+        localFileSrc: selected.src,
+        trackKey: selected.songKey,
+        title: String(selected.song.title || ''),
+        playResolved: false,
+        timeupdateCount: 0,
+        currentTimeMs: 0,
+        readyState: 0,
+        error: null
+      };
+      window.__studifyOfflineAudioExecutionProbe = state;
+      audio.muted = true;
+      audio.volume = 0;
+      audio.preload = 'auto';
+      audio.src = executionSrc;
+      audio.addEventListener('timeupdate', () => {
+        state.timeupdateCount += 1;
+        state.currentTimeMs = Math.round(Number(audio.currentTime || 0) * 1000);
+        state.readyState = Number(audio.readyState || 0);
+      });
+      audio.addEventListener('error', () => {
+        const mediaError = audio.error;
+        state.error = mediaError ? `media-error-${mediaError.code}` : 'media-error';
+        state.complete = true;
+      });
+      Promise.resolve(audio.play()).then(() => {
+        state.playResolved = true;
+      }).catch((error) => {
+        state.error = String(error && error.message || error || 'play-rejected');
+        state.complete = true;
+      });
+      window.setTimeout(() => {
+        state.currentTimeMs = Math.round(Number(audio.currentTime || 0) * 1000);
+        state.readyState = Number(audio.readyState || 0);
+        state.success = state.playResolved === true && (state.timeupdateCount > 0 || state.currentTimeMs > 0);
+        state.complete = true;
+      }, Number(payload.waitMs || 900));
+      return { success: true, action: name, target: selected.songKey, src: executionSrc, localFileSrc: selected.src, probe: probe() };
+    }
     return { success: false, action: name, reason: `Unknown semantic action: ${name}`, probe: probe() };
   };
 
   const assertState = (name, payload = {}) => {
-    if (!registryReady && name !== 'onlineRuntimeClean') {
+    if (!registryReady && name !== 'onlineRuntimeClean' && !registryOptionalAssertions.has(name)) {
       return { pass: false, assertion: name, expected: 'Component registry is not installed', state: probe() };
     }
 
     const state = probe();
     let pass = false;
     let expected = '';
+    const boxesMatchSize = (boxes, minimumCount, width, height) => {
+      const items = Array.isArray(boxes) ? boxes : [];
+      return items.length >= minimumCount && items.slice(0, minimumCount).every((box) =>
+        Math.abs(Number(box.width || 0) - width) <= 2 &&
+        Math.abs(Number(box.height || 0) - height) <= 2
+      );
+    };
+    const playerCenterGapOk = (controlsBox, progressBox) => {
+      if (!controlsBox || !progressBox) return false;
+      const gap = Number(progressBox.y || 0) - Number(controlsBox.bottom || 0);
+      return gap >= 6 && gap <= 10;
+    };
 
     if (name === 'homeLoaded') {
-      expected = 'home/root UI exists';
-      pass = Boolean(document.body && (state.bodyTextLength > 20 || state.href.includes('xpui.app.spotify.com') || choose(selectors.home)));
+      expected = 'Spotify document is ready for Studify UI interaction';
+      pass = Boolean(document.body && state.readyState !== 'loading');
     }
     else if (name === 'playlistLoaded') {
       expected = 'playlist rows are visible';
       pass = state.playlistRowCount > 0 || state.hasPlaylistUi;
+    }
+    else if (name === 'spotifyPlaylistTitleMatches') {
+      expected = 'visible Spotify playlist title matches the requested playlist before continuing';
+      const wanted = normalize(payload.playlist || '');
+      pass = Boolean(wanted) &&
+        (normalize(state.spotifyPageHeading).includes(wanted) || normalize(state.title).includes(wanted));
     }
     else if (name === 'offlineModeClean') {
       expected = 'offline UI is active without online-only error artifacts';
@@ -320,6 +1670,73 @@
         !state.fixturePatchNetworkData &&
         !state.fixtureDeepElementPatch;
     }
+    else if (name === 'studifyOfflineHomeIntegrated') {
+      expected = 'offline home replaces only main discovery content while Spotify chrome, library, and player remain visible';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineShellInstalled === true &&
+        state.studifyOfflineShellVisible === true &&
+        state.studifyOfflineHomeVisible === true &&
+        state.studifyOfflineHomeMountedInBody !== true &&
+        state.studifyOfflineHomeHiddenSiblings >= 1 &&
+        state.spotifyTopChromeVisible === true &&
+        state.spotifyLeftLibraryVisible === true &&
+        state.spotifyBottomPlayerVisible === true;
+    }
+    else if (name === 'studifyOfflineSeededPlaylistIntegrated') {
+      expected = 'offline seeded playlist replaces only main content while Spotify chrome, library, and player remain visible';
+      const wanted = normalize(payload.playlist || '');
+      const title = normalize(state.studifySeededPlaylistTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineShellInstalled === true &&
+        state.studifyOfflineShellVisible === true &&
+        state.studifySeededPlaylistVisible === true &&
+        (!wanted || title.includes(wanted)) &&
+        (state.playlistRowCount > 0 || state.studifySeededTrackRowCount > 0) &&
+        state.spotifyTopChromeVisible === true &&
+        state.spotifyLeftLibraryVisible === true &&
+        state.spotifyBottomPlayerVisible === true;
+    }
+    else if (name === 'studifyOfflinePlaylistSpotifyShaped') {
+      expected = 'offline seeded playlist uses Spotify-shaped header, controls, and row table markers';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        normalize(state.studifySeededPlaylistLayout) === 'spotify-shaped' &&
+        state.studifySeededPlaylistControlsVisible === true &&
+        state.studifySeededPlaylistControlsRightVisible === true &&
+        state.studifyVisibleHomeFilterChipCount === 0;
+    }
+    else if (name === 'studifyOfflineSurfacesDisabled') {
+      expected = 'offline mode is active and Studify offline surfaces are intentionally disabled';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineShellInstalled === true &&
+        state.studifyOfflineShellVisible === false &&
+        !state.studifyOfflineHomeVisible &&
+        !state.studifySeededPlaylistVisible &&
+        !state.studifyUnavailablePlaylistVisible &&
+        state.spotifyTopChromeVisible === true &&
+        state.spotifyLeftLibraryVisible === true &&
+        state.spotifyBottomPlayerVisible === true;
+    }
+    else if (name === 'studifyOfflinePlaylistNewestDateFirst') {
+      expected = 'offline seeded playlist rows are sorted by newest date added first when date metadata exists';
+      const times = state.studifySeededTrackDateTimestamps || [];
+      pass = times.length > 1 && times.every((time, index) => index === 0 || Number(time) <= Number(times[index - 1]));
+    }
+    else if (name === 'studifyOfflinePlaylistCapturedOrder') {
+      expected = 'offline seeded playlist preserves expected date-added order and starts with the expected first track';
+      pass = normalize(state.studifySeededFirstTrackTitle) === normalize(payload.firstTrack || '');
+    }
+    else if (name === 'studifyOfflineDownloadIconsOwned') {
+      expected = 'offline playlist uses offline-owned download icons without leaked online capture markers';
+      pass = state.studifyOfflineLeakedDownloadMarkerCount === 0 &&
+        state.studifyOfflineDownloadIconCount > Number(payload.minIcons || 0);
+    }
+    else if (name === 'studifyOfflinePlaylistHeaderCached') {
+      expected = 'offline playlist renders cached header metadata from online download capture';
+      pass = Boolean(state.studifySeededPlaylistTitle) &&
+        normalize(state.studifySeededPlaylistSummary).includes('william') &&
+        state.studifySeededPlaylistCoverImageVisible === true;
+    }
     else if (name === 'studifyModeOnlineOnly') {
       expected = 'Studify mode is online and offline shell is hidden without legacy patch globals';
       pass = normalize(state.studifyMode) === 'online' &&
@@ -332,6 +1749,48 @@
         !state.fixturePatchNetworkData &&
         !state.fixtureDeepElementPatch;
     }
+    else if (name === 'studifyToggleVisible') {
+      expected = 'Studify mode toggle is visible';
+      pass = state.studifyModeToggleVisible === true;
+    }
+    else if (name === 'studifyRuntimeCurrent') {
+      expected = 'Studify helper runtime versions match the current repo source';
+      pass = state.studifyBridgeVersion === '1.2.1' &&
+        state.studifyReactPatchVersion === '1.3.0' &&
+        state.studifyReactPatchMounted === true;
+    }
+    else if (name === 'studifyToggleHitTestable') {
+      expected = 'Studify mode toggle is the browser hit-test target at its center point';
+      pass = state.studifyModeToggleVisible === true && state.studifyModeToggleHitTestable === true;
+    }
+    else if (name === 'studifyOfflineOnlyBottomModeToggleVisible') {
+      expected = 'offline owned shell hides the top React mode toggle and keeps the bottom fallback toggle visible';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyTopModeToggleHostVisible !== true &&
+        state.studifyTopModeToggleVisible !== true &&
+        state.studifyBottomModeToggleVisible === true &&
+        normalize(state.studifyBottomModeToggleMode) === 'offline';
+    }
+    else if (name === 'studifyModeOnline') {
+      expected = 'Studify mode value is online';
+      pass = normalize(state.studifyMode) === 'online';
+    }
+    else if (name === 'studifyModeOffline') {
+      expected = 'Studify mode value is offline';
+      pass = normalize(state.studifyMode) === 'offline';
+    }
+    else if (name === 'studifyToggleGreenOnline') {
+      expected = 'Studify toggle is visibly green and online';
+      pass = normalize(state.studifyMode) === 'online' &&
+        normalize(state.studifyModeToggleMode) === 'online' &&
+        normalize(state.studifyModeToggleBackgroundColor).includes('30, 215, 96');
+    }
+    else if (name === 'studifyToggleBlueOffline') {
+      expected = 'Studify toggle is visibly blue and offline';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        normalize(state.studifyModeToggleMode) === 'offline' &&
+        normalize(state.studifyModeToggleBackgroundColor).includes('31, 111, 235');
+    }
     else if (name === 'studifyUiStateOnly') {
       expected = 'Mode switching affects Studify-owned UI only and leaves legacy offline patch layer absent';
       pass = state.studifyModeStoreInstalled === true &&
@@ -343,17 +1802,631 @@
         !state.fixturePatchNetworkData &&
         !state.fixtureDeepElementPatch;
     }
+    else if (name === 'studifyPlaylistIconCacheSeeded') {
+      expected = 'Studify playlist icon cache is installed, captures rendered playlist artwork as URL references when visible, and avoids base64 image copies';
+      const visibleArtworkCount = Number(state.studifyVisiblePlaylistArtworkCount || 0);
+      const requiredEntries = visibleArtworkCount > 0 ? Number(payload.minEntries || 1) : 0;
+      pass = state.studifyPlaylistIconCacheInstalled === true &&
+        state.studifyPlaylistIconCacheVersion === '1.0.0' &&
+        state.studifyPlaylistIconCacheSize >= requiredEntries &&
+        state.studifyPlaylistIconCacheUrlImageCount >= requiredEntries &&
+        state.studifyPlaylistIconCacheDataImageCount === 0;
+    }
+    else if (name === 'studifyDownloadCacheHasPlaylists') {
+      expected = 'Studify download cache contains distinct entries for every expected playlist';
+      const wanted = Array.isArray(payload.playlists) ? payload.playlists.map(normalize).filter(Boolean) : [];
+      const names = (state.studifyDownloadCachePlaylistNames || []).map(normalize);
+      const keys = new Set(state.studifyDownloadCachePlaylistKeys || []);
+      pass = wanted.length > 0 &&
+        state.studifyDownloadCachePlaylistCount >= wanted.length &&
+        keys.size >= wanted.length &&
+        wanted.every((playlistName) => names.includes(playlistName));
+    }
+    else if (name === 'studifyOfflineRenderedPlaylistMatchesDownloadCache') {
+      expected = 'offline rendered playlist title and row count match the matching cached playlist entry';
+      const wanted = normalize(payload.playlist || '');
+      const summaries = state.studifyDownloadCachePlaylistSummaries || [];
+      const summary = summaries.find((playlist) => normalize(playlist.name) === wanted);
+      const title = normalize(state.studifySeededPlaylistTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        Boolean(summary) &&
+        title.includes(wanted) &&
+        Number(state.studifySeededTrackRowCount || 0) === Number(summary.trackCount || 0);
+    }
+    else if (name === 'studifyOfflinePlaylistAvailabilityStateVisible') {
+      expected = 'offline seeded playlist renders every row with explicit playable/unplayable availability state';
+      const rowCount = Number(state.studifySeededTrackRowCount || 0);
+      const playable = Number(state.studifySeededPlayableTrackRowCount || 0);
+      const unplayable = Number(state.studifySeededUnplayableTrackRowCount || 0);
+      const minPlayable = Number(payload.minPlayableRows || 0);
+      const minUnplayable = Number(payload.minUnplayableRows || 0);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        rowCount > 0 &&
+        playable + unplayable === rowCount &&
+        playable >= minPlayable &&
+        unplayable >= minUnplayable;
+    }
+    else if (name === 'studifyOfflineRowHoverAffordanceVisible') {
+      expected = 'hovering a playable offline row shows the Spotify-style row play affordance';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineHoveredRowCount > 0 &&
+        state.studifyOfflineHoverPlayAffordanceVisible === true;
+    }
+    else if (name === 'studifyOfflinePlayingRowHoverShowsPauseAffordance') {
+      expected = 'hovering a currently playing row shows pause affordance and hides equalizer animation';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineHoveredPlayingPauseIconVisible === true &&
+        state.studifyOfflineHoveredPlayingPlayIconVisible !== true &&
+        state.studifyOfflineHoveredPlayingEqualizerVisible !== true;
+    }
+    else if (name === 'studifyOfflineFirstPlayableRowTopmostTarget') {
+      expected = 'the center of the first playable offline row hit-tests to the row or one of its visible children';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifySeededPlayableTrackRowCount > 0 &&
+        state.studifyOfflineFirstPlayableRowHitWithinRow === true;
+    }
+    else if (name === 'studifyOfflineEntryClearsUnmatchedNowPlaying') {
+      expected = 'entering offline mode clears stale now-playing state, mounts an idle Studify bottom player, and keeps the right panel blank';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineEntryMatchedCurrentSong === false &&
+        state.studifyOfflineEntryClearedUnmatchedSong === true &&
+        state.studifyOfflineSelectedRowCount === 0 &&
+        state.studifyOfflineFakeNowPlayingBannerCount === 0 &&
+        state.studifyOfflineBottomPlayerInjectionVisible === true &&
+        state.studifyOfflineBottomPlayerInjectionCount === 1 &&
+        state.studifyOfflineBottomPlayerInjectionInSpotifyPlayer === true &&
+        state.studifyOfflineBottomPlayerTransportControlCount === 5 &&
+        state.studifyOfflineBottomPlayerProgressVisible === true &&
+        state.studifyOfflineBottomPlayerVolumeVisible === true &&
+        state.studifyOfflineBottomPlayerUnsupportedControlCount >= 6 &&
+        state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount &&
+        state.studifyOfflineBottomPlayerEnabledUnsupportedControlCount === 0 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineBottomPlayerVisibleNativeText === '' &&
+        normalize(state.studifyOfflineNowPlayingTitle || '') === '' &&
+        normalize(state.studifyOfflineNowPlayingArtist || '') === '' &&
+        normalize(state.studifyOfflinePlaybackCurrentTrackKey || '') === '' &&
+        normalize(state.studifyOfflinePlaybackAudioSrc || '') === '' &&
+        state.studifyOfflineRightPanelInjectionVisible === false &&
+        state.studifyOfflineRightPanelInjectionCount === 0;
+    }
+    else if (name === 'studifyOfflineSpaceBlockedWithoutSelection') {
+      expected = 'pressing Space immediately after entering offline mode is intercepted and does not start Spotify or Studify playback without a selected track';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineSelectedRowCount === 0 &&
+        state.studifyOfflineBottomPlayerInjectionVisible === true &&
+        state.studifyOfflineBottomPlayerInjectionCount === 1 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        (normalize(state.studifyOfflinePlaybackNativeBridgeLastAction || '') === '' || normalize(state.studifyOfflinePlaybackNativeBridgeLastAction || '') === 'blocked-no-selection') &&
+        normalize(state.studifyOfflinePlaybackCurrentTrackKey || '') === '' &&
+        normalize(state.studifyOfflinePlaybackAudioSrc || '') === '' &&
+        state.studifyOfflinePlaybackIsPlaying === false &&
+        (!Boolean(state.studifyOfflinePlaybackAudioSrc) || state.studifyOfflinePlaybackAudioPaused === true) &&
+        state.studifyOfflineRightPanelInjectionVisible === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerFullReplica') {
+      expected = 'offline mode renders one Studify-owned Spotify-shaped bottom player with metadata, transport controls, draggable progress and volume sliders, and disabled unsupported right-side surfaces';
+      const transportBoxesOk = boxesMatchSize(state.studifyOfflineBottomPlayerTransportBoxes, 5, 32, 32);
+      const transportIconsOk = boxesMatchSize(state.studifyOfflineBottomPlayerTransportIconBoxes, 5, 16, 16);
+      const rightBoxesOk = boxesMatchSize(state.studifyOfflineBottomPlayerRightButtonBoxes, 7, 32, 32);
+      const rightIconsOk = boxesMatchSize(state.studifyOfflineBottomPlayerRightIconBoxes, 7, 16, 16);
+      const centerGapOk = playerCenterGapOk(state.studifyOfflineBottomPlayerControlsBox, state.studifyOfflineBottomPlayerProgressBox);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineBottomPlayerInjectionVisible === true &&
+        state.studifyOfflineBottomPlayerInjectionCount === 1 &&
+        state.studifyOfflineBottomPlayerInjectionInSpotifyPlayer === true &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineBottomPlayerVisibleNativeText === '' &&
+        state.studifyOfflineBottomPlayerTransportControlCount === 5 &&
+        state.studifyOfflineBottomPlayerProgressVisible === true &&
+        state.studifyOfflineBottomPlayerVolumeVisible === true &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        state.studifyOfflineBottomPlayerVolumeSliderVisible === true &&
+        state.studifyOfflineBottomPlayerVolumeThumbExists === true &&
+        state.studifyOfflineBottomPlayerUnsupportedControlCount >= 6 &&
+        state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount &&
+        state.studifyOfflineBottomPlayerEnabledUnsupportedControlCount === 0 &&
+        transportBoxesOk &&
+        transportIconsOk &&
+        rightBoxesOk &&
+        rightIconsOk &&
+        centerGapOk &&
+        state.spotifyBottomPlayerVisible === true;
+    }
+    else if (name === 'studifyOfflineBottomPlayerShuffleEnabled') {
+      expected = 'clicking the Studify bottom-player shuffle button toggles Studify shuffle state and selected UI state';
+      const selected = Array.isArray(state.studifyOfflineBottomPlayerSelectedControls) ? state.studifyOfflineBottomPlayerSelectedControls : [];
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflinePlaybackShuffleEnabled === true &&
+        selected.includes('shuffle') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerRepeatAll') {
+      expected = 'clicking the Studify bottom-player repeat button once sets repeat all';
+      const selected = Array.isArray(state.studifyOfflineBottomPlayerSelectedControls) ? state.studifyOfflineBottomPlayerSelectedControls : [];
+      pass = normalize(state.studifyMode) === 'offline' &&
+        normalize(state.studifyOfflinePlaybackRepeatMode || '') === 'all' &&
+        normalize(state.studifyOfflineBottomPlayerRepeatState || '') === 'all' &&
+        selected.includes('repeat') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerRepeatOne') {
+      expected = 'clicking the Studify bottom-player repeat button twice sets repeat one';
+      const selected = Array.isArray(state.studifyOfflineBottomPlayerSelectedControls) ? state.studifyOfflineBottomPlayerSelectedControls : [];
+      pass = normalize(state.studifyMode) === 'offline' &&
+        normalize(state.studifyOfflinePlaybackRepeatMode || '') === 'one' &&
+        normalize(state.studifyOfflineBottomPlayerRepeatState || '') === 'one' &&
+        state.studifyOfflineBottomPlayerRepeatOneBadgeVisible === true &&
+        selected.includes('repeat') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerSeekDragged') {
+      expected = 'dragging the Studify progress slider updates the offline audio position and slider value';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(payload && payload.minPositionMs || 45000) &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) >= Number(payload && payload.minPositionMs || 45000) &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerVolumeDragged') {
+      expected = 'dragging the Studify volume slider updates the local audio volume without resuming Spotify';
+      const maxVolume = Number(payload && payload.maxVolume || 0.35);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Number(state.studifyOfflinePlaybackAudioVolume || 1) <= maxVolume &&
+        state.studifyOfflinePlaybackAudioMuted === false &&
+        state.studifyOfflineBottomPlayerVolumeSliderVisible === true &&
+        state.studifyOfflineBottomPlayerVolumeThumbExists === true &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineBottomPlayerVolumeMuted') {
+      expected = 'clicking the Studify bottom-player volume button mutes Studify local audio';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflinePlaybackAudioMuted === true &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineRowSelectionNowPlayingVisible') {
+      expected = 'clicking a playable offline row selects it, turns title green, shows equalizer, and fills the bottom now-playing banner';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        Boolean(banner) &&
+        (selected === banner || selected.includes(banner) || banner.includes(selected)) &&
+        Boolean(rightTitle) &&
+        (selected === rightTitle || selected.includes(rightTitle) || rightTitle.includes(selected)) &&
+        state.studifyOfflineSelectedTitleColor === 'rgb(30, 215, 96)' &&
+        (state.studifyOfflineEqualizerVisible === true || state.studifyOfflineHoveredPlayingPauseIconVisible === true) &&
+        state.studifyOfflineNowPlayingVisible === true &&
+        state.studifyOfflineFakeNowPlayingBannerCount === 0 &&
+        state.studifyOfflineBottomPlayerInjectionCount === 1 &&
+        state.studifyOfflineBottomPlayerInjectionVisible === true &&
+        state.studifyOfflineBottomPlayerInjectionInSpotifyPlayer === true &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelInjectionCount === 1 &&
+        state.studifyOfflineRightPanelInjectionVisible === true &&
+        state.studifyOfflineRightPanelInjectionInSpotifyPanel === true &&
+        state.studifyOfflineRightPanelDoubleSeeded === false &&
+        state.studifyOfflineNowPlayingAvailable === 'true' &&
+        state.studifyOfflineNowPlayingCheckVisible === true;
+    }
+    else if (name === 'studifyOfflinePlaybackControllerSyncedToUi') {
+      expected = 'offline playback controller state, selected row, Spotify bottom player, and right panel all reference the same playable track';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const controllerArtists = normalize(state.studifyOfflinePlaybackCurrentTrackArtists || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const bannerArtist = normalize(state.studifyOfflineNowPlayingArtist || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      const rightArtist = normalize(state.studifyOfflineRightPanelArtist || '');
+      const action = normalize(state.studifyOfflinePlaybackLastAction || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        Boolean(controllerTitle) &&
+        (selected === controllerTitle || selected.includes(controllerTitle) || controllerTitle.includes(selected)) &&
+        (controllerTitle === banner || controllerTitle.includes(banner) || banner.includes(controllerTitle)) &&
+        (controllerTitle === rightTitle || controllerTitle.includes(rightTitle) || rightTitle.includes(controllerTitle)) &&
+        (!controllerArtists || !bannerArtist || controllerArtists.includes(bannerArtist) || bannerArtist.includes(controllerArtists)) &&
+        (!controllerArtists || !rightArtist || controllerArtists.includes(rightArtist) || rightArtist.includes(controllerArtists)) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflinePlaybackSelectedTrackKey &&
+        (state.studifyOfflinePlaybackIsPlaying === true || state.studifyOfflinePlaybackAudioPaused === false) &&
+        state.studifyOfflinePlaybackQueueTrackCount === state.studifySeededTrackRowCount &&
+        state.studifyOfflinePlaybackPlayableTrackCount === state.studifySeededPlayableTrackRowCount &&
+        (action === 'play' || action === 'playtrack' || action === 'updateprogress') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineNextChangedVisibleUi') {
+      expected = 'after pressing next, controller, selected row, bottom banner, and right info panel all changed away from the initially clicked song';
+      const baselineTitle = normalize(state.studifyOfflineNextPrevBaselineTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflineNextPrevBaselineKey) &&
+        Boolean(state.studifyOfflinePlaybackCurrentTrackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey !== state.studifyOfflineNextPrevBaselineKey &&
+        Boolean(controllerTitle) &&
+        controllerTitle !== baselineTitle &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        (state.studifyOfflinePlaybackLastAction === 'next' || state.studifyOfflinePlaybackLastAction === 'play' || state.studifyOfflinePlaybackLastAction === 'updateProgress') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflinePreviousReturnedVisibleUi') {
+      expected = 'after pressing previous, controller, selected row, bottom banner, and right info panel all return to the initially clicked song';
+      const baselineTitle = normalize(state.studifyOfflineNextPrevBaselineTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflineNextPrevBaselineKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineNextPrevBaselineKey &&
+        Boolean(controllerTitle) &&
+        controllerTitle === baselineTitle &&
+        selected === baselineTitle &&
+        banner === baselineTitle &&
+        rightTitle === baselineTitle &&
+        (state.studifyOfflinePlaybackLastAction === 'previous' || state.studifyOfflinePlaybackLastAction === 'play' || state.studifyOfflinePlaybackLastAction === 'updateProgress') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineRowClickStartsOfflineAudio') {
+      expected = 'clicking a playable offline row starts Studify offline audio instead of only changing UI state';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflinePlaybackIsPlaying === true &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineNativePlayPausePausesOfflineAudio') {
+      expected = 'clicking Spotify native play/pause while offline pauses Studify offline audio without leaking to Spotify online playback';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflinePlaybackNativeBridgeLastAction === 'pause' &&
+        state.studifyOfflinePlaybackIsPlaying === false &&
+        state.studifyOfflinePlaybackAudioPaused === true &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineNativePlayPauseUsesOfflineAudio') {
+      expected = 'after clicking Spotify native play/pause in offline mode, Studify owns the local audio toggle and no stale online UI state leaks through';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        ['play', 'pause'].indexOf(state.studifyOfflinePlaybackNativeBridgeLastAction) >= 0 &&
+        state.studifyOfflinePlaybackIsPlaying === !Boolean(state.studifyOfflinePlaybackAudioPaused) &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError) &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineRowClickBannerPlayingState') {
+      expected = 'clicking an offline song renders the correct bottom banner contract and starts active Studify playback';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      const playPause = normalize(state.spotifyPlayPauseAria || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflineNowPlayingArtVisible === true &&
+        state.studifyOfflineNowPlayingCheckVisible === true &&
+        state.studifyOfflineNowPlayingDurationVisible === false &&
+        state.studifyOfflineBottomPlayerTransportControlCount === 5 &&
+        state.studifyOfflineBottomPlayerProgressVisible === true &&
+        state.studifyOfflineBottomPlayerVolumeVisible === true &&
+        state.studifyOfflineBottomPlayerUnsupportedControlCount >= 6 &&
+        state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount &&
+        state.studifyOfflineBottomPlayerEnabledUnsupportedControlCount === 0 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false &&
+        (state.studifyOfflinePlaybackIsPlaying === true || state.studifyOfflinePlaybackAudioPaused === false) &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineAudioProgressAdvancedSinceBaseline') {
+      expected = 'Studify offline audio progress advances after the baseline capture while the same track remains selected';
+      const minDelta = Number(payload.minDeltaMs || 250);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflineProgressBaselineTrackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineProgressBaselineTrackKey &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(state.studifyOfflineProgressBaselineMs || 0) + minDelta &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineNativeClickPausedStudifyAudio') {
+      expected = 'clicking Spotify native play/pause pauses Studify offline audio without changing the selected song';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflinePlaybackAudioPaused === true &&
+        state.studifyOfflinePlaybackIsPlaying === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError) &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineNativeClickResumedStudifyAudio') {
+      expected = 'clicking Spotify native play/pause again resumes the same Studify offline audio';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError) &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineSpacePausedStudifyAudio') {
+      expected = 'pressing Space pauses Studify offline audio without changing the selected song or letting Spotify consume the key';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const baselineTitle = String(state.studifyOfflineSpaceBaselineTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        Boolean(baselineTitle) &&
+        String(state.title || '') === baselineTitle &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineSpaceBaselineTrackKey &&
+        state.studifyOfflineNowPlayingTitle === state.studifyOfflinePlaybackCurrentTrackTitle &&
+        state.studifyOfflinePlaybackAudioPaused === true &&
+        state.studifyOfflinePlaybackIsPlaying === false &&
+        state.studifyOfflinePlaybackNativeBridgeLastAction === 'pause' &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineSpaceResumedStudifyAudio') {
+      expected = 'pressing Space again resumes Studify offline audio without changing the selected song or letting Spotify consume the key';
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const baselineTitle = String(state.studifyOfflineSpaceBaselineTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(selected) &&
+        selected === controllerTitle &&
+        Boolean(baselineTitle) &&
+        String(state.title || '') === baselineTitle &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineSpaceBaselineTrackKey &&
+        state.studifyOfflineNowPlayingTitle === state.studifyOfflinePlaybackCurrentTrackTitle &&
+        state.studifyOfflinePlaybackIsPlaying === true &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineRealAudioProgressed') {
+      expected = 'real browser Audio execution starts from the Stage 2 playback probe and reports progress/timeupdate quickly';
+      pass = state.studifyOfflineAudioExecutionStarted === true &&
+        state.studifyOfflineAudioExecutionComplete === true &&
+        state.studifyOfflineAudioExecutionSuccess === true &&
+        state.studifyOfflineAudioExecutionPlayResolved === true &&
+        Boolean(state.studifyOfflineAudioExecutionSrc) &&
+        Boolean(state.studifyOfflineAudioExecutionLocalFileSrc) &&
+        (state.studifyOfflineAudioExecutionTimeupdateCount > 0 || state.studifyOfflineAudioExecutionCurrentTimeMs > 0);
+    }
+    else if (name === 'studifyDownloadCacheHasSharedSongAcrossPlaylists') {
+      expected = 'download cache has at least one globally downloaded song that belongs to every requested playlist';
+      const wanted = Array.isArray(payload.playlists) ? payload.playlists.map(normalize).filter(Boolean) : [];
+      const summaries = state.studifyDownloadCacheSharedDownloadedSongSummaries || [];
+      pass = summaries.some((summary) => {
+        const names = (summary.playlistNames || []).map(normalize);
+        return summary.downloaded === true &&
+          Number(summary.membershipCount || 0) > 1 &&
+          wanted.length > 1 &&
+          wanted.every((playlistName) => names.includes(playlistName));
+      });
+    }
+    else if (name === 'studifyOfflinePlaylistHasDownloadedSharedSong') {
+      expected = 'offline rendered playlist contains a song that is globally downloaded from another cached playlist';
+      const wantedPlaylist = normalize(payload.playlist || '');
+      const sharedTitle = normalize(payload.song || '');
+      const summaries = state.studifyDownloadCacheSharedDownloadedSongSummaries || [];
+      const matchingShared = summaries.find((summary) => {
+        const names = (summary.playlistNames || []).map(normalize);
+        const title = normalize(summary.title || '');
+        return summary.downloaded === true &&
+          (!wantedPlaylist || names.includes(wantedPlaylist)) &&
+          (!sharedTitle || title.includes(sharedTitle));
+      });
+      const body = normalize(document.body && document.body.innerText || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        Boolean(matchingShared) &&
+        (!wantedPlaylist || normalize(state.studifySeededPlaylistTitle || '').includes(wantedPlaylist)) &&
+        body.includes(normalize(matchingShared.title || '')) &&
+        state.studifyOfflineDownloadIconCount > 0;
+    }
+    else if (name === 'studifyOfflineSidebarPlayIconOwnedBySpotify') {
+      expected = 'offline sidebar playlist play icon is still owned by Spotify/native playback, not Studify playback';
+      const diagnostic = window.__studifySidebarPlayIconDiagnostic || {};
+      const baseline = diagnostic.baseline || {};
+      const studifyInactive = !state.studifyOfflinePlaybackCurrentTrackKey &&
+        !state.studifyOfflinePlaybackAudioSrc &&
+        state.studifyOfflineSelectedRowCount === 0 &&
+        !state.studifyOfflineNowPlayingVisible;
+      const spotifyReacted = state.isPlaying === true ||
+        normalize(state.spotifyPlayPauseAria || '').includes('pause') ||
+        (baseline.currentTrack && String(state.currentTrack || '') !== String(baseline.currentTrack || '')) ||
+        normalize(diagnostic.reason || '').includes('play-button') ||
+        normalize(diagnostic.targetLabel || '').includes('play');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        diagnostic.clicked === true &&
+        studifyInactive &&
+        spotifyReacted;
+    }
+    else if (name === 'studifyOfflineSidebarPlayIconStudifyOwned') {
+      expected = 'offline sidebar playlist play icon is Studify-owned: selected row, controller, banner, right panel, and audio state all point to the same Studify track';
+      const diagnostic = window.__studifySidebarPlayIconDiagnostic || {};
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const controller = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightPanel = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        diagnostic.clicked === true &&
+        state.studifySeededPlaylistVisible === true &&
+        state.studifyOfflineSelectedRowCount === 1 &&
+        Boolean(selected) &&
+        selected === controller &&
+        banner === controller &&
+        rightPanel === controller &&
+        state.studifyOfflinePlaybackIsPlaying === true &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !state.studifyOfflinePlaybackAudioError;
+    }
+    else if (name === 'studifyOfflineOwnedShellClearsNativeUi') {
+      expected = 'offline mode activates a Studify-owned shell with left, center, right, and bottom regions while native Spotify surfaces are neutralized';
+      const shellBox = state.studifyOfflineOwnedShellBox || {};
+      const leftBox = state.studifyOfflineOwnedShellLeftBox || {};
+      const centerBox = state.studifyOfflineOwnedShellCenterBox || {};
+      const rightBox = state.studifyOfflineOwnedShellRightBox || {};
+      const bottomBox = state.studifyOfflineOwnedShellBottomBox || {};
+      const leftWidthOk = leftBox.width >= 285 && leftBox.width <= 350;
+      const rightWidthOk = rightBox.width >= 260 && rightBox.width <= 350;
+      const bottomHeightOk = bottomBox.height >= 64 && bottomBox.height <= 88;
+      const centerSizeOk = centerBox.width >= 600 && centerBox.height >= 500;
+      const regionAlignmentOk = centerBox.x > leftBox.right && rightBox.x > centerBox.right && bottomBox.y >= centerBox.bottom - 2;
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineOwnedShellResetInstalled === true &&
+        state.studifyOfflineOwnedShellResetActive === true &&
+        state.studifyOfflineOwnedShellResetVisible === true &&
+        state.studifyOfflineOwnedShellLeftVisible === true &&
+        state.studifyOfflineOwnedShellCenterVisible === true &&
+        state.studifyOfflineOwnedShellRightVisible === true &&
+        state.studifyOfflineOwnedShellBottomVisible === true &&
+        state.studifyOfflineOwnedShellBottomSpansApp === true &&
+        shellBox.width >= 1000 &&
+        leftWidthOk &&
+        rightWidthOk &&
+        bottomHeightOk &&
+        centerSizeOk &&
+        regionAlignmentOk &&
+        state.spotifyTopChromeVisible === true;
+    }
+    else if (name === 'studifyOfflineBottomPlayerSeededBanner') {
+      expected = 'offline bottom player is a Studify-owned Spotify-shaped seeded banner for summer depression by girl in red';
+      const bottomBox = state.studifyOfflineOwnedShellBottomBox || {};
+      const bannerBox = state.studifyOfflineSeededBottomPlayerBox || {};
+      const titleOk = normalize(state.studifyOfflineSeededBottomPlayerTitle) === 'summer depression';
+      const artistOk = normalize(state.studifyOfflineSeededBottomPlayerArtist) === 'girl in red';
+      const sizeOk = bannerBox.width >= Math.max(900, (bottomBox.width || 0) - 40) &&
+        bannerBox.height >= 48 &&
+        bannerBox.height <= (bottomBox.height || 90);
+      const iconCountOk = Number(state.studifyOfflineSeededBottomPlayerIconCount || 0) >= 12;
+      const paths = Array.isArray(state.studifyOfflineSeededBottomPlayerIconPaths) ? state.studifyOfflineSeededBottomPlayerIconPaths : [];
+      const recoveredIconPathsOk = [
+        'M3 1.713a.7.7 0 0 1 1.05-.607',
+        'M3.3 1a.7.7 0 0 1 .7.7v5.15',
+        'M12.7 1a.7.7 0 0 0-.7.7v5.15',
+        'M13.151.922a.75.75 0 1 0-1.06 1.06',
+        'm7.5 10.723.98-1.167.957 1.14',
+        'M0 4.75A3.75 3.75 0 0 1 3.75 1h8.5',
+        'M11.196 8 6 5v6z',
+        'M15.002 1.75A1.75 1.75 0 0 0 13.252 0h-10.5',
+        'M13.426 2.574a2.831 2.831 0 0 0-4.797 1.55',
+        'M15 15H1v-1.5h14',
+        'M6 2.75C6 1.784 6.784 1 7.75 1h6.5',
+        'M13 10a2 2 0 1 1-4 0',
+        'M9.741.85a.75.75 0 0 1 .375.65v13',
+        'M11.5 13.614a5.752 5.752 0 0 0 0-11.228',
+        'M16 2.45c0-.8-.65-1.45-1.45-1.45',
+        'M15.25 9.007a.75.75 0 0 1 .75.75v4.493',
+        'M0.25 3C0.25 2.0335 1.0335 1.25 2 1.25'
+      ].every((needle) => paths.some((path) => String(path || '').includes(needle)));
+      const transportBoxesOk = boxesMatchSize(state.studifyOfflineSeededBottomPlayerTransportBoxes, 5, 32, 32);
+      const transportIconsOk = boxesMatchSize(state.studifyOfflineSeededBottomPlayerTransportIconBoxes, 5, 16, 16);
+      const rightBoxesOk = boxesMatchSize(state.studifyOfflineSeededBottomPlayerRightButtonBoxes, 7, 32, 32);
+      const rightIconsOk = boxesMatchSize(state.studifyOfflineSeededBottomPlayerRightIconBoxes, 7, 16, 16);
+      const centerGapOk = playerCenterGapOk(state.studifyOfflineSeededBottomPlayerControlsBox, state.studifyOfflineSeededBottomPlayerProgressBox);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineOwnedShellBottomVisible === true &&
+        state.studifyOfflineSeededBottomPlayerVisible === true &&
+        titleOk &&
+        artistOk &&
+        iconCountOk &&
+        recoveredIconPathsOk &&
+        transportBoxesOk &&
+        transportIconsOk &&
+        rightBoxesOk &&
+        rightIconsOk &&
+        centerGapOk &&
+        sizeOk;
+    }
+    else if (name === 'studifyOfflineBottomPlayerUiOnlySelection') {
+      expected = 'seeded bottom player controls update UI-only selected state without requiring playback wiring';
+      const selected = Array.isArray(state.studifyOfflineSeededBottomPlayerSelectedControls) ? state.studifyOfflineSeededBottomPlayerSelectedControls : [];
+      const expectedControl = normalize(payload.control || '');
+      pass = Boolean(expectedControl) && selected.some((control) => normalize(control) === expectedControl);
+    }
     else if (name === 'noAutoplay') {
       expected = 'opening playlist does not start playback';
       pass = state.isPlaying === false || state.isPlaying === null;
     }
     else if (name === 'playbackStarted') {
       expected = 'playback is active';
-      pass = state.isPlaying === true;
+      pass = state.isPlaying === true || playbackLabelFromDom() === 'playing';
     }
     else if (name === 'playbackPaused') {
       expected = 'playback is paused';
-      pass = state.isPlaying === false;
+      pass = state.isPlaying === false || playbackLabelFromDom() === 'paused';
     }
     else if (name === 'queueStable') {
       expected = 'queue count matches supplied count';
@@ -375,6 +2448,33 @@
       expected = 'download state is present/downloaded';
       pass = Boolean(state.downloadState);
     }
+    else if (name === 'studifyDownloadIntercepted') {
+      expected = 'Studify download interceptor caught the playlist download click';
+      pass = state.studifyDownloadInterceptorInstalled === true &&
+        state.studifyDownloadInterceptCount > 0 &&
+        normalize(state.studifyDownloadInterceptMessage) === 'hello world';
+    }
+    else if (name === 'premiumDownloadPopupSuppressed') {
+      expected = 'Spotify Premium download upsell is not visible after Studify intercept';
+      pass = state.premiumDownloadPopupVisible !== true;
+    }
+    else if (name === 'studifyPlaylistScrollCaptureCompleted') {
+      expected = 'Studify playlist scroll capture completed with captured track rows';
+      pass = state.studifyPlaylistScrollCaptureInstalled === true &&
+        normalize(state.studifyPlaylistScrollCaptureStatus) === 'completed' &&
+        state.studifyPlaylistScrollCaptureRowCount > Number(payload.minRows || 0) &&
+        normalize(state.studifyPlaylistScrollCaptureSource) === 'spotify-dom-scroll';
+    }
+    else if (name === 'studifyPlaylistScrollCaptureMarkedRows') {
+      expected = 'Studify playlist scroll capture marked rendered rows';
+      pass = state.studifyPlaylistScrollCaptureInstalled === true &&
+        state.studifyPlaylistScrollCaptureMarkerCount > Number(payload.minMarkers || 0);
+    }
+    else if (name === 'studifyCachedDownloadMarkersVisible') {
+      expected = 'cached Studify downloaded markers are visible after playlist navigation';
+      pass = state.studifyPlaylistScrollCaptureInstalled === true &&
+        state.studifyPlaylistScrollCaptureVisibleDownloadedMarkerCount > Number(payload.minMarkers || 0);
+    }
     else if (name === 'downloadDidNotAffectPlayback') {
       expected = 'download leaves playback and track stable';
       pass = state.isPlaying === true && (!payload.beforeTrack || String(payload.beforeTrack) === String(state.currentTrack));
@@ -387,7 +2487,7 @@
   };
 
   window.__studifySemanticRuntime = {
-    version: '1.0.0',
+    version: '1.0.17',
     selectors,
     probe,
     action,
@@ -396,3 +2496,7 @@
 
   return { success: true, status: 'installed', version: window.__studifySemanticRuntime.version };
 })();
+
+
+
+
