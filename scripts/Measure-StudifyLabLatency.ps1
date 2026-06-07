@@ -3,7 +3,9 @@ param(
     [int]$Iterations = 5,
     [int]$Warmup = 1,
     [string]$Profile = 'default',
-    [string]$PlaylistName = 'Kale wll def like',
+    [Parameter(Mandatory = $true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$PlaylistName,
     [string]$SpotifySourcePath = "$env:APPDATA\Spotify",
     [string]$OutputDir,
     [switch]$Launch,

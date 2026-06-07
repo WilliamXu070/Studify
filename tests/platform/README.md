@@ -150,6 +150,12 @@ Registry priority is intentional:
 - `spotx`: lab/offline fixture compatibility hooks.
 - `fallback`: broad selectors used only after the higher-confidence tiers fail.
 
+## Native keyboard actions
+
+Use `type: "nativeKeyPress"` when a regression must match a real desktop keyboard event. It brings the lab Spotify page to the front, activates the Spotify process from `session.json`, and sends the key through Windows `SendKeys`.
+
+Use `type: "keyPress"` only when CDP synthetic input is acceptable. For offline Spacebar ownership, prefer `nativeKeyPress` because Spotify can handle real GUI Space differently than `Input.dispatchKeyEvent`.
+
 Supported semantic actions:
 - `openHome`
 - `openPlaylist`

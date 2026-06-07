@@ -114,15 +114,43 @@
 
     function seekTo(positionMs) {
       const nextPosition = Number(positionMs || 0);
+      const snapshot = store.snapshot();
+      const durationMs = Number(snapshot.durationMs || currentTrack() && currentTrack().durationMs || 0);
+      const endThresholdMs = Math.max(250, Math.min(1000, durationMs * 0.01));
+      if (durationMs > 0 && nextPosition >= durationMs - endThresholdMs) {
+        return finishCurrentTrack();
+      }
       if (audio) {
         audio.currentTime = Math.max(0, nextPosition / 1000);
       }
       return store.seekTo(nextPosition);
     }
 
-    function onEnded() {
+    function finishCurrentTrack() {
+      const beforeEnd = store.snapshot();
       store.markEnded();
+      let snapshot = store.snapshot();
+      if (!snapshot.isPlaying || !snapshot.currentTrackKey) {
+        if (audio) {
+          if (typeof audio.pause === "function") {
+            audio.pause();
+          }
+          audio.currentTime = 0;
+        }
+        return snapshot;
+      }
+      if (audio) {
+        audio.currentTime = 0;
+      }
+      if (beforeEnd.repeatMode === "one" && typeof store.setRepeatMode === "function") {
+        snapshot = store.setRepeatMode("off");
+      }
       playCurrent();
+      return store.snapshot();
+    }
+
+    function onEnded() {
+      finishCurrentTrack();
     }
 
     function onTimeUpdate() {

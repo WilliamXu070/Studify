@@ -18,6 +18,16 @@ To automatically click the visible play/pause control twice and export after you
 powershell -ExecutionPolicy Bypass -File .\tests\platform\runner\Record-IconReferenceProbe.ps1 -Profile default -RemoteDebugPort 9223 -Online -StudifyHelper -StudifyInitialMode online -AutoClickPlaybackControls -StopAfterSeconds 2
 ```
 
+To capture memory while interacting, add:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\platform\runner\Record-IconReferenceProbe.ps1 -Profile default -RemoteDebugPort 9223 -Online -StudifyHelper -StudifyInitialMode online -TrackMemory -MemorySampleIntervalMs 1000 -MemoryTopProcesses 20
+```
+
+- `-TrackMemory` enables per-process memory sampling during interaction.
+- `-MemorySampleIntervalMs` controls sample cadence (minimum enforced is 250ms).
+- `-MemoryTopProcesses` controls how many top memory-consuming processes are recorded per sample.
+
 ## Output
 
 Artifacts are written under:
@@ -31,6 +41,8 @@ The runner writes:
 - `icon-reference-records-*.json`
 - `icon-reference-records-*.jsonl`
 - `icon-reference-summary-*.json`
+- `icon-reference-memory-samples-*.jsonl`
+- `icon-reference-memory-summary-*.json`
 - `icon-reference-final-*.png`
 
 ## What each click records

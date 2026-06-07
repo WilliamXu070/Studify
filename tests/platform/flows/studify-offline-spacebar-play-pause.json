@@ -14,6 +14,12 @@
       "intervalMs": 100
     },
     {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
       "type": "capture",
       "name": "hydrateSeededDownloadCache",
       "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
@@ -29,10 +35,17 @@
       "intervalMs": 100
     },
     {
-      "name": "open Kale offline",
-      "action": "openPlaylist",
-      "playlist": "Kale wll def like",
-      "forceClick": true
+      "type": "capture",
+      "name": "open Kale offline from cached Studify shell state",
+      "expression": "JSON.stringify((() => { const shell = window.__studifyOfflineShell; return { hasShell: Boolean(shell), version: shell && shell.version || '', hasOpenCachedPlaylistByName: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function'), success: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function' && shell.openCachedPlaylistByName('Kale wll def like')) }; })())"
+    },
+    {
+      "name": "Kale has playable and fallback rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 1,
+      "minUnplayableRows": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
     },
     {
       "name": "real click first playable offline row",
@@ -49,14 +62,12 @@
     {
       "type": "capture",
       "name": "capture Space ownership baseline",
-      "expression": "(() => { const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifySpaceBaseline = { documentTitle: String(document.title || ''), currentTrack: String(state.currentTrack || ''), trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || '') }; return window.__studifySpaceBaseline; })()"
+      "expression": "(() => { const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifySpaceBaseline = { documentTitle: String(document.title || ''), currentTrack: String(state.currentTrack || ''), trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), bottomControlActionAt: Number(state.studifyOfflineBottomPlayerLastControlActionAt || 0) }; return window.__studifySpaceBaseline; })()"
     },
     {
       "name": "press Space to pause",
-      "type": "keyPress",
-      "key": "Space",
-      "code": "Space",
-      "windowsVirtualKeyCode": 32
+      "type": "nativeKeyPress",
+      "key": "Space"
     },
     {
       "name": "Space paused Studify audio",
@@ -69,11 +80,14 @@
       "name": "offline-space-paused"
     },
     {
+      "type": "capture",
+      "name": "capture Space resume ownership baseline",
+      "expression": "(() => { const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifySpaceBaseline = { documentTitle: String(document.title || ''), currentTrack: String(state.currentTrack || ''), trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), bottomControlActionAt: Number(state.studifyOfflineBottomPlayerLastControlActionAt || 0) }; return window.__studifySpaceBaseline; })()"
+    },
+    {
       "name": "press Space to resume",
-      "type": "keyPress",
-      "key": "Space",
-      "code": "Space",
-      "windowsVirtualKeyCode": 32
+      "type": "nativeKeyPress",
+      "key": "Space"
     },
     {
       "name": "Space resumed Studify audio",

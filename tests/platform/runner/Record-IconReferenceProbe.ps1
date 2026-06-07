@@ -13,6 +13,9 @@ param(
     [switch]$AutoClickPlaybackControls,
     [int]$AutoClickDelayMs = 600,
     [int]$StopAfterSeconds = 0,
+    [switch]$TrackMemory,
+    [int]$MemorySampleIntervalMs = 1000,
+    [int]$MemoryTopProcesses = 20,
     [switch]$NoStopSession
 )
 
@@ -199,9 +202,52 @@ function Invoke-CdpScreenshot {
     return $true
 }
 
+function Get-TopProcessMemorySnapshot {
+    param(
+        [int]$TopProcessLimit = 20
+    )
+
+    $topProcessCount = [Math]::Max(1, [Math]::Min([Math]::Abs($TopProcessLimit), 200))
+
+    $allProcesses = Get-Process | Sort-Object -Property WS -Descending
+    $topProcessEntries = @($allProcesses | Select-Object -First $topProcessCount)
+
+    $snapshot = [ordered]@{
+        timestamp = (Get-Date).ToString('o')
+        processCount = [int]$allProcesses.Count
+        sampleTopBy = 'WS'
+            topProcesses = @(
+            foreach ($proc in $topProcessEntries) {
+                [ordered]@{
+                    processName = $proc.ProcessName
+                    processId = [int]$proc.Id
+                    workingSetBytes = [int64]$proc.WS
+                    workingSetMiB = [math]::Round($proc.WS / 1MB, 2)
+                    privateBytes = [int64]$proc.PrivateMemorySize64
+                    privateMiB = [math]::Round($proc.PrivateMemorySize64 / 1MB, 2)
+                    handleCount = [int]$proc.HandleCount
+                    threadCount = [int]$proc.Threads.Count
+                    startTime = try { $proc.StartTime.ToString('o') } catch { $null }
+                }
+            }
+        )
+    }
+
+    return [pscustomobject]$snapshot
+}
+
 New-Item -ItemType Directory -Force -Path $ArtifactsDir | Out-Null
 
 $sessionPath = Join-Path $ArtifactsDir 'session.json'
+$timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$memorySamplesPath = Join-Path $ArtifactsDir "icon-reference-memory-samples-$timestamp.jsonl"
+$memorySummaryPath = Join-Path $ArtifactsDir "icon-reference-memory-summary-$timestamp.json"
+$memoryTopProcesses = [Math]::Max(1, [Math]::Min($MemoryTopProcesses, 200))
+$memorySampleIntervalMs = if ($MemorySampleIntervalMs -lt 250) { 250 } else { $MemorySampleIntervalMs }
+$memorySamples = @()
+$memorySampleCount = 0
+$memoryPeaks = @{}
+
 $startArgs = @{
     Profile = $Profile
     SpotifySourcePath = $SpotifySourcePath
@@ -263,8 +309,59 @@ if ($AutoClickPlaybackControls) {
     Start-Sleep -Milliseconds $AutoClickDelayMs
 }
 
+$nextMemorySampleAt = (Get-Date)
+
 $stopDeadline = if ($StopAfterSeconds -gt 0) { (Get-Date).AddSeconds($StopAfterSeconds) } else { $null }
 while ($true) {
+        if ($TrackMemory) {
+        $now = Get-Date
+        if ($now -ge $nextMemorySampleAt) {
+            $sample = Get-TopProcessMemorySnapshot -TopProcessLimit $memoryTopProcesses
+            $memorySamples += $sample
+            $sampleJson = $sample | ConvertTo-Json -Depth 30 -Compress
+            Add-Content -LiteralPath $memorySamplesPath -Value $sampleJson -Encoding UTF8
+            $memorySampleCount++
+
+            if ($sample.topProcesses.Count -gt 0) {
+                $top = $sample.topProcesses | Select-Object -First 3
+                $topLine = ($top | ForEach-Object {
+                    "$($_.processName)#$($_.processId) WS=$($_.workingSetMiB)MB"
+                }) -join ' | '
+                Write-Host "Memory sample #$memorySampleCount [$($sample.timestamp)]: $topLine"
+            }
+
+            foreach ($proc in $sample.topProcesses) {
+                $processIdKey = [string]$proc.processId
+                if (-not $memoryPeaks.ContainsKey($processIdKey)) {
+                    $memoryPeaks[$processIdKey] = [ordered]@{
+                        processName = $proc.processName
+                        processId = $proc.processId
+                        peakWorkingSetBytes = $proc.workingSetBytes
+                        peakPrivateBytes = $proc.privateBytes
+                        peakWorkingSetMiB = $proc.workingSetMiB
+                        peakPrivateMiB = $proc.privateMiB
+                        firstSeenAt = $sample.timestamp
+                        lastSeenAt = $sample.timestamp
+                    }
+                    continue
+                }
+
+                $entry = $memoryPeaks[$processIdKey]
+                $entry.lastSeenAt = $sample.timestamp
+                if ($proc.workingSetBytes -gt $entry.peakWorkingSetBytes) {
+                    $entry.peakWorkingSetBytes = $proc.workingSetBytes
+                    $entry.peakWorkingSetMiB = $proc.workingSetMiB
+                }
+                if ($proc.privateBytes -gt $entry.peakPrivateBytes) {
+                    $entry.peakPrivateBytes = $proc.privateBytes
+                    $entry.peakPrivateMiB = $proc.privateMiB
+                }
+            }
+
+            $nextMemorySampleAt = $now.AddMilliseconds($memorySampleIntervalMs)
+        }
+    }
+
     $statusExpression = "JSON.stringify(window.__studifyIconReferenceProbe ? window.__studifyIconReferenceProbe.status() : { success:false, shouldStop:false, error:'probe missing' })"
     $statusRaw = Invoke-CdpEvaluate -WebSocketUrl $webSocketUrl -Expression $statusExpression -TimeoutMs 5000
     $status = $statusRaw | ConvertFrom-Json
@@ -283,7 +380,6 @@ $exportExpression = "JSON.stringify(window.__studifyIconReferenceProbe ? window.
 $exportRaw = Invoke-CdpEvaluate -WebSocketUrl $webSocketUrl -Expression $exportExpression -TimeoutMs 15000
 $export = $exportRaw | ConvertFrom-Json
 
-$timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $jsonPath = Join-Path $ArtifactsDir "icon-reference-records-$timestamp.json"
 $jsonlPath = Join-Path $ArtifactsDir "icon-reference-records-$timestamp.jsonl"
 $summaryPath = Join-Path $ArtifactsDir "icon-reference-summary-$timestamp.json"
@@ -300,6 +396,52 @@ else {
     '' | Set-Content -LiteralPath $jsonlPath -Encoding UTF8
 }
 
+if ($TrackMemory) {
+    $memorySummary = [ordered]@{
+        enabled = $true
+        sampleIntervalMs = $memorySampleIntervalMs
+        configuredTopProcessCount = $memoryTopProcesses
+        sampleCount = $memorySampleCount
+        elapsedSeconds = if ($memorySamples.Count -gt 0) {
+            [math]::Round(((Get-Date -Date $memorySamples[-1].timestamp) - (Get-Date -Date $memorySamples[0].timestamp)).TotalSeconds, 2)
+        } else { 0 }
+        samplesFile = $memorySamplesPath
+        peakByWorkingSet = @(
+            foreach ($entry in @($memoryPeaks.GetEnumerator() | Sort-Object -Property { $_.Value.peakWorkingSetBytes } -Descending | Select-Object -First 15)) {
+                [ordered]@{
+                    processName = $entry.Value.processName
+                    processId = $entry.Value.processId
+                    peakWorkingSetMiB = [math]::Round($entry.Value.peakWorkingSetBytes / 1MB, 2)
+                    peakPrivateMiB = [math]::Round($entry.Value.peakPrivateBytes / 1MB, 2)
+                    firstSeenAt = $entry.Value.firstSeenAt
+                    lastSeenAt = $entry.Value.lastSeenAt
+                }
+            }
+        )
+        peakByPrivate = @(
+            foreach ($entry in @($memoryPeaks.GetEnumerator() | Sort-Object -Property { $_.Value.peakPrivateBytes } -Descending | Select-Object -First 15)) {
+                [ordered]@{
+                    processName = $entry.Value.processName
+                    processId = $entry.Value.processId
+                    peakWorkingSetMiB = [math]::Round($entry.Value.peakWorkingSetBytes / 1MB, 2)
+                    peakPrivateMiB = [math]::Round($entry.Value.peakPrivateBytes / 1MB, 2)
+                    firstSeenAt = $entry.Value.firstSeenAt
+                    lastSeenAt = $entry.Value.lastSeenAt
+                }
+            }
+        )
+    }
+
+    if (-not (Test-Path -LiteralPath $memorySamplesPath -PathType Leaf)) {
+        '' | Set-Content -LiteralPath $memorySamplesPath -Encoding UTF8
+    }
+
+    $memorySummary | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $memorySummaryPath -Encoding UTF8
+}
+else {
+    $memorySummaryPath = $null
+}
+
 $screenshotCaptured = Invoke-CdpScreenshot -WebSocketUrl $webSocketUrl -OutputPath $screenshotPath
 
 $summary = [ordered]@{
@@ -312,6 +454,10 @@ $summary = [ordered]@{
     recordsFile = $jsonPath
     recordsJsonl = $jsonlPath
     summaryFile = $summaryPath
+    memoryTrackingEnabled = [bool]$TrackMemory
+    memorySamplesFile = if ($TrackMemory) { $memorySamplesPath } else { $null }
+    memorySummaryFile = if ($TrackMemory) { $memorySummaryPath } else { $null }
+    memorySummary = if ($TrackMemory) { $memorySummary } else { $null }
     screenshotFile = if ($screenshotCaptured) { $screenshotPath } else { $null }
 }
 $summary | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $summaryPath -Encoding UTF8
@@ -328,6 +474,13 @@ Write-Host "Captured records: $($summary.recordCount)"
 Write-Host "Records: $jsonPath"
 Write-Host "JSONL: $jsonlPath"
 Write-Host "Summary: $summaryPath"
+if ($TrackMemory) {
+    Write-Host "Memory samples: $memorySampleCount"
+    Write-Host "Memory sample log: $memorySamplesPath"
+    if (Test-Path -LiteralPath $memorySummaryPath -PathType Leaf) {
+        Write-Host "Memory summary: $memorySummaryPath"
+    }
+}
 if ($screenshotCaptured) {
     Write-Host "Screenshot: $screenshotPath"
 }

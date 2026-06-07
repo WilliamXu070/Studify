@@ -1,0 +1,37 @@
+{
+  "id": "studify-offline-repeat-end-behavior",
+  "description": "Start online, switch offline, click the first offline playlist song, drag progress to the end, and verify infinite repeat keeps the same song while repeat-one restarts once then turns off.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "offline-repeat-end-behavior"
+  },
+  "actions": [
+    { "name": "home is loaded online", "assert": "homeLoaded", "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "toggle starts visibly online", "assert": "studifyToggleGreenOnline", "timeoutMs": 1000, "intervalMs": 100 },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    { "name": "toggle to offline", "action": "toggleStudifyMode" },
+    { "name": "open Kale offline", "action": "openPlaylist", "playlist": "Kale wll def like", "forceClick": true },
+    { "name": "Kale has playable rows", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "minPlayableRows": 1, "minUnplayableRows": 1, "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "click first playable offline row", "action": "studifyClickFirstPlayableOfflineRow" },
+    { "name": "selected song owns banner and playback state", "assert": "studifyOfflineRowClickBannerPlayingState", "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "click Studify repeat once", "action": "toggleRepeat" },
+    { "name": "repeat all is enabled and playlist stayed put", "assert": "studifyOfflineRepeatClickDidNotNavigate", "playlist": "Kale wll def like", "repeatMode": "all", "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "drag progress slider to the end", "action": "studifyDragProgressSliderToEnd", "endRatio": 1 },
+    { "type": "wait", "milliseconds": 300 },
+    { "name": "infinite repeat kept the first song at end", "assert": "studifyOfflineRepeatAllWrappedAfterSeekEnd", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "click Studify repeat into repeat one", "action": "toggleRepeat" },
+    { "name": "repeat one is enabled", "assert": "studifyOfflineBottomPlayerRepeatOne", "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "drag progress slider to the end for repeat one", "action": "studifyDragProgressSliderToEnd", "endRatio": 1 },
+    { "type": "wait", "milliseconds": 300 },
+    { "name": "repeat one restarted once and turned off", "assert": "studifyOfflineRepeatOneConsumedAfterSeekEnd", "timeoutMs": 2000, "intervalMs": 100 },
+    { "type": "screenshot", "name": "offline-repeat-end-behavior" }
+  ],
+  "expected": {
+    "outcome": "A user progress-bar seek to the end follows Studify repeat semantics: infinite repeat keeps the same first song playing, repeat-one restarts once, then repeat returns to off."
+  }
+}

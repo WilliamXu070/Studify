@@ -281,6 +281,86 @@ function Save-CdpSnapshot {
     $snapshot | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $FilePath -Encoding UTF8
 }
 
+function Get-SessionMetadataFromArtifacts {
+    param([Parameter(Mandatory = $true)] [string]$ArtifactsDir)
+
+    $sessionPath = Join-Path $ArtifactsDir 'session.json'
+    if (-not (Test-Path -LiteralPath $sessionPath -PathType Leaf)) {
+        return $null
+    }
+
+    try {
+        return Get-Content -LiteralPath $sessionPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    catch {
+        return $null
+    }
+}
+
+function ConvertTo-SendKeysToken {
+    param([Parameter(Mandatory = $true)] [string]$Key)
+
+    switch -Regex ($Key) {
+        '^( |Space|Spacebar)$' { return ' ' }
+        '^Enter$' { return '{ENTER}' }
+        '^Escape$' { return '{ESC}' }
+        '^Tab$' { return '{TAB}' }
+        '^ArrowLeft$' { return '{LEFT}' }
+        '^ArrowRight$' { return '{RIGHT}' }
+        '^ArrowUp$' { return '{UP}' }
+        '^ArrowDown$' { return '{DOWN}' }
+        default {
+            if ($Key.Length -eq 1) {
+                return $Key
+            }
+            throw "nativeKeyPress does not know how to send key '$Key'. Add it to ConvertTo-SendKeysToken."
+        }
+    }
+}
+
+function Invoke-NativeKeyPress {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$ArtifactsDir,
+        [Parameter(Mandatory = $true)] [string]$Key
+    )
+
+    $metadata = Get-SessionMetadataFromArtifacts -ArtifactsDir $ArtifactsDir
+    $spotifyPid = if ($metadata -and $metadata.spotifyProcessId) { [int]$metadata.spotifyProcessId } else { 0 }
+    if ($spotifyPid -le 0) {
+        throw "nativeKeyPress requires session.json with spotifyProcessId in artifacts: $ArtifactsDir"
+    }
+
+    Invoke-Cdp -Session $Session -Method 'Page.bringToFront' -ParamsJson '{}' -TimeoutMs 5000 | Out-Null
+    Invoke-CdpEvaluate -Session $Session -Expression '(() => { window.focus(); return { success: true, activeTag: document.activeElement && document.activeElement.tagName }; })();' -TimeoutMs 5000 | Out-Null
+
+    $shell = New-Object -ComObject WScript.Shell
+    $activated = $false
+    for ($attempt = 0; $attempt -lt 10 -and -not $activated; $attempt++) {
+        $activated = [bool]$shell.AppActivate($spotifyPid)
+        if (-not $activated) {
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $activated) {
+        throw "nativeKeyPress could not activate Spotify process $spotifyPid."
+    }
+
+    Add-Type -AssemblyName System.Windows.Forms
+    $sendKeysToken = ConvertTo-SendKeysToken -Key $Key
+    [System.Windows.Forms.SendKeys]::SendWait($sendKeysToken)
+    Start-Sleep -Milliseconds 250
+
+    return @{
+        success = $true
+        action = 'nativeKeyPress'
+        key = $Key
+        sendKeysToken = $sendKeysToken
+        spotifyProcessId = $spotifyPid
+        activated = $activated
+    }
+}
+
 function Install-SemanticRuntime {
     param([Parameter(Mandatory = $true)] $Session)
 
@@ -1245,6 +1325,21 @@ try {
                 Invoke-Cdp -Session $session -Method 'Input.dispatchKeyEvent' -ParamsJson $downParams -TimeoutMs 5000 | Out-Null
                 Invoke-Cdp -Session $session -Method 'Input.dispatchKeyEvent' -ParamsJson $upParams -TimeoutMs 5000 | Out-Null
                 $stepResult.result = @{ success = $true; action = 'keyPress'; key = $key; code = $code }
+            }
+            'nativeKeyPress' {
+                $key = if ($step.PSObject.Properties.Name -contains 'key' -and $step.key) { [string]$step.key } else { 'Space' }
+                $result = Invoke-NativeKeyPress -Session $session -ArtifactsDir $ArtifactsDir -Key $key
+                if (-not $result -or $result.success -ne $true) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result = $result
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Native key press action failed: $details"
+                }
+                $stepResult.result = $result
             }
             'hover' {
                 $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap

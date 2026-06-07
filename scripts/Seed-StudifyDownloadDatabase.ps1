@@ -1,6 +1,8 @@
 param(
     [string]$Profile = 'default',
-    [string]$PlaylistName = 'Kale wll def like',
+    [Parameter(Mandatory = $true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$PlaylistName,
     [Parameter(Mandatory = $true)]
     [string]$MediaRoot,
     [string]$SourceCachePath = '',

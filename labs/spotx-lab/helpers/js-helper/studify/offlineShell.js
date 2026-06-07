@@ -1,5 +1,5 @@
 (function installStudifyOfflineShell(global) {
-  if (!global || global.__studifyOfflineShell && global.__studifyOfflineShell.version === "1.3.2") {
+  if (!global || global.__studifyOfflineShell && global.__studifyOfflineShell.version === "1.3.3") {
     return;
   }
 
@@ -19,7 +19,17 @@
   let playbackSnapshot = null;
   let nativePlayerControlBridgeInstalled = false;
   let nativePlayerControlBridgeSuppressed = false;
+  let nativeMediaBoundaryInstalled = false;
+  let nativeMediaBoundarySuppressed = false;
+  let lastNativeMediaBoundaryActionAt = 0;
+  let mediaSessionBoundaryInstalled = false;
+  const mediaSessionNativeHandlers = {};
+  let nativeTitleLeakMonitorInstalled = false;
+  let lastNativeTitleLeakHandledAt = 0;
+  let lastNativeTitleLeakSignature = "";
   let nativePlaybackBridgeLastAction = "";
+  let lastBottomPlayerKeyboardFocusAt = 0;
+  let lastBottomPlayerKeyboardFocusReason = "";
   let offlineEntryReconcile = {
     modeEnteredAt: 0,
     nativeTitle: "",
@@ -111,7 +121,7 @@
       if (typeof event.stopPropagation === "function") event.stopPropagation();
       if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
       if (event.type !== "click" && event.type !== "pointerup" && event.type !== "mouseup") return;
-      navigateOfflineHome();
+      renderHomeOverlay();
     }
 
     ["pointerup", "mouseup", "click"].forEach(function install(type) {
@@ -263,7 +273,7 @@
       ".studify-bottom-button[data-studify-selected='true']::after,.studify-bottom-button[data-active='true']::after{content:'';position:absolute;left:50%;bottom:-8px;width:4px;height:4px;border-radius:999px;background:#1ed760;transform:translateX(-50%);}",
       ".studify-bottom-button[data-studify-disabled='true']{color:#727272;cursor:default;opacity:.75;transform:none;}",
       ".studify-bottom-button[data-studify-disabled='true']::after{display:none;}",
-      ".studify-bottom-repeat-one{position:absolute;right:5px;bottom:5px;width:7px;height:7px;border-radius:50%;font-size:7px;line-height:7px;font-weight:800;color:#000;background:#1ed760;text-align:center;}",
+
       ".studify-bottom-play{width:32px;height:32px;border:0;border-radius:50%;background:#fff;color:#000;display:inline-flex;align-items:center;justify-content:center;padding:0;cursor:pointer;}",
       ".studify-bottom-play:hover{transform:scale(1.04);}",
       ".studify-bottom-play svg{width:16px;height:16px;fill:currentColor;display:block;}",
@@ -296,6 +306,18 @@
     document.head.appendChild(style);
   }
 
+  function clearStudifyOverlayInlineStyles(node) {
+    if (!node || !node.style) return;
+    node.style.removeProperty("position");
+    node.style.removeProperty("top");
+    node.style.removeProperty("left");
+    node.style.removeProperty("right");
+    node.style.removeProperty("bottom");
+    node.style.removeProperty("z-index");
+    node.style.removeProperty("background");
+    node.style.removeProperty("overflow");
+  }
+
   function root(parent, surface) {
     let node = document.getElementById("studify-offline-root");
     if (!node) {
@@ -306,9 +328,14 @@
       (parent || document.body).appendChild(node);
     }
     else if (parent && node.parentElement !== parent) {
+      clearStudifyOverlayInlineStyles(node);
       parent.appendChild(node);
     }
     if (surface) {
+      const previousSurface = node.getAttribute("data-studify-shell-surface");
+      if (previousSurface && previousSurface !== surface) {
+        clearStudifyOverlayInlineStyles(node);
+      }
       node.setAttribute("data-studify-shell-surface", surface);
     }
     return node;
@@ -362,6 +389,7 @@
   function hideHomeSiblings(host, rootNode) {
     restoreHiddenHomeNodes();
     if (!host || !host.children) return;
+    markSpotifyTopbarAsHidden();
     Array.prototype.forEach.call(host.children, function hide(child) {
       if (!child || child === rootNode || child.getAttribute && child.getAttribute("data-studify-owned") === "true") return;
       hiddenHomeNodes.push({
@@ -385,6 +413,19 @@
       .toLowerCase();
   }
 
+  function normalizePlainText(value) {
+    return String(value || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function neutralizeNativeDocumentTitle() {
+    if (document && typeof document.title === "string") {
+      document.title = "Spotify - Web Player: Music for everyone";
+    }
+  }
+
   function extractPlaylistId(value) {
     const candidate = String(value || "").trim();
     if (!candidate) {
@@ -404,6 +445,10 @@
       catch (error) {
         return normalizePlaylistKey(pathMatch[1] || "");
       }
+    }
+
+    if (/^studify:[^?#]+$/i.test(candidate)) {
+      return normalizePlaylistKey(candidate);
     }
 
     if (/^[a-z0-9_-]{4,}$/i.test(candidate)) {
@@ -495,9 +540,254 @@
     return mode === "offline" || global.__studifyMode === "offline";
   }
 
+  function isEditableElement(node) {
+    const tagName = String(node && node.tagName || "").toLowerCase();
+    return Boolean(node && (node.isContentEditable || tagName === "input" || tagName === "textarea" || tagName === "select"));
+  }
+
+  function isVisibleElement(node) {
+    if (!node || !node.getBoundingClientRect) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+    const style = global.getComputedStyle ? global.getComputedStyle(node) : null;
+    return !style || style.display !== "none" && style.visibility !== "hidden";
+  }
+
+  function findBottomPlayerPlayPauseControl() {
+    const controls = Array.prototype.slice.call(document.querySelectorAll("[data-studify-bottom-player-injection='true'] [data-studify-bottom-control='playpause']"));
+    for (let index = 0; index < controls.length; index += 1) {
+      const control = controls[index];
+      if (control && control.getAttribute("data-studify-disabled") !== "true" && control.getAttribute("aria-disabled") !== "true" && isVisibleElement(control)) {
+        return control;
+      }
+    }
+    return null;
+  }
+
+  function findBottomPlayerKeyboardTrap() {
+    const traps = Array.prototype.slice.call(document.querySelectorAll("[data-studify-bottom-player-injection='true'] [data-studify-keyboard-trap='true']"));
+    for (let index = 0; index < traps.length; index += 1) {
+      const trap = traps[index];
+      if (trap && isVisibleElement(trap)) return trap;
+    }
+    return null;
+  }
+
+  function activeElementShouldKeepFocus() {
+    const active = document.activeElement || null;
+    if (!active || active === document.body || active === document.documentElement) return false;
+    if (active.getAttribute && active.getAttribute("data-studify-keyboard-trap") === "true") return false;
+    if (isEditableElement(active)) return true;
+    if (activeBottomSlider) return true;
+    if (active.closest && active.closest("[data-studify-dragging='true'],[data-studify-slider='progress'],[data-studify-slider='volume']")) return true;
+    return false;
+  }
+
+  function focusBottomPlayerPlayPause(reason) {
+    if (!offlineModeActive()) return false;
+    if (activeElementShouldKeepFocus()) return false;
+    const control = findBottomPlayerKeyboardTrap() || findBottomPlayerPlayPauseControl();
+    if (!control || typeof control.focus !== "function") return false;
+    try {
+      control.focus({ preventScroll: true });
+    }
+    catch (error) {
+      try { control.focus(); } catch (_) {}
+    }
+    lastBottomPlayerKeyboardFocusAt = Date.now();
+    lastBottomPlayerKeyboardFocusReason = String(reason || "");
+    return document.activeElement === control;
+  }
+
+  function routeSpaceToBottomPlayerPlayPause(event) {
+    const control = findBottomPlayerPlayPauseControl();
+    if (!control) return false;
+    if (event) {
+      event.__studifyBottomPlayerActionSource = "spacebar-banner";
+    }
+    return activateBottomPlayerControl(control, event);
+  }
+
+  function syntheticSpacebarBannerEvent() {
+    return {
+      type: "keydown",
+      repeat: false,
+      __studifyBottomPlayerActionSource: "spacebar-banner"
+    };
+  }
+
+  function isStudifyOwnedMediaElement(node) {
+    if (!node) return false;
+    if (node.__studifyOfflineAudio === true) return true;
+    const controllerAudio = currentBottomPlayerAudio();
+    return Boolean(controllerAudio && node === controllerAudio);
+  }
+
+  function selectedPlaybackKey() {
+    return selectedTrackKey || (state.tracks[currentIndex] && (state.tracks[currentIndex].key || state.tracks[currentIndex].uri)) || "";
+  }
+
+  function neutralizeNativeMediaElement(node) {
+    if (!node || typeof node.pause !== "function") return;
+    nativeMediaBoundarySuppressed = true;
+    try {
+      node.pause();
+    }
+    catch (error) {}
+    finally {
+      setTimeout(function releaseNativeMediaBoundarySuppression() {
+        nativeMediaBoundarySuppressed = false;
+      }, 0);
+    }
+  }
+
+  function routeNativeMediaBoundaryToStudify(node) {
+    if (!offlineModeActive() || nativeMediaBoundarySuppressed || isStudifyOwnedMediaElement(node)) return false;
+    if (!selectedPlaybackKey() && currentIndex < 0) return false;
+    const now = Date.now();
+    if (now - lastNativeMediaBoundaryActionAt < 300) {
+      neutralizeNativeMediaElement(node);
+      return true;
+    }
+    lastNativeMediaBoundaryActionAt = now;
+    neutralizeNativeMediaElement(node);
+    if (routeSpaceToBottomPlayerPlayPause(syntheticSpacebarBannerEvent())) {
+      return true;
+    }
+    toggleOfflinePlaybackFromNativeControl();
+    return true;
+  }
+
+  function installNativeMediaBoundary() {
+    if (nativeMediaBoundaryInstalled) return;
+    nativeMediaBoundaryInstalled = true;
+    const mediaProto = global.HTMLMediaElement && global.HTMLMediaElement.prototype;
+    if (mediaProto && typeof mediaProto.play === "function" && mediaProto.__studifyOfflinePlayPatched !== true) {
+      const nativePlay = mediaProto.play;
+      const nativePause = typeof mediaProto.pause === "function" ? mediaProto.pause : null;
+      mediaProto.play = function studifyOfflinePlayBoundary() {
+        if (routeNativeMediaBoundaryToStudify(this)) {
+          return Promise.resolve();
+        }
+        return nativePlay.apply(this, arguments);
+      };
+      if (nativePause) {
+        mediaProto.pause = function studifyOfflinePauseBoundary() {
+          if (routeNativeMediaBoundaryToStudify(this)) {
+            return undefined;
+          }
+          return nativePause.apply(this, arguments);
+        };
+      }
+      mediaProto.__studifyOfflinePlayPatched = true;
+    }
+    document.addEventListener("play", function onNativeMediaPlay(event) {
+      routeNativeMediaBoundaryToStudify(event.target);
+    }, true);
+    document.addEventListener("pause", function onNativeMediaPause(event) {
+      routeNativeMediaBoundaryToStudify(event.target);
+    }, true);
+  }
+
+  function routeMediaSessionActionToStudify(action) {
+    if (!offlineModeActive()) return false;
+    if (action === "previoustrack") {
+      movePlayback("previous");
+      return true;
+    }
+    if (action === "nexttrack") {
+      movePlayback("next");
+      return true;
+    }
+    if (action === "play" || action === "pause" || action === "stop") {
+      if (!selectedPlaybackKey() && currentIndex < 0) return true;
+      if (routeSpaceToBottomPlayerPlayPause(syntheticSpacebarBannerEvent())) {
+        return true;
+      }
+      toggleOfflinePlaybackFromNativeControl();
+      return true;
+    }
+    return false;
+  }
+
+  function mediaSessionBoundaryHandler(action) {
+    return function handleMediaSessionAction(details) {
+      if (routeMediaSessionActionToStudify(action)) return;
+      const nativeHandler = mediaSessionNativeHandlers[action];
+      if (typeof nativeHandler === "function") {
+        return nativeHandler(details);
+      }
+    };
+  }
+
+  function installMediaSessionBoundary() {
+    if (mediaSessionBoundaryInstalled) return;
+    const session = global.navigator && global.navigator.mediaSession;
+    if (!session || typeof session.setActionHandler !== "function") return;
+    mediaSessionBoundaryInstalled = true;
+    const nativeSetActionHandler = session.setActionHandler.bind(session);
+    const actions = ["play", "pause", "stop", "previoustrack", "nexttrack"];
+    session.setActionHandler = function studifySetActionHandlerBoundary(action, handler) {
+      const name = String(action || "");
+      if (actions.indexOf(name) >= 0) {
+        mediaSessionNativeHandlers[name] = typeof handler === "function" ? handler : null;
+        return nativeSetActionHandler(name, handler ? mediaSessionBoundaryHandler(name) : null);
+      }
+      return nativeSetActionHandler(action, handler);
+    };
+    actions.forEach(function installActionHandler(action) {
+      try {
+        nativeSetActionHandler(action, mediaSessionBoundaryHandler(action));
+      }
+      catch (error) {}
+    });
+  }
+
+  function nativeDocumentTitleLooksLeaked() {
+    if (!offlineModeActive()) return "";
+    if (!selectedPlaybackKey() && currentIndex < 0) return "";
+    const title = String(document.title || "").trim();
+    if (!title || /^spotify(?:\s+-\s+web player.*)?$/i.test(title)) return "";
+    const selectedTrack = currentPlaybackTrack() || state.tracks[currentIndex] || null;
+    const selectedTitle = normalizePlainText(selectedTrack && selectedTrack.title || "");
+    const normalizedTitle = normalizePlainText(title);
+    if (selectedTitle && normalizedTitle.indexOf(selectedTitle) >= 0) return "";
+    return title;
+  }
+
+  function handleNativeTitleLeak() {
+    const title = nativeDocumentTitleLooksLeaked();
+    if (!title) return false;
+    const now = Date.now();
+    const signature = selectedPlaybackKey() + "::" + title;
+    if (signature === lastNativeTitleLeakSignature && now - lastNativeTitleLeakHandledAt < 350) return true;
+    lastNativeTitleLeakSignature = signature;
+    lastNativeTitleLeakHandledAt = now;
+    neutralizeNativeDocumentTitle();
+    pauseNativeSpotifyPlaybackForOfflineEntry();
+    if (routeSpaceToBottomPlayerPlayPause(syntheticSpacebarBannerEvent())) {
+      return true;
+    }
+    toggleOfflinePlaybackFromNativeControl();
+    return true;
+  }
+
+  function installNativeTitleLeakMonitor() {
+    if (nativeTitleLeakMonitorInstalled) return;
+    const setIntervalFn = typeof global.setInterval === "function"
+      ? global.setInterval.bind(global)
+      : (typeof setInterval === "function" ? setInterval : null);
+    if (!setIntervalFn) return;
+    nativeTitleLeakMonitorInstalled = true;
+    setIntervalFn(handleNativeTitleLeak, 50);
+  }
+
   function installNativePlayerControlBridge() {
     if (nativePlayerControlBridgeInstalled) return;
     nativePlayerControlBridgeInstalled = true;
+    installNativeMediaBoundary();
+    installMediaSessionBoundary();
+    installNativeTitleLeakMonitor();
     function onOfflineSpaceKeyDown(event) {
       if (!offlineModeActive()) return;
       if (event.__studifyOfflineSpaceHandled === true) return;
@@ -506,15 +796,15 @@
       const isSpace = key === " " || key === "Spacebar" || code === "Space";
       if (!isSpace) return;
       const target = event.target;
-      const tagName = String(target && target.tagName || "").toLowerCase();
-      const editable = Boolean(target && (target.isContentEditable || tagName === "input" || tagName === "textarea" || tagName === "select"));
-      if (editable) return;
+      if (isEditableElement(target)) return;
       event.__studifyOfflineSpaceHandled = true;
       event.preventDefault();
       event.stopPropagation();
       if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
       if (!event.repeat) {
-        toggleOfflinePlaybackFromNativeControl();
+        if (!routeSpaceToBottomPlayerPlayPause(event)) {
+          toggleOfflinePlaybackFromNativeControl();
+        }
       }
     }
     function onOfflineSpaceKeyUp(event) {
@@ -562,6 +852,7 @@
     });
     if (!buttons.length) return false;
     nativePlayerControlBridgeSuppressed = true;
+    nativeMediaBoundarySuppressed = true;
     try {
       buttons.forEach(function clickPause(button) {
         try { button.click(); } catch (_) {}
@@ -573,6 +864,7 @@
     } finally {
       setTimeout(function unsuppressNativeBridge() {
         nativePlayerControlBridgeSuppressed = false;
+        nativeMediaBoundarySuppressed = false;
       }, 0);
     }
   }
@@ -602,10 +894,14 @@
     playbackController = factory.createPlaybackController({
       AudioCtor: global.Audio
     });
+    if (playbackController.audio) {
+      playbackController.audio.__studifyOfflineAudio = true;
+    }
     playbackSnapshot = playbackController.snapshot();
     if (typeof playbackController.subscribe === "function") {
       playbackController.subscribe(function onPlaybackSnapshot(snapshot) {
         playbackSnapshot = snapshot;
+        if (activeBottomSlider) return;
         const track = currentPlaybackTrack();
         selectedTrackKey = track ? String(track.key || track.uri || "") : "";
         if (track) {
@@ -656,8 +952,16 @@
       isPlaying: Boolean(snapshot.isPlaying),
       repeatMode: snapshot.repeatMode || "off",
       shuffleEnabled: Boolean(snapshot.shuffleEnabled),
+      shuffleMode: snapshot.shuffleMode || (snapshot.shuffleEnabled ? "shuffle" : "off"),
       lastAction: snapshot.lastAction || "",
       nativeBridgeLastAction: nativePlaybackBridgeLastAction || "",
+      bottomPlayerKeyboardFocusAt: Number(lastBottomPlayerKeyboardFocusAt || 0),
+      bottomPlayerKeyboardFocusReason: lastBottomPlayerKeyboardFocusReason || "",
+      bottomPlayerKeyboardFocused: Boolean(document.activeElement && document.activeElement.getAttribute && (document.activeElement.getAttribute("data-studify-keyboard-trap") === "true" || document.activeElement.getAttribute("data-studify-bottom-control") === "playpause")),
+      bottomPlayerControlLastActionName: lastBottomPlayerControlActionName || "",
+      bottomPlayerControlLastActionAt: Number(lastBottomPlayerControlActionAt || 0),
+      bottomPlayerControlLastActionSource: lastBottomPlayerControlActionSource || "",
+      bottomPlayerControlLastActionEventType: lastBottomPlayerControlActionEventType || "",
       audioSrc: controllerAudio ? String(controllerAudio.currentSrc || controllerAudio.src || "") : "",
       audioPaused: controllerAudio ? Boolean(controllerAudio.paused) : true,
       audioMuted: controllerAudio ? Boolean(controllerAudio.muted) : false,
@@ -754,11 +1058,20 @@
       "M13.151.922a.75.75 0 1 0-1.06 1.06L13.109 3H11.16a3.75 3.75 0 0 0-2.873 1.34l-6.173 7.356A2.25 2.25 0 0 1 .39 12.5H0V14h.391a3.75 3.75 0 0 0 2.873-1.34l6.173-7.356a2.25 2.25 0 0 1 1.724-.804h1.947l-1.017 1.018a.75.75 0 0 0 1.06 1.06L15.98 3.75zM.391 3.5H0V2h.391c1.109 0 2.16.49 2.873 1.34L4.89 5.277l-.979 1.167-1.796-2.14A2.25 2.25 0 0 0 .39 3.5z",
       "m7.5 10.723.98-1.167.957 1.14a2.25 2.25 0 0 0 1.724.804h1.947l-1.017-1.018a.75.75 0 1 1 1.06-1.06l2.829 2.828-2.829 2.828a.75.75 0 1 1-1.06-1.06L13.109 13H11.16a3.75 3.75 0 0 1-2.873-1.34l-.787-.938z"
     ],
+    smartShuffle: [
+      "M4.502 0a.637.637 0 0 1 .634.58 4.84 4.84 0 0 0 .81 2.184c.515.739 1.297 1.356 2.487 1.486a.637.637 0 0 1 0 1.267c-1.19.13-1.972.747-2.487 1.487a4.8 4.8 0 0 0-.81 2.185.637.637 0 0 1-1.268 0 4.8 4.8 0 0 0-.81-2.185C2.543 6.265 1.76 5.648.57 5.518a.637.637 0 0 1 0-1.268c1.19-.13 1.972-.747 2.487-1.486a4.84 4.84 0 0 0 .81-2.185A.637.637 0 0 1 4.502 0m4.765 11.878c.056.065.126.15.198.236l.33.397.013.015A3 3 0 0 0 12.1 13.59h1.009l-.444.443a.75.75 0 0 0 1.061 1.06l2.254-2.253-2.254-2.254a.75.75 0 0 0-1.06 1.06l.443.444H12.1a1.5 1.5 0 0 1-1.146-.533l-.004-.005-.333-.4-.288-.343-.031-.035-.02-.021-.037-.037-.974 1.16Z",
+      "M12.69 4.196a.75.75 0 0 1 1.06 0l2.254 2.254-2.254 2.254a.75.75 0 0 1-1.06-1.06l.443-.444h-1.008a1.5 1.5 0 0 0-1.15.536l-4.63 5.517c-.344.411-.982 1.021-1.822 1.021v-1.5c.122 0 .371-.124.674-.485l4.63-5.517A3 3 0 0 1 12.125 5.7h1.008l-.443-.443a.75.75 0 0 1 0-1.061"
+    ],
     previous: "M3.3 1a.7.7 0 0 1 .7.7v5.15l9.95-5.744a.7.7 0 0 1 1.05.606v12.575a.7.7 0 0 1-1.05.607L4 9.149V14.3a.7.7 0 0 1-.7.7H1.7a.7.7 0 0 1-.7-.7V1.7a.7.7 0 0 1 .7-.7z",
     play: "M3 1.713a.7.7 0 0 1 1.05-.607l10.89 6.288a.7.7 0 0 1 0 1.212L4.05 14.894A.7.7 0 0 1 3 14.288z",
     pause: "M2.7 1a.7.7 0 0 0-.7.7v12.6a.7.7 0 0 0 .7.7h2.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7zm8 0a.7.7 0 0 0-.7.7v12.6a.7.7 0 0 0 .7.7h2.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7z",
     next: "M12.7 1a.7.7 0 0 0-.7.7v5.15L2.05 1.107A.7.7 0 0 0 1 1.712v12.575a.7.7 0 0 0 1.05.607L12 9.149V14.3a.7.7 0 0 0 .7.7h1.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7z",
     repeat: "M0 4.75A3.75 3.75 0 0 1 3.75 1h8.5A3.75 3.75 0 0 1 16 4.75v5a3.75 3.75 0 0 1-3.75 3.75H9.81l1.018 1.018a.75.75 0 1 1-1.06 1.06L6.939 12.75l2.829-2.828a.75.75 0 1 1 1.06 1.06L9.811 12h2.439a2.25 2.25 0 0 0 2.25-2.25v-5a2.25 2.25 0 0 0-2.25-2.25h-8.5A2.25 2.25 0 0 0 1.5 4.75v5A2.25 2.25 0 0 0 3.75 12H5v1.5H3.75A3.75 3.75 0 0 1 0 9.75z",
+    repeatOne: [
+      "M0 4.75A3.75 3.75 0 0 1 3.75 1h.75v1.5h-.75A2.25 2.25 0 0 0 1.5 4.75v5A2.25 2.25 0 0 0 3.75 12H5v1.5H3.75A3.75 3.75 0 0 1 0 9.75zM12.25 2.5a2.25 2.25 0 0 1 2.25 2.25v5A2.25 2.25 0 0 1 12.25 12H9.81l1.018-1.018a.75.75 0 0 0-1.06-1.06L6.939 12.75l2.829 2.828a.75.75 0 1 0 1.06-1.06L9.811 13.5h2.439A3.75 3.75 0 0 0 16 9.75v-5A3.75 3.75 0 0 0 12.25 1h-.75v1.5z",
+      "m8 1.85.77.694H6.095V1.488q1.046-.077 1.507-.385.474-.308.583-.913h1.32V8H8z",
+      "M8.77 2.544 8 1.85v.693z"
+    ],
     volume: [
       "M9.741.85a.75.75 0 0 1 .375.65v13a.75.75 0 0 1-1.125.65l-6.925-4a3.64 3.64 0 0 1-1.33-4.967 3.64 3.64 0 0 1 1.33-1.332l6.925-4a.75.75 0 0 1 .75 0zm-6.924 5.3a2.14 2.14 0 0 0 0 3.7l5.8 3.35V2.8zm8.683 4.29V5.56a2.75 2.75 0 0 1 0 4.88",
       "M11.5 13.614a5.752 5.752 0 0 0 0-11.228v1.55a4.252 4.252 0 0 1 0 8.127z"
@@ -830,6 +1143,8 @@
     const isPlaying = Boolean(snapshot && snapshot.isPlaying && track);
     const repeatMode = String(snapshot && snapshot.repeatMode || "off");
     const shuffleEnabled = Boolean(snapshot && snapshot.shuffleEnabled);
+    const shuffleMode = String(snapshot && snapshot.shuffleMode || (shuffleEnabled ? "shuffle" : "off"));
+    const shuffleIcon = shuffleMode === "smart" ? BOTTOM_PLAYER_ICONS.smartShuffle : BOTTOM_PLAYER_ICONS.shuffle;
     const durationText = track && track.duration || "";
     const durationMs = Number(snapshot && snapshot.durationMs || 0) || parseDurationMs(durationText);
     const currentMs = Number(snapshot && snapshot.audioCurrentTimeMs || snapshot && snapshot.positionMs || 0);
@@ -841,8 +1156,7 @@
     const artist = track ? track.artists || "" : "";
     const playLabel = isPlaying ? "Pause" : "Play";
     const repeatAttrs = repeatMode !== "off" ? ' data-studify-selected="true" data-active="true" data-studify-repeat-state="' + escapeHtml(repeatMode) + '"' : ' data-studify-selected="false" data-studify-repeat-state="off"';
-    const shuffleAttrs = shuffleEnabled ? ' data-studify-selected="true" data-active="true"' : ' data-studify-selected="false"';
-    const repeatBadge = repeatMode === "one" ? '<span class="studify-bottom-repeat-one" aria-hidden="true">1</span>' : "";
+    const shuffleAttrs = shuffleEnabled ? ' data-studify-selected="true" data-active="true" data-studify-shuffle-mode="' + escapeHtml(shuffleMode) + '"' : ' data-studify-selected="false" data-studify-shuffle-mode="off"';
     return [
       '<div class="studify-bottom-now-playing">',
       '<div data-studify-bottom-player-art="true">' + (image ? '<img src="' + escapeHtml(image) + '" alt="">' : '') + '</div>',
@@ -854,12 +1168,13 @@
       playable ? '<span data-studify-bottom-player-check="true" aria-label="Downloaded">' + bottomPlayerIcon(BOTTOM_PLAYER_ICONS.check) + '</span>' : '<span data-studify-now-playing-status="true"></span>',
       '</div>',
       '<div class="studify-bottom-center">',
+      '<input data-studify-keyboard-trap="true" aria-hidden="true" readonly tabindex="0" value="" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:auto;">',
       '<div data-studify-bottom-player-controls="true">',
-      bottomButton("shuffle", "Shuffle", BOTTOM_PLAYER_ICONS.shuffle, shuffleAttrs),
+      bottomButton("shuffle", shuffleMode === "smart" ? "Smart Shuffle" : "Shuffle", shuffleIcon, shuffleAttrs),
       bottomButton("previous", "Previous", BOTTOM_PLAYER_ICONS.previous, ' data-studify-prev="true"'),
-      '<button type="button" class="studify-bottom-play" data-studify-bottom-control="playpause" data-studify-banner-control="playpause" data-studify-toggle-play="true" aria-label="' + playLabel + '">' + bottomPlayerIcon(isPlaying ? BOTTOM_PLAYER_ICONS.pause : BOTTOM_PLAYER_ICONS.play) + '</button>',
+      '<button type="button" class="studify-bottom-play" data-studify-bottom-control="playpause" data-studify-banner-control="playpause" data-studify-toggle-play="true" data-studify-keyboard-focus="playpause" aria-label="' + playLabel + '">' + bottomPlayerIcon(isPlaying ? BOTTOM_PLAYER_ICONS.pause : BOTTOM_PLAYER_ICONS.play) + '</button>',
       bottomButton("next", "Next", BOTTOM_PLAYER_ICONS.next, ' data-studify-next="true"'),
-      '<button type="button" class="studify-bottom-button" data-studify-bottom-control="repeat" data-studify-banner-control="repeat" aria-label="' + escapeHtml(repeatMode === "one" ? "Repeat one" : repeatMode === "all" ? "Repeat all" : "Repeat") + '"' + repeatAttrs + '>' + bottomPlayerIcon(BOTTOM_PLAYER_ICONS.repeat) + repeatBadge + '</button>',
+      '<button type="button" class="studify-bottom-button" data-studify-bottom-control="repeat" data-studify-banner-control="repeat" aria-label="' + escapeHtml(repeatMode === "one" ? "Repeat one" : repeatMode === "all" ? "Repeat all" : "Repeat") + '"' + repeatAttrs + '>' + bottomPlayerIcon(repeatMode === "one" ? BOTTOM_PLAYER_ICONS.repeatOne : BOTTOM_PLAYER_ICONS.repeat) + '</button>',
       '</div>',
       '<div class="studify-bottom-progress" data-studify-bottom-progress="true">',
       '<span data-studify-bottom-progress-current="true">' + escapeHtml(formatTimeMs(currentMs)) + '</span>',
@@ -882,6 +1197,8 @@
 
   let lastBottomPlayerControlActionName = "";
   let lastBottomPlayerControlActionAt = 0;
+  let lastBottomPlayerControlActionSource = "";
+  let lastBottomPlayerControlActionEventType = "";
   let lastStudifyVolume = 1;
 
   function activateBottomPlayerControl(control, event) {
@@ -900,6 +1217,8 @@
     }
     lastBottomPlayerControlActionName = name;
     lastBottomPlayerControlActionAt = now;
+    lastBottomPlayerControlActionSource = event && event.__studifyBottomPlayerActionSource ? String(event.__studifyBottomPlayerActionSource) : event && event.type ? String(event.type) : "programmatic";
+    lastBottomPlayerControlActionEventType = event && event.type ? String(event.type) : "";
     if (name === "playpause") {
       toggleOfflinePlaybackFromNativeControl();
       return true;
@@ -1072,6 +1391,20 @@
       if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
       activateBottomPlayerControl(control, event);
     }
+    function handleBottomPlayerKeyboardTrap(event) {
+      const key = String(event.key || "");
+      const code = String(event.code || "");
+      const isSpace = key === " " || key === "Spacebar" || code === "Space";
+      if (!isSpace || !offlineModeActive()) return;
+      event.__studifyOfflineSpaceHandled = true;
+      event.__studifyBottomPlayerActionSource = "spacebar-banner";
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      if (typeof event.stopPropagation === "function") event.stopPropagation();
+      if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+      if (event.type === "keydown" && !event.repeat) {
+        routeSpaceToBottomPlayerPlayPause(event);
+      }
+    }
     if (injection.getAttribute("data-studify-bottom-player-wired") !== "true") {
       injection.setAttribute("data-studify-bottom-player-wired", "true");
       injection.addEventListener("click", handleBottomPlayerControl, true);
@@ -1080,6 +1413,12 @@
       if (control.getAttribute("data-studify-bottom-control-wired") === "true") return;
       control.setAttribute("data-studify-bottom-control-wired", "true");
       control.addEventListener("click", handleBottomPlayerControl, true);
+    });
+    Array.prototype.forEach.call(injection.querySelectorAll("[data-studify-keyboard-trap='true']"), function wireKeyboardTrap(trap) {
+      if (trap.getAttribute("data-studify-keyboard-trap-wired") === "true") return;
+      trap.setAttribute("data-studify-keyboard-trap-wired", "true");
+      trap.addEventListener("keydown", handleBottomPlayerKeyboardTrap, true);
+      trap.addEventListener("keyup", handleBottomPlayerKeyboardTrap, true);
     });
     installBottomPlayerSliderInteractions(injection);
   }
@@ -1099,6 +1438,7 @@
     wireBottomPlayerInjection(injection);
     installStudifyOwnedEventFirewall(injection);
     host.prepend(injection);
+    focusBottomPlayerPlayPause("render-track");
   }
 
   function renderBottomPlayerInjection(track) {
@@ -1245,6 +1585,44 @@
     }) || null;
   }
 
+  let topbarHideObserver = null;
+
+  function findTopbarHost() {
+    return document.getElementById("main-view");
+  }
+
+  function markSpotifyTopbarAsHidden() {
+    const host = findTopbarHost();
+    if (!host) return;
+    const topbar = host.querySelector(":scope > header[data-testid='topbar']");
+    if (topbar && topbar.getAttribute && topbar.getAttribute("data-studify-hidden-by-offline-home") === null) {
+      const previousDisplay = topbar.style && topbar.style.display ? topbar.style.display : null;
+      hiddenHomeNodes.push({ node: topbar, previousDisplay: previousDisplay });
+      topbar.setAttribute("data-studify-hidden-by-offline-home", "true");
+    }
+  }
+
+  function startTopbarHideObserver() {
+    if (topbarHideObserver) return;
+    const host = findTopbarHost();
+    if (!host || !host.parentNode) return;
+    markSpotifyTopbarAsHidden();
+    try {
+      topbarHideObserver = new MutationObserver(function onTopbarMutation() {
+        markSpotifyTopbarAsHidden();
+      });
+      topbarHideObserver.observe(host, { childList: true });
+    } catch (_) {
+      topbarHideObserver = null;
+    }
+  }
+
+  function stopTopbarHideObserver() {
+    if (!topbarHideObserver) return;
+    try { topbarHideObserver.disconnect(); } catch (_) {}
+    topbarHideObserver = null;
+  }
+
   function reconcileOfflineEntry() {
     offlineEntryReconcile = {
       modeEnteredAt: Date.now(),
@@ -1269,12 +1647,19 @@
     renderBottomPlayerIdle();
     clearRightInfoPanelInjection();
     syncRenderedTrackSelection();
+    startTopbarHideObserver();
   }
 
   function readPlaylistSelectionFromElement(element) {
     if (!element || !element.closest) return null;
+    if (element.closest("[data-studify-bottom-player-injection='true'],[data-studify-bottom-control],[data-studify-banner-control],[data-studify-slider],[data-studify-owned-region='bottom-player']")) {
+      return null;
+    }
     const row = element.closest("[role='row']") || element.closest("[data-encore-id='listRow']") || element.closest("a,button,[role='button'],[role='listitem']");
     if (!row) return null;
+    if (row.closest && row.closest("[data-studify-bottom-player-injection='true'],[data-studify-owned-region='bottom-player']")) {
+      return null;
+    }
     const text = String(row.innerText || row.textContent || "").trim();
     if (!text || /Your Library|Create|Recents|Custom order|Search in/i.test(text)) return null;
     const lines = text.split(/\n+/).map(function trimLine(line) { return line.trim(); }).filter(Boolean);
@@ -1386,13 +1771,14 @@
     function onOfflineSidebarInteraction(event) {
       if (!global.__studifyModeStore || global.__studifyModeStore.get() !== "offline") return;
       if (event.target && event.target.closest && event.target.closest("#studify-offline-root")) return;
+      if (event.target && event.target.closest && event.target.closest("[data-studify-bottom-player-injection='true'],[data-studify-bottom-control],[data-studify-banner-control],[data-studify-slider],[data-studify-owned-region='bottom-player']")) return;
       const selection = readPlaylistSelectionFromElement(event.target);
       if (!selection) return;
       const playIntent = shouldTreatSidebarEventAsPlay(event, selection);
       event.preventDefault();
       event.stopPropagation();
       if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
-      if (event.type !== "click") return;
+      if (String(event.type || "click") !== "click") return;
       const key = global.__studifyBackendClient && typeof global.__studifyBackendClient.resolvePlaylistKey === "function"
         ? global.__studifyBackendClient.resolvePlaylistKey(selection)
         : "";
@@ -1432,6 +1818,64 @@
     }
   }
 
+  function renderHomeOverlay() {
+    clearActiveSelection();
+    const node = ensureStudifyOverlayRoot();
+    positionStudifyOverlayOverMain(node);
+    node.innerHTML = [
+      '<div class="studify-offline-home" data-studify-offline-home="true">',
+      '<div class="studify-shell-topbar" data-studify-mode-host="true"></div>',
+      '<div class="studify-offline-home-card">',
+      '<div class="studify-offline-home-kicker">Studify Lab</div>',
+      '<h1 data-studify-offline-home-title="true">OFFLINE</h1>',
+      '<p data-studify-offline-home-message="true">Choose a playlist from Your Library. Seeded playlists show downloaded songs as playable; everything else stays unavailable offline.</p>',
+      '</div>',
+      '</div>'
+    ].join("");
+    if (global.__studifyBridge && typeof global.__studifyBridge.ensureButton === "function") {
+      global.__studifyBridge.ensureButton();
+    }
+  }
+
+  function ensureStudifyOverlayRoot() {
+    let node = document.getElementById("studify-offline-root");
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "studify-offline-root";
+      node.setAttribute("data-studify-owned", "true");
+      node.setAttribute("data-studify-offline-shell", "true");
+      document.body.appendChild(node);
+    }
+    else if (node.parentElement !== document.body) {
+      document.body.appendChild(node);
+    }
+    node.setAttribute("data-studify-shell-surface", "home");
+    node.hidden = false;
+    return node;
+  }
+
+  function positionStudifyOverlayOverMain(node) {
+    const mainView = document.getElementById("main-view");
+    if (mainView) {
+      const rect = mainView.getBoundingClientRect();
+      node.style.position = "fixed";
+      node.style.top = Math.max(0, rect.top) + "px";
+      node.style.left = Math.max(0, rect.left) + "px";
+      node.style.right = Math.max(0, window.innerWidth - rect.right) + "px";
+      node.style.bottom = Math.max(0, window.innerHeight - rect.bottom) + "px";
+      node.style.zIndex = "2147483500";
+      node.style.background = "#121212";
+      node.style.overflow = "auto";
+    }
+    else {
+      node.style.position = "fixed";
+      node.style.inset = "0";
+      node.style.zIndex = "2147483500";
+      node.style.background = "#121212";
+      node.style.overflow = "auto";
+    }
+  }
+
   function renderPlaylistSelection(selection) {
     const client = global.__studifyBackendClient;
     const load = client && typeof client.getPlaylistState === "function"
@@ -1459,6 +1903,44 @@
           });
       renderSeededPlaylist();
     });
+  }
+
+  function openCachedPlaylistByName(name) {
+    const wanted = normalizePlainText(name);
+    if (!wanted || !global.localStorage) return false;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(global.localStorage.getItem("studify.playlistDownloadCache.v1") || "{}");
+    }
+    catch (error) {
+      return false;
+    }
+    const playlists = parsed && parsed.playlists ? parsed.playlists : {};
+    const keys = Object.keys(playlists);
+    for (let index = 0; index < keys.length; index += 1) {
+      const key = keys[index];
+      const playlist = playlists[key] || {};
+      const playlistName = String(playlist.name || "");
+      if (normalizePlainText(playlistName) !== wanted) continue;
+      const resolvedKey = normalizePlaylistKey(key || playlist.key || playlist.uri || playlist.href || playlistName);
+      const selection = {
+        name: playlistName,
+        subtitleText: playlist.subtitleText || playlist.ownerName || "",
+        key: resolvedKey,
+        uri: resolvedKey,
+        href: "/playlist/" + encodeURIComponent(resolvedKey),
+        __studifyPlaylistKey: resolvedKey,
+        imageUrl: playlist.imageUrl || ""
+      };
+      activeSelection = selection;
+      activeSelectionPlaylistKey = resolvedKey || null;
+      hoveredTrackKey = null;
+      selectedTrackKey = null;
+      syncPlaylistRoute(selection);
+      renderPlaylistSelection(selection);
+      return true;
+    }
+    return false;
   }
 
   function getCachedPlaylistIcon(playlist, selection) {
@@ -1759,6 +2241,7 @@
   }
 
   function hideOffline() {
+    stopTopbarHideObserver();
     restoreHiddenHomeNodes();
     clearBottomPlayerInjection();
     clearRightInfoPanelInjection();
@@ -1821,8 +2304,9 @@
   }
 
   global.__studifyOfflineShell = {
-    version: "1.3.2",
+    version: "1.3.3",
     render: renderForMode,
+    openCachedPlaylistByName: openCachedPlaylistByName,
     getState: function getState() { return state; },
     getPlaybackSnapshot: playbackSnapshotForProbe,
     getOfflineEntryReconcile: function getOfflineEntryReconcile() {

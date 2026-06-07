@@ -11,6 +11,7 @@ For new tests or tests generated after code changes, first use `skills/test-gene
 - Keep flow waits short unless diagnosing load problems.
 - Prefer platform flows for UI behavior and unit tests for pure logic.
 - Do not commit generated artifacts unless explicitly requested.
+- For keyboard boundary bugs, use `nativeKeyPress` when the real Windows/GUI path is the behavior under test. Keep `keyPress` for CDP synthetic input only.
 
 ## Common platform command
 
@@ -42,6 +43,7 @@ A flow should verify user-visible behavior and preserve Spotify chrome unless th
 - Use semantic assertions that probe runtime state, not only screenshots.
 - Add one screenshot at the moment a human would judge correctness.
 - Inspect `flow-summary.json` first, then screenshot only if the semantic state is ambiguous.
+- If a Spacebar test passes with `keyPress` but fails for a user, switch that step to `nativeKeyPress` before changing runtime code.
 
 ## Platform flow authoring path
 

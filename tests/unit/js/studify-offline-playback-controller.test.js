@@ -72,12 +72,16 @@ function controllerFixture() {
   return { audio, controller, store };
 }
 
+function mediaUrl(fileName) {
+  return `http://127.0.0.1:43879/media/${fileName}`;
+}
+
 test("playTrack sets audio source and starts transport", async () => {
   const { audio, controller } = controllerFixture();
 
   const snapshot = await controller.playTrack("summer");
 
-  assert.equal(audio.src, "file:///music/summer.flac");
+  assert.equal(audio.src, mediaUrl("summer.flac"));
   assert.equal(audio.playCount, 1);
   assert.equal(snapshot.isPlaying, true);
   assert.equal(snapshot.currentTrackKey, "summer");
@@ -100,20 +104,23 @@ test("next changes audio source to next playable track", async () => {
   const snapshot = await controller.next();
 
   assert.equal(snapshot.currentTrackKey, "grace");
-  assert.equal(audio.src, "file:///music/grace.flac");
+  assert.equal(audio.src, mediaUrl("grace.flac"));
   assert.equal(audio.playCount, 2);
 });
 
-test("ended advances queue and keeps playing when repeat all is active", async () => {
+test("ended restarts current track and keeps playing when repeat all is active", async () => {
   const { audio, controller, store } = controllerFixture();
 
   store.setRepeatMode("all");
-  await controller.playTrack("grace");
+  await controller.playTrack("summer");
+  audio.currentTime = 152;
   audio.emit("ended");
 
   assert.equal(controller.snapshot().currentTrackKey, "summer");
   assert.equal(controller.snapshot().isPlaying, true);
-  assert.equal(audio.src, "file:///music/summer.flac");
+  assert.equal(audio.src, mediaUrl("summer.flac"));
+  assert.equal(audio.currentTime, 0);
+  assert.equal(audio.playCount, 2);
 });
 
 test("repeat one restarts the same track after ended", async () => {
@@ -127,6 +134,59 @@ test("repeat one restarts the same track after ended", async () => {
   assert.equal(controller.snapshot().currentTrackKey, "summer");
   assert.equal(controller.snapshot().positionMs, 0);
   assert.equal(controller.snapshot().isPlaying, true);
+  assert.equal(controller.snapshot().repeatMode, "off");
+  assert.equal(audio.currentTime, 0);
+  assert.equal(audio.playCount, 2);
+  assert.equal(audio.src, mediaUrl("summer.flac"));
+});
+
+test("seek to end with one-click repeat all restarts the current track", async () => {
+  const { audio, controller } = controllerFixture();
+
+  await controller.playTrack("summer");
+  controller.cycleRepeat();
+  audio.currentTime = 151.5;
+  const snapshot = controller.seekTo(152000);
+
+  assert.equal(snapshot.repeatMode, "all");
+  assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.positionMs, 0);
+  assert.equal(snapshot.isPlaying, true);
+  assert.equal(audio.currentTime, 0);
+  assert.equal(audio.src, mediaUrl("summer.flac"));
+  assert.equal(audio.playCount, 2);
+});
+
+test("seek to end with repeat one restarts the same audio source", async () => {
+  const { audio, controller, store } = controllerFixture();
+
+  store.setRepeatMode("one");
+  await controller.playTrack("summer");
+  audio.currentTime = 151.5;
+  const snapshot = controller.seekTo(152000);
+
+  assert.equal(snapshot.repeatMode, "off");
+  assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.positionMs, 0);
+  assert.equal(snapshot.isPlaying, true);
+  assert.equal(audio.currentTime, 0);
+  assert.equal(audio.src, mediaUrl("summer.flac"));
+  assert.equal(audio.playCount, 2);
+});
+
+test("seek near end follows repeat handling", async () => {
+  const { audio, controller } = controllerFixture();
+
+  await controller.playTrack("summer");
+  controller.cycleRepeat();
+  const snapshot = controller.seekTo(151500);
+
+  assert.equal(snapshot.repeatMode, "all");
+  assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.positionMs, 0);
+  assert.equal(snapshot.isPlaying, true);
+  assert.equal(audio.currentTime, 0);
+  assert.equal(audio.playCount, 2);
 });
 
 test("unavailable track does not replace current audio source", async () => {
@@ -135,7 +195,7 @@ test("unavailable track does not replace current audio source", async () => {
   await controller.playTrack("summer");
   const snapshot = await controller.playTrack("missing");
 
-  assert.equal(audio.src, "file:///music/summer.flac");
+  assert.equal(audio.src, mediaUrl("summer.flac"));
   assert.equal(snapshot.currentTrackKey, "summer");
   assert.equal(snapshot.selectedTrackKey, "missing");
   assert.equal(snapshot.isPlaying, false);

@@ -99,7 +99,10 @@
 
     function move(direction, options) {
       const repeatMode = state.repeatMode;
-      const index = state.shuffleEnabled
+      const endedRepeatsCurrentTrack = Boolean(options.fromEnded && direction > 0 && repeatMode === "all");
+      const index = endedRepeatsCurrentTrack
+        ? queue.playableOrFirst(state.queue, state.queueIndex)
+        : state.shuffleMode !== "off"
         ? (direction < 0
             ? queue.previousShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed)
             : queue.nextShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed))
@@ -138,9 +141,11 @@
     }
 
     function toggleShuffle() {
+      const nextMode = state.shuffleMode === "off" ? "smart" : (state.shuffleMode === "smart" ? "shuffle" : "off");
       return setState({
-        shuffleEnabled: !state.shuffleEnabled,
-        shuffleSeed: state.shuffleSeed || String(Date.now()),
+        shuffleMode: nextMode,
+        shuffleEnabled: nextMode !== "off",
+        shuffleSeed: nextMode !== "off" ? (state.shuffleSeed || String(Date.now())) : "",
         lastAction: "toggleShuffle"
       });
     }
@@ -211,6 +216,7 @@
       selectedTrackKey: currentTrack ? currentTrack.key : "",
       isPlaying: false,
       repeatMode: "off",
+      shuffleMode: "off",
       shuffleEnabled: false,
       shuffleSeed: "",
       positionMs: 0,

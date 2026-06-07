@@ -110,13 +110,14 @@ test("next and previous skip unavailable rows", () => {
   assert.equal(snapshot.currentTrackKey, "summer");
 });
 
-test("repeat all wraps and repeat one restarts same track on ended", () => {
+test("repeat all and repeat one restart the same track on ended", () => {
   const store = createPlaybackStore({ tracks: tracks() });
 
-  store.playTrack("grace");
+  store.playTrack("summer");
   store.setRepeatMode("all");
   let snapshot = store.markEnded();
   assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.positionMs, 0);
   assert.equal(snapshot.isPlaying, true);
 
   store.playTrack("summer");

@@ -39,6 +39,7 @@
       isPlaying: Boolean(snapshot && snapshot.isPlaying),
       repeatMode: snapshot && snapshot.repeatMode || "off",
       shuffleEnabled: Boolean(snapshot && snapshot.shuffleEnabled),
+      shuffleMode: snapshot && snapshot.shuffleMode || (snapshot && snapshot.shuffleEnabled ? "shuffle" : "off"),
       positionMs: Number(snapshot && snapshot.positionMs || 0),
       durationMs: Number(snapshot && snapshot.durationMs || current && current.durationMs || 0),
       hasPlayableTracks: hasPlayableTracks(snapshot),
