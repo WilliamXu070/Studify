@@ -1,0 +1,81 @@
+{
+  "id": "studify-offline-middle-playlist-layout-parity",
+  "description": "Capture the online Test playlist middle-region layout, switch offline, open the cached Test playlist, and verify header/actionbar/row layout parity.",
+  "metadata": {
+    "component": "StudifyOfflinePlaylistMiddleRegion",
+    "runtimeMode": "online-to-offline",
+    "testType": "layout-parity"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open test playlist online",
+      "action": "openPlaylist",
+      "playlist": "test",
+      "forceClick": true
+    },
+    {
+      "type": "wait",
+      "milliseconds": 1000
+    },
+    {
+      "name": "capture online middle playlist layout",
+      "action": "studifyCaptureMiddlePlaylistLayoutBaseline",
+      "mode": "online",
+      "fallback": "test-online-default"
+    },
+    {
+      "name": "switch to offline mode",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline home is integrated",
+      "assert": "studifyOfflineHomeIntegrated",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open cached test playlist offline",
+      "action": "openPlaylist",
+      "playlist": "test",
+      "forceClick": true
+    },
+    {
+      "name": "offline test playlist renders from schema v3 cache",
+      "assert": "studifyOfflineSchemaV3TestPlaylistLoaded",
+      "playlist": "test",
+      "trackCount": 3,
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "offline middle playlist matches online layout",
+      "assert": "studifyOfflineMiddlePlaylistLayoutParity",
+      "tolerance": 10,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "snapshot",
+      "name": "studify-offline-middle-playlist-layout-parity"
+    },
+    {
+      "type": "screenshot",
+      "name": "studify-offline-middle-playlist-layout-parity"
+    }
+  ],
+  "expected": {
+    "outcome": "The offline Test playlist middle region keeps the online playlist's visible proportions for header, actionbar, and rows."
+  }
+}

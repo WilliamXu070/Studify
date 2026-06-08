@@ -1,12 +1,12 @@
 (function installStudifyPlaylistScrollCapture(global) {
-  if (!global || global.__studifyPlaylistScrollCapture && global.__studifyPlaylistScrollCapture.version === "1.4.1") {
+  if (!global || global.__studifyPlaylistScrollCapture && global.__studifyPlaylistScrollCapture.version === "1.6.0") {
     return;
   }
 
   const CACHE_KEY = "studify.playlistDownloadCache.v1";
 
   const state = {
-    version: "1.4.1",
+    version: "1.6.0",
     status: "idle",
     lastSnapshot: null,
     rowsByKey: new Map(),
@@ -297,6 +297,15 @@
     return true;
   }
 
+  function importDownloadCache(incoming) {
+    if (!incoming || incoming.schemaVersion !== 2) return false;
+    const cache = loadDownloadCache();
+    const merged = mergeDownloadCache(cache, incoming);
+    saveDownloadCache(merged);
+    scheduleApplyCachedDownloadedMarkers();
+    return true;
+  }
+
   function songFromTrack(track, seenAt) {
     return {
       songKey: String(track && (track.songKey || track.key) || ""),
@@ -549,12 +558,23 @@
     const cache = loadDownloadCache();
     const download = cache.downloads && cache.downloads[trackKey];
     if (download && normalizeDownloadStatus(download.status) !== "missing") return "downloaded";
+    const rowText = normalizeMediaText(row && (row.getAttribute("aria-label") || row.innerText || row.textContent) || "");
+    const matchedSongKey = Object.keys(cache.songs || {}).find(function matchCachedSong(songKey) {
+      const song = cache.songs[songKey] || {};
+      const title = normalizeMediaText(song.title || song.name || "");
+      const artists = normalizeMediaText(toArray(song.artistList || song.artists || song.authors).join(" "));
+      const firstArtist = artists.split(" ")[0] || "";
+      if (!title || !rowText.includes(title)) return false;
+      return !firstArtist || rowText.includes(firstArtist);
+    });
+    const matchedDownload = matchedSongKey && cache.downloads && cache.downloads[matchedSongKey];
+    if (matchedDownload && normalizeDownloadStatus(matchedDownload.status) !== "missing") return "downloaded";
     const library = getFixtureLibrary();
     const downloads = library && library.downloads || {};
     const fixtureDownload = downloads[trackKey];
     if (fixtureDownload && (fixtureDownload.localMediaUrl || fixtureDownload.available)) return "downloaded";
-    const rowText = normalize(row && (row.getAttribute("aria-label") || row.innerText || row.textContent) || "");
-    if (rowText.includes("downloaded") || rowText.includes("available offline")) return "downloaded";
+    const normalizedRowText = normalize(row && (row.getAttribute("aria-label") || row.innerText || row.textContent) || "");
+    if (normalizedRowText.includes("downloaded") || normalizedRowText.includes("available offline")) return "downloaded";
     return "none";
   }
 
@@ -563,38 +583,122 @@
     const style = document.createElement("style");
     style.id = "studify-playlist-scroll-capture-style";
     style.textContent = [
-      "[data-studify-download-marker]{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:8px;border-radius:50%;vertical-align:middle;background:#1ed760;color:#000;position:relative;flex:0 0 auto;}",
-      "[data-studify-download-marker]::after{content:'';display:block;width:7px;height:4px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);margin-top:-2px;}",
+      "[data-studify-download-marker]{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;min-width:16px;min-height:16px;margin-right:6px;color:#1ed760;vertical-align:-3px;line-height:1;font-size:0;position:relative;flex:0 0 auto;}",
+      "[data-studify-download-marker='pending']{opacity:.72;}",
+      "[data-studify-download-marker] svg{width:16px;height:16px;display:block;fill:currentColor;}",
+      "[data-studify-download-marker-host='artist']{display:inline-flex!important;align-items:center;min-width:0;max-width:100%;vertical-align:middle;}",
       "[data-studify-download-marker][hidden]{display:none;}"
     ].join("\n");
     document.head.appendChild(style);
   }
 
-  function markerTarget(row) {
+  function markerSvg() {
+    return '<svg data-encore-id="icon" role="img" aria-hidden="true" viewBox="0 0 24 24" focusable="false" fill-rule="evenodd"><path fill="currentColor" d="M1 12C1 5.925 5.925 1 12 1s11 4.925 11 11-4.925 11-11 11S1 18.075 1 12ZM12 6.05a1 1 0 0 1 1 1v7.486l1.793-1.793a1 1 0 1 1 1.414 1.414L12 18.364l-4.207-4.207a1 1 0 1 1 1.414-1.414L11 14.536V7.05a1 1 0 0 1 1-1Z"></path></svg>';
+  }
+
+  function artistMarkerAnchor(row, track) {
+    if (!row || !row.querySelectorAll) return null;
+    const artistNames = toArray(track && (track.artistList || track.artists)).map(function asText(artist) {
+      return typeof artist === "string" ? artist : String(artist && artist.name || "");
+    }).filter(Boolean);
+    const wanted = normalize(artistNames[0] || "");
+    const titleText = normalize(track && (track.title || track.name) || "");
+    function matchesArtist(node) {
+      if (!node || !visible(node)) return false;
+      const text = String(node.textContent || "").trim();
+      const normalizedText = normalize(text);
+      if (!text || normalizedText === titleText) return false;
+      if (wanted) {
+        if (!normalizedText.includes(wanted)) return false;
+        if (titleText && normalizedText.includes(titleText)) return false;
+        return true;
+      }
+      return node.closest && node.closest("[data-testid='tracklist-row']") && /artist|subtitle|secondary/i.test(String(node.className || ""));
+    }
+    return Array.prototype.slice.call(row.querySelectorAll("a,span")).find(matchesArtist) ||
+      Array.prototype.slice.call(row.querySelectorAll("div")).find(matchesArtist) ||
+      null;
+  }
+
+  function firstNonMarkerChild(node) {
+    if (!node || !node.childNodes) return null;
+    return Array.prototype.slice.call(node.childNodes).find(function isStableAnchor(child) {
+      return !(child && child.nodeType === 1 && child.matches && child.matches("[data-studify-download-marker]"));
+    }) || null;
+  }
+
+  function artistLineContainer(row, anchor, track) {
+    if (!row || !anchor) return null;
+    const titleText = normalize(track && (track.title || track.name) || "");
+    let node = anchor;
+    let best = anchor;
+    while (node && node.parentElement && node.parentElement !== row) {
+      const parentText = normalize(node.parentElement.textContent || "");
+      if (titleText && parentText.includes(titleText)) break;
+      best = node.parentElement;
+      node = node.parentElement;
+    }
+    return best || anchor;
+  }
+
+  function markerTarget(row, track) {
     if (!row || !row.querySelectorAll) return row;
-    const cells = Array.prototype.slice.call(row.querySelectorAll("[role='gridcell'],[role='cell']"));
-    if (cells.length) return cells[cells.length - 1];
-    return row.querySelector("[data-testid='internal-track-link']") ||
-      row.querySelector("a[href*='track']") ||
-      row.querySelector("[dir='auto']") ||
+    const anchor = artistMarkerAnchor(row, track);
+    const artistLine = artistLineContainer(row, anchor, track);
+    if (artistLine) return artistLine;
+    return row.querySelector("[dir='auto']") ||
       row;
   }
 
-  function markRow(row, track) {
-    if (!row || !track || track.downloadState !== "downloaded") return;
+  function markerPlacement(row, track) {
+    const anchor = artistMarkerAnchor(row, track);
+    if (anchor && anchor.insertBefore) {
+      return { target: anchor, before: firstNonMarkerChild(anchor), hostKind: "artist" };
+    }
+    const fallback = markerTarget(row, track);
+    return { target: fallback, before: firstNonMarkerChild(fallback), hostKind: "" };
+  }
+
+  function removeMarker(row) {
+    if (!row || !row.querySelector) return;
+    const marker = row.querySelector("[data-studify-download-marker]");
+    if (marker && marker.parentNode) marker.parentNode.removeChild(marker);
+  }
+
+  function markRow(row, track, stateName) {
+    const markerState = stateName || track && track.downloadState || "";
+    if (!row || !track || markerState !== "downloaded" && markerState !== "pending") return;
     ensureStyle();
     row.setAttribute("data-studify-scroll-captured", "true");
     row.setAttribute("data-studify-scroll-track-key", track.key || "");
     let marker = row.querySelector("[data-studify-download-marker]");
     if (!marker) {
       marker = document.createElement("span");
-      marker.setAttribute("aria-label", "Downloaded");
-      marker.setAttribute("title", "Downloaded");
       marker.setAttribute("role", "img");
-      markerTarget(row).appendChild(marker);
     }
-    marker.setAttribute("data-studify-download-marker", "downloaded");
-    marker.textContent = "";
+    const needsSvg = marker.getAttribute("data-studify-download-marker") !== markerState || !marker.querySelector("svg");
+    marker.setAttribute("aria-label", markerState === "downloaded" ? "Downloaded" : "Downloading");
+    marker.setAttribute("title", markerState === "downloaded" ? "Downloaded" : "Downloading");
+    marker.setAttribute("data-studify-download-marker", markerState);
+    if (needsSvg) marker.innerHTML = markerSvg();
+    const placement = markerPlacement(row, track);
+    const target = placement && placement.target;
+    if (!target || typeof target.appendChild !== "function") {
+      removeMarker(row);
+      return;
+    }
+    Array.prototype.forEach.call(row.querySelectorAll("[data-studify-download-marker-host]"), function clearHost(host) {
+      host.removeAttribute("data-studify-download-marker-host");
+    });
+    const anchorChild = placement.before || firstNonMarkerChild(target);
+    if (marker.parentNode !== target || marker.nextSibling !== anchorChild) {
+      target.insertBefore(marker, anchorChild || null);
+    }
+    if (placement.hostKind) {
+      target.setAttribute("data-studify-download-marker-host", placement.hostKind);
+    }
+    marker.style.left = "";
+    marker.style.top = "";
   }
 
   function getPlaylistRows() {
@@ -696,7 +800,15 @@
   function applyCachedDownloadedMarkers() {
     getPlaylistRows().forEach(function apply(row, index) {
       const track = readRow(row, index);
-      if (track && track.downloadState === "downloaded") markRow(row, track);
+      if (track && track.downloadState === "downloaded") markRow(row, track, "downloaded");
+      else removeMarker(row);
+    });
+  }
+
+  function applyPendingMarkers() {
+    getPlaylistRows().forEach(function apply(row, index) {
+      const track = readRow(row, index);
+      if (track) markRow(row, track, "pending");
     });
   }
 
@@ -796,7 +908,19 @@
   }
 
   global.addEventListener("studify:playlist-download-requested", function onDownloadRequested(event) {
-    start(event && event.detail || {});
+    const detail = event && event.detail || {};
+    if (detail && detail.captureMode) {
+      start(detail);
+      return;
+    }
+    applyPendingMarkers();
+    scheduleApplyCachedDownloadedMarkers();
+  });
+
+  global.addEventListener("studify:download-cache-updated", function onDownloadCacheUpdated(event) {
+    const detail = event && event.detail || {};
+    if (detail.cache) importDownloadCache(detail.cache);
+    scheduleApplyCachedDownloadedMarkers();
   });
 
   resetDownloadCacheIfRequested();
@@ -815,6 +939,7 @@
     start: start,
     resetDownloadCacheIfRequested: resetDownloadCacheIfRequested,
     installSeedDownloadCacheIfProvided: installSeedDownloadCacheIfProvided,
+    importDownloadCache: importDownloadCache,
     scheduleApplyCachedDownloadedMarkers: scheduleApplyCachedDownloadedMarkers,
     applyCachedDownloadedMarkers: applyCachedDownloadedMarkers,
     getDownloadCache: loadDownloadCache,

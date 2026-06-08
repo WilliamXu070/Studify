@@ -10,6 +10,7 @@ const source = fs.readFileSync(sourcePath, "utf8");
 function loadClient(fixture, mode = "offline", storage = new Map()) {
   const context = {
     window: null,
+    URL,
     Promise,
     __studifyEmbeddedFixture: fixture,
     localStorage: {
@@ -99,7 +100,7 @@ test("backend client materializes Stage 1 library manifests", async () => {
 
   const state = await client.getOfflineState();
 
-  assert.equal(client.version, "1.4.0");
+  assert.equal(client.version, "1.7.0");
   assert.equal(state.mode, "offline");
   assert.equal(state.playlist.name, "Kale wll def like");
   assert.equal(state.playlist.downloadStatus, "partial");
@@ -111,6 +112,76 @@ test("backend client materializes Stage 1 library manifests", async () => {
   assert.equal(state.tracks[0].downloadState, "downloaded");
   assert.equal(state.tracks[1].localDownloadAvailable, false);
   assert.equal(state.tracks[1].downloadState, "unavailable");
+});
+
+test("backend client materializes schema v3 download-handle cache with local artwork and audio URLs", async () => {
+  const storage = new Map();
+  storage.set("studify.playlistDownloadCache.v1", JSON.stringify({
+    schemaVersion: 3,
+    updatedAt: "2026-06-07T21:40:15.750Z",
+    playlists: {
+      "spotify:playlist:0SyuhUlfpZqeSQHFreDBYX": {
+        uri: "spotify:playlist:0SyuhUlfpZqeSQHFreDBYX",
+        id: "0SyuhUlfpZqeSQHFreDBYX",
+        name: "Test",
+        owner: "William",
+        image: {
+          local: "artwork/playlists/0SyuhUlfpZqeSQHFreDBYX.jpg",
+          remote: "https://i.scdn.co/image/playlist",
+          candidates: ["https://i.scdn.co/image/playlist"]
+        },
+        tracks: [
+          {
+            uri: "spotify:track:2MSgFefjK0T7Iwjvr3OKqV",
+            position: 1,
+            dateAdded: "2026-05-27T14:25:31Z",
+            dateAddedTimestamp: 1779891931000
+          }
+        ]
+      }
+    },
+    songs: {
+      "spotify:track:2MSgFefjK0T7Iwjvr3OKqV": {
+        uri: "spotify:track:2MSgFefjK0T7Iwjvr3OKqV",
+        id: "2MSgFefjK0T7Iwjvr3OKqV",
+        name: "Small Song",
+        authors: ["Artist One"],
+        album: "Small Album",
+        image: {
+          local: "artwork/tracks/2MSgFefjK0T7Iwjvr3OKqV.jpg",
+          remote: "https://i.scdn.co/image/track",
+          candidates: ["https://i.scdn.co/image/track"]
+        },
+        music: {
+          local: "audio/2MSgFefjK0T7Iwjvr3OKqV.mp3",
+          status: "audio"
+        },
+        lengthMs: 123000,
+        lengthText: "2:03",
+        playlists: [
+          {
+            uri: "spotify:playlist:0SyuhUlfpZqeSQHFreDBYX",
+            name: "Test",
+            position: 1
+          }
+        ]
+      }
+    }
+  }));
+  const client = loadClient({}, "offline", storage);
+  const state = await client.getPlaylistState({ name: "Test" });
+
+  assert.equal(state.seeded, true);
+  assert.equal(state.playlist.name, "Test");
+  assert.equal(state.playlist.imageUrl, "http://127.0.0.1:43879/media-cache/artwork/playlists/0SyuhUlfpZqeSQHFreDBYX.jpg");
+  assert.equal(state.playlist.availableTrackCount, 1);
+  assert.equal(state.tracks.length, 1);
+  assert.equal(state.tracks[0].title, "Small Song");
+  assert.equal(state.tracks[0].artists, "Artist One");
+  assert.equal(state.tracks[0].imageUrl, "http://127.0.0.1:43879/media-cache/artwork/tracks/2MSgFefjK0T7Iwjvr3OKqV.jpg");
+  assert.equal(state.tracks[0].localDownloadUrl, "http://127.0.0.1:43879/media-cache/audio/2MSgFefjK0T7Iwjvr3OKqV.mp3");
+  assert.equal(state.tracks[0].localDownloadAvailable, true);
+  assert.equal(state.tracks[0].downloadState, "downloaded");
 });
 
 test("backend client materializes new download cache playlists by oldest date added first", async () => {

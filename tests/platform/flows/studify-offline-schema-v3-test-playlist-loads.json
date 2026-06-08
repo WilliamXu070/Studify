@@ -1,0 +1,65 @@
+{
+  "id": "studify-offline-schema-v3-test-playlist-loads",
+  "description": "Import the current download-handle schema v3 cache, open the Test playlist offline, and verify all three rows render with local artwork, audio availability, and downloaded icons.",
+  "metadata": {
+    "component": "StudifyOfflineSchemaV3CacheViewer",
+    "runtimeMode": "offline",
+    "testType": "offline-schema-v3-cache-render"
+  },
+  "actions": [
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "import schema v3 cache from local media server",
+      "type": "capture",
+      "expression": "(() => { const client = window.__studifyBackendClient; if (!client || typeof client.fetchAndImportCache !== 'function') return { success: false, reason: 'missing-backend-client' }; return client.fetchAndImportCache().then((result) => Object.assign({ success: true }, result)).catch((error) => ({ success: false, error: String(error && error.message || error) })); })()"
+    },
+    {
+      "name": "downloaded cache contains Test audio",
+      "assert": "studifyDownloadedAudioCacheContainsPlaylist",
+      "playlist": "test",
+      "minAudio": 3,
+      "timeoutMs": 5000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open cached Test playlist offline",
+      "action": "openPlaylist",
+      "playlist": "test",
+      "forceClick": true
+    },
+    {
+      "name": "Test playlist renders from schema v3 cache",
+      "assert": "studifyOfflineSchemaV3TestPlaylistLoaded",
+      "playlist": "test",
+      "trackCount": 3,
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "click first downloaded offline song",
+      "action": "studifyClickFirstPlayableOfflineRow"
+    },
+    {
+      "name": "downloaded Test song plays through Studify local audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "type": "snapshot",
+      "name": "offline-schema-v3-test-playlist"
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-schema-v3-test-playlist"
+    }
+  ],
+  "expected": {
+    "outcome": "The new cache schema renders exactly the Test playlist offline with three playable downloaded songs and local media-cache artwork."
+  }
+}

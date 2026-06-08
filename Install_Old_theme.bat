@@ -10,5 +10,13 @@ set tls=[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]:
 %SYSTEMROOT%\System32\WindowsPowerShell\v1.0\powershell.exe ^
 -Command %tls% $p='%param%'; """ & { $(try { iwr -useb %url% } catch { $p+= ' -m'; iwr -useb %url2% })} $p """" | iex
 
+echo.
+echo Installing Studify tools (ffmpeg + deno)...
+%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Install-StudifyTools.ps1"
+if errorlevel 1 (
+  echo WARNING: Studify tools install failed. Offline downloads will be unavailable.
+  echo          Run scripts\Install-StudifyTools.ps1 manually to retry.
+)
+
 pause
 exit /b

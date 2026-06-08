@@ -1,0 +1,291 @@
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+const { URL } = require("url");
+
+const auth = require("./src/auth");
+const spotify = require("./src/spotify");
+const studifyCache = require("./src/studify-cache");
+const spotdl = require("./src/spotdl");
+
+const PORT = Number(process.env.DOWNLOAD_HANDLE_PORT || process.env.PORT || 8000);
+const HOST = process.env.DOWNLOAD_HANDLE_HOST || "::1";
+const EXPORTS_DIR = path.join(__dirname, "exports");
+const REPO_ROOT = path.resolve(__dirname, "..");
+const CACHE_ROOT = path.resolve(
+  process.env.STUDIFY_DOWNLOAD_CACHE_ROOT ||
+  path.join(REPO_ROOT, "labs", "spotx-lab", "workspace", "default", "studify-download-cache")
+);
+
+function sendJson(res, status, payload) {
+  const body = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": body.length,
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
+  });
+  res.end(body);
+}
+
+function sendHtml(res, status, html) {
+  const body = Buffer.from(String(html || ""), "utf8");
+  res.writeHead(status, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": body.length,
+    "Cache-Control": "no-store"
+  });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 1024 * 1024) {
+        reject(new Error("Request body is too large."));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function authStartUrl() {
+  const bracketed = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
+  return `http://${bracketed}:${PORT}/auth/start`;
+}
+
+async function startAuthFlow(openBrowser = true) {
+  const authorizeUrl = auth.createAuthUrl(PORT, HOST);
+  if (openBrowser) {
+    await auth.openDefaultBrowser(authorizeUrl);
+  }
+  return {
+    authUrl: authorizeUrl,
+    openedBrowser: Boolean(openBrowser)
+  };
+}
+
+async function handleAuthStart(req, res, parsedUrl) {
+  const openBrowser = parsedUrl.searchParams.get("open") !== "0";
+  const authFlow = await startAuthFlow(openBrowser);
+  sendJson(res, 200, {
+    ok: true,
+    status: "needs_auth",
+    authUrl: authFlow.authUrl,
+    openedBrowser: authFlow.openedBrowser,
+    clientId: auth.CLIENT_ID
+  });
+}
+
+async function handleCallback(req, res, parsedUrl) {
+  const error = parsedUrl.searchParams.get("error") || "";
+  const code = parsedUrl.searchParams.get("code") || "";
+  const state = parsedUrl.searchParams.get("state") || "";
+  if (error) {
+    sendHtml(res, 400, `<h3>download-handle OAuth failed</h3><p>${error}</p>`);
+    return;
+  }
+  if (!code || !state) {
+    sendHtml(res, 400, "<h3>download-handle OAuth failed</h3><p>Missing code or state.</p>");
+    return;
+  }
+  try {
+    await auth.exchangeCode({ code, state });
+    sendHtml(res, 200, "<h3>download-handle OAuth complete</h3><p>You can close this tab and retry the playlist download.</p>");
+  } catch (err) {
+    sendHtml(res, 500, `<h3>download-handle OAuth failed</h3><p>${String(err.message || err)}</p>`);
+  }
+}
+
+async function handleDownload(req, res) {
+  let payload = {};
+  try {
+    const raw = await readBody(req);
+    payload = raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    sendJson(res, 400, { ok: false, status: "failed", error: String(err.message || err) });
+    return;
+  }
+  const playlistName = String(payload.playlistName || "").trim();
+  const limit = Math.max(0, Math.min(500, Number(payload.limit || 0) || 0));
+  const skipAudio = Boolean(payload.skipAudio);
+  const dryRunAudio = Boolean(payload.dryRunAudio);
+  if (!playlistName) {
+    sendJson(res, 400, { ok: false, status: "failed", error: "POST /download requires playlistName." });
+    return;
+  }
+  let token = "";
+  try {
+    token = await auth.getAccessToken();
+  } catch (err) {
+    const authFlow = await startAuthFlow(true);
+    sendJson(res, 200, {
+      ok: false,
+      status: "needs_auth",
+      authUrl: authFlow.authUrl,
+      openedBrowser: authFlow.openedBrowser,
+      authStartUrl: authStartUrl(),
+      error: String(err.message || err),
+      retry: { method: "POST", url: "/download", body: { playlistName, limit } }
+    });
+    return;
+  }
+  if (!token) {
+    const authFlow = await startAuthFlow(true);
+    sendJson(res, 200, {
+      ok: false,
+      status: "needs_auth",
+      authUrl: authFlow.authUrl,
+      openedBrowser: authFlow.openedBrowser,
+      authStartUrl: authStartUrl(),
+      error: "Exportify OAuth token is missing or expired.",
+      retry: { method: "POST", url: "/download", body: { playlistName, limit } }
+    });
+    return;
+  }
+  try {
+    const data = await spotify.getExportData(token, playlistName, limit);
+    const result = await studifyCache.writeStudifyCache({
+      playlist: data.playlist,
+      items: data.items,
+      cacheRoot: CACHE_ROOT
+    });
+    let audioResult = {
+      ok: true,
+      mode: "disabled",
+      trackCount: result.trackCount,
+      alreadyDownloadedCount: 0,
+      requestedDownloadCount: 0,
+      audioCount: 0,
+      missingAfterDownload: [],
+      commands: [],
+      commandResults: []
+    };
+    if (!skipAudio) {
+      audioResult = await spotdl.runSpotdlForCache({
+        cachePath: result.cachePath,
+        cacheRoot: result.cacheRoot,
+        playlistKey: result.playlistKey,
+        dryRun: dryRunAudio
+      });
+    }
+    sendJson(res, 200, {
+      ok: true,
+      status: audioResult.ok ? "completed" : "audio_incomplete",
+      playlistName: result.playlistName,
+      trackCount: result.trackCount,
+      songCount: result.songCount,
+      artworkDownloadedCount: result.artworkDownloadedCount,
+      artworkFailureCount: result.artworkFailures.length,
+      artworkFailures: result.artworkFailures,
+      playlistKey: result.playlistKey,
+      cachePath: result.cachePath,
+      cacheRoot: result.cacheRoot,
+      schemaVersion: 3,
+      audioStatus: audioResult.audioCount > 0 ? "audio" : "metadata-only",
+      spotdlMode: audioResult.mode,
+      alreadyDownloadedCount: audioResult.alreadyDownloadedCount,
+      requestedDownloadCount: audioResult.requestedDownloadCount,
+      audioCount: audioResult.audioCount,
+      missingAfterDownload: audioResult.missingAfterDownload,
+      spotdlCommands: audioResult.commands,
+      spotdlCommandResults: audioResult.commandResults,
+      spotdlStdoutLog: audioResult.stdoutLog || "",
+      spotdlStderrLog: audioResult.stderrLog || "",
+      spotdlBin: audioResult.spotdlBin || "",
+      toolsDir: audioResult.toolsDir || "",
+      message: skipAudio
+        ? "Studify schema v3 JSON cache written; audio download skipped by request."
+        : "Studify schema v3 JSON cache written and SpotDL audio stage completed or reported missing tracks."
+    });
+  } catch (err) {
+    sendJson(res, 500, {
+      ok: false,
+      status: "failed",
+      playlistName,
+      error: String(err.message || err)
+    });
+  }
+}
+
+function handleExportFile(req, res, parsedUrl) {
+  const rawName = decodeURIComponent(parsedUrl.pathname.replace(/^\/exports\//, ""));
+  const candidate = path.resolve(EXPORTS_DIR, rawName);
+  if (!candidate.startsWith(path.resolve(EXPORTS_DIR) + path.sep)) {
+    sendJson(res, 403, { ok: false, error: "Invalid export path." });
+    return;
+  }
+  if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) {
+    sendJson(res, 404, { ok: false, error: "Export file not found." });
+    return;
+  }
+  const body = fs.readFileSync(candidate);
+  res.writeHead(200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Length": body.length,
+    "Cache-Control": "no-store",
+    "Content-Disposition": `attachment; filename="${path.basename(candidate).replace(/"/g, "")}"`
+  });
+  res.end(body);
+}
+
+async function route(req, res) {
+  const parsedUrl = new URL(req.url, authStartUrl());
+  if (req.method === "OPTIONS") {
+    sendJson(res, 204, {});
+    return;
+  }
+  if (req.method === "GET" && parsedUrl.pathname === "/health") {
+    sendJson(res, 200, { ok: true, status: "ok", auth: auth.authStatus() });
+    return;
+  }
+  if (req.method === "GET" && parsedUrl.pathname === "/auth/status") {
+    sendJson(res, 200, { ok: true, ...auth.authStatus(), authUrl: authStartUrl() });
+    return;
+  }
+  if (req.method === "GET" && parsedUrl.pathname === "/auth/start") {
+    await handleAuthStart(req, res, parsedUrl);
+    return;
+  }
+  if (
+    req.method === "GET" &&
+    (parsedUrl.pathname === "/" || parsedUrl.pathname === "/callback") &&
+    (parsedUrl.searchParams.has("code") || parsedUrl.searchParams.has("error"))
+  ) {
+    await handleCallback(req, res, parsedUrl);
+    return;
+  }
+  if (req.method === "POST" && parsedUrl.pathname === "/download") {
+    await handleDownload(req, res);
+    return;
+  }
+  if (req.method === "GET" && parsedUrl.pathname.startsWith("/exports/")) {
+    handleExportFile(req, res, parsedUrl);
+    return;
+  }
+  sendJson(res, 404, { ok: false, error: "Not found." });
+}
+
+const server = http.createServer((req, res) => {
+  route(req, res).catch((err) => {
+    sendJson(res, 500, { ok: false, status: "failed", error: String(err.message || err) });
+  });
+});
+
+server.listen(PORT, HOST, () => {
+  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+  const bracketed = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
+  console.log(`download-handle listening at http://${bracketed}:${PORT}`);
+  console.log(`auth start: http://${bracketed}:${PORT}/auth/start`);
+  console.log(`exports: ${EXPORTS_DIR}`);
+  console.log(`studify cache: ${CACHE_ROOT}`);
+});

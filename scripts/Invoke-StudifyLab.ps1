@@ -44,6 +44,7 @@ $probeScript = Join-Path $PSScriptRoot 'Get-SpotXLabUiStateProbe.ps1'
 $captureScript = Join-Path $PSScriptRoot 'Capture-SpotXLabWindow.ps1'
 $mediaServerScript = Join-Path $PSScriptRoot 'Start-StudifyLocalMediaServer.ps1'
 $localDownloadsPath = 'C:\Users\William\Desktop\Spotify'
+$studifyDownloadCacheRoot = Join-Path $workspaceProfile 'studify-download-cache'
 $localMediaPort = 43879
 $timingLog = [ordered]@{}
 $runStartTime = (Get-Date)
@@ -376,6 +377,9 @@ function Start-LocalMediaServer {
     if (-not (Test-Path -LiteralPath $localDownloadsPath -PathType Container)) {
         throw "Local downloads folder not found: $localDownloadsPath"
     }
+    if (-not (Test-Path -LiteralPath $studifyDownloadCacheRoot -PathType Container)) {
+        New-Item -ItemType Directory -Path $studifyDownloadCacheRoot -Force | Out-Null
+    }
 
     $stdout = Join-Path $RunDir 'media-server.stdout.log'
     $stderr = Join-Path $RunDir 'media-server.stderr.log'
@@ -384,7 +388,9 @@ function Start-LocalMediaServer {
         '-ExecutionPolicy', 'Bypass',
         '-File', $mediaServerScript,
         '-RootPath', $localDownloadsPath,
-        '-Port', [string]$localMediaPort
+        '-Port', [string]$localMediaPort,
+        '-CacheRootPath', $studifyDownloadCacheRoot,
+        '-RepoRootPath', $repoRoot
     )
     Save-Text -Path (Join-Path $RunDir 'media-server.command.txt') -Text "powershell.exe $args"
     $proc = Start-Process -FilePath (Get-PowerShellExe) -ArgumentList $args -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr

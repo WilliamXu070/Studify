@@ -38,7 +38,9 @@ from .validator import validate_csv
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Export Spotify playlist tracks as CSV.")
+    parser = argparse.ArgumentParser(
+        description="Export Spotify playlist tracks as CSV."
+    )
     parser.add_argument(
         "--client-id",
         default=None,
@@ -66,7 +68,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Playlist name, URI, URL, or ID",
         required=False,
     )
-    parser.add_argument("--out", default=None, help="Output CSV path. Required for export.")
+    parser.add_argument(
+        "--out", default=None, help="Output CSV path. Required for export."
+    )
     parser.add_argument(
         "--cache-root",
         default=None,
@@ -114,13 +118,25 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Do not open browser if token is missing/expired; fail fast instead.",
     )
-    parser.add_argument("--query", default=None, help="Search playlist by name if --playlist not exact.")
+    parser.add_argument(
+        "--tools-dir",
+        default=None,
+        help="Path to the vendored Studify tools directory (containing ffmpeg.exe and deno.exe). "
+        "If omitted, defaults to <cwd>/scripts/tools. StudifyLocalMediaServer passes this "
+        "explicitly so the spotdl subprocess can locate ffmpeg and deno without a system install.",
+    )
+    parser.add_argument(
+        "--query", default=None, help="Search playlist by name if --playlist not exact."
+    )
     return parser
 
 
 def _resolve_playlist_reference(session, playlist: str | None, query: str | None):
     if playlist:
-        if playlist.startswith("spotify:playlist:") or "open.spotify.com/playlist/" in playlist:
+        if (
+            playlist.startswith("spotify:playlist:")
+            or "open.spotify.com/playlist/" in playlist
+        ):
             return resolve_playlist(session, playlist)
         if re.fullmatch(r"[A-Za-z0-9]{22}", playlist) is not None:
             try:
@@ -138,7 +154,9 @@ def _resolve_playlist_reference(session, playlist: str | None, query: str | None
             return candidates[0]
         raise RuntimeError(f"No playlist matched query {query!r}")
 
-    raise ValueError("Either --playlist or --query is required unless --validate is set.")
+    raise ValueError(
+        "Either --playlist or --query is required unless --validate is set."
+    )
 
 
 def _playlist_url(playlist) -> str:
@@ -149,10 +167,14 @@ def _playlist_url(playlist) -> str:
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
-def _mark_unmatched_requested_audio(cache: dict, requested_urls: list[str], audio_dir: Path) -> None:
+def _mark_unmatched_requested_audio(
+    cache: dict, requested_urls: list[str], audio_dir: Path
+) -> None:
     requested_ids = {
         match.group(1)
         for url in requested_urls
@@ -179,11 +201,17 @@ def _write_run_artifacts(
     limit: int | None,
 ) -> None:
     playlist_data = (cache.get("playlists") or {}).get(p_key) or {}
-    track_keys = playlist_data.get("trackKeys") if isinstance(playlist_data.get("trackKeys"), list) else []
+    track_keys = (
+        playlist_data.get("trackKeys")
+        if isinstance(playlist_data.get("trackKeys"), list)
+        else []
+    )
     downloads = cache.get("downloads") or {}
     playlist_audio = [
-        key for key in track_keys
-        if isinstance(downloads.get(key), dict) and downloads[key].get("status") == "audio"
+        key
+        for key in track_keys
+        if isinstance(downloads.get(key), dict)
+        and downloads[key].get("status") == "audio"
     ]
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     manifest = {
@@ -206,7 +234,9 @@ def _write_run_artifacts(
         "spotdl": {
             "mode": run_result.mode if run_result else "none",
             "command": run_result.command if run_result else [],
-            "songsFile": str(run_result.songs_file.resolve()) if run_result and run_result.songs_file else "",
+            "songsFile": str(run_result.songs_file.resolve())
+            if run_result and run_result.songs_file
+            else "",
             "returncode": run_result.returncode if run_result else 0,
             "requestedCount": len(run_result.requested_urls) if run_result else 0,
             "stdout": str(run_result.stdout_path.resolve()) if run_result else "",
@@ -263,8 +293,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.download_audio and not args.cache_root:
         raise SystemExit("--download-audio requires --cache-root.")
 
-    client_id = resolve_client_id(args.client_id)
     token = resolve_access_token(args.token)
+    client_id = (
+        resolve_client_id(args.client_id) if not token else (args.client_id or "")
+    )
     cache_path = resolve_cache_path(args.cache)
     redirect_uri = args.redirect_uri
 
@@ -278,13 +310,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     session = create_session(access_token)
     playlist = _resolve_playlist_reference(session, args.playlist, args.query)
-    tracks = get_playlist_tracks(session, playlist.id, page_size=100, max_items=args.limit)
+    tracks = get_playlist_tracks(
+        session, playlist.id, page_size=100, max_items=args.limit
+    )
 
     cache_root = Path(args.cache_root).expanduser() if args.cache_root else None
     cache_dirs = ensure_cache_dirs(cache_root) if cache_root else None
-    out_path = Path(args.out).expanduser() if args.out else cache_dirs["root"] / "studify-cache.json"
+    out_path = (
+        Path(args.out).expanduser()
+        if args.out
+        else cache_dirs["root"] / "studify-cache.json"
+    )
     if args.format == "studify-json":
-        artwork_dir = Path(args.artwork_dir).expanduser() if args.artwork_dir else (cache_dirs["artwork"] if cache_dirs else out_path.parent / "artwork")
+        artwork_dir = (
+            Path(args.artwork_dir).expanduser()
+            if args.artwork_dir
+            else (cache_dirs["artwork"] if cache_dirs else out_path.parent / "artwork")
+        )
         incoming_cache = build_studify_cache(
             playlist,
             tracks,
@@ -301,8 +343,17 @@ def main(argv: list[str] | None = None) -> int:
             cache = update_download_records_from_audio(cache, cache_dirs["audio"])
         if args.download_audio and cache_dirs:
             missing_before = missing_audio_urls(cache, p_key, cache_dirs["audio"])
-            playlist_tracks = ((cache.get("playlists") or {}).get(p_key) or {}).get("trackKeys") or []
-            use_playlist_command = args.limit is None and len(missing_before) == len(playlist_tracks) and len(missing_before) > 0
+            playlist_tracks = ((cache.get("playlists") or {}).get(p_key) or {}).get(
+                "trackKeys"
+            ) or []
+            use_playlist_command = (
+                args.limit is None
+                and len(missing_before) == len(playlist_tracks)
+                and len(missing_before) > 0
+            )
+            tools_dir_path = (
+                Path(args.tools_dir).expanduser() if args.tools_dir else None
+            )
             if use_playlist_command:
                 run_result = run_spotdl_for_playlist(
                     playlist_url=_playlist_url(playlist),
@@ -310,6 +361,7 @@ def main(argv: list[str] | None = None) -> int:
                     spotdl_home=cache_dirs["spotdl_home"],
                     logs_dir=cache_dirs["logs"],
                     dry_run=args.spotdl_dry_run,
+                    tools_dir=tools_dir_path,
                 )
             else:
                 run_result = run_spotdl_for_song_list(
@@ -319,9 +371,12 @@ def main(argv: list[str] | None = None) -> int:
                     spotdl_home=cache_dirs["spotdl_home"],
                     logs_dir=cache_dirs["logs"],
                     dry_run=args.spotdl_dry_run,
+                    tools_dir=tools_dir_path,
                 )
             cache = update_download_records_from_audio(cache, cache_dirs["audio"])
-            _mark_unmatched_requested_audio(cache, run_result.requested_urls, cache_dirs["audio"])
+            _mark_unmatched_requested_audio(
+                cache, run_result.requested_urls, cache_dirs["audio"]
+            )
         write_studify_cache(cache, out_path)
         if cache_dirs:
             _write_run_artifacts(
@@ -334,8 +389,12 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
             )
         if run_result and run_result.returncode != 0:
-            raise SystemExit(f"spotDL failed with exit code {run_result.returncode}; see {run_result.stderr_path}")
-        print(f"Exported {len(tracks)} tracks -> {out_path} (Studify JSON schemaVersion 2)")
+            raise SystemExit(
+                f"spotDL failed with exit code {run_result.returncode}; see {run_result.stderr_path}"
+            )
+        print(
+            f"Exported {len(tracks)} tracks -> {out_path} (Studify JSON schemaVersion 2)"
+        )
         return 0
 
     rows = [normalize_track(item) for item in tracks]

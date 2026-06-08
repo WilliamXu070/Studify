@@ -1,6 +1,6 @@
 {
   "id": "online-download-then-offline-playlist-view",
-  "description": "Start online, capture a playlist through the Studify download button, switch offline, click that playlist, and verify cached songs render in date-added order with offline-owned download icons.",
+  "description": "Start online, download the test playlist through the Studify backend, switch offline, open the test playlist, and verify a downloaded song renders and plays through Studify local audio.",
   "metadata": {
     "component": "StudifyOfflinePlaylistCacheViewer",
     "runtimeMode": "online",
@@ -20,10 +20,17 @@
       "intervalMs": 100
     },
     {
-      "name": "open Kale playlist online",
+      "name": "open test playlist online",
       "action": "openPlaylist",
-      "playlist": "Kale wll def like",
+      "playlist": "test",
       "forceClick": true
+    },
+    {
+      "name": "test playlist title is visible",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "test",
+      "timeoutMs": 15000,
+      "intervalMs": 250
     },
     {
       "name": "playlist page is loaded",
@@ -36,11 +43,20 @@
       "action": "triggerDownload"
     },
     {
-      "name": "scroll capture completed",
-      "assert": "studifyPlaylistScrollCaptureCompleted",
-      "minRows": 5,
-      "timeoutMs": 17000,
-      "intervalMs": 250
+      "name": "backend download completed and imported cache",
+      "assert": "studifyBackendDownloadCompleted",
+      "playlist": "test",
+      "minAudio": 1,
+      "timeoutMs": 900000,
+      "intervalMs": 2000
+    },
+    {
+      "name": "downloaded cache contains test playlist audio",
+      "assert": "studifyDownloadedAudioCacheContainsPlaylist",
+      "playlist": "test",
+      "minAudio": 1,
+      "timeoutMs": 1000,
+      "intervalMs": 100
     },
     {
       "name": "click toggle to offline",
@@ -53,22 +69,15 @@
       "intervalMs": 100
     },
     {
-      "name": "click cached Kale playlist",
+      "name": "click cached test playlist",
       "action": "openPlaylist",
-      "playlist": "Kale wll def like",
+      "playlist": "test",
       "forceClick": true
     },
     {
       "name": "cached playlist renders in offline viewer",
       "assert": "studifyOfflineSeededPlaylistIntegrated",
-      "playlist": "Kale wll def like",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "offline rows preserve date-added playlist order",
-      "assert": "studifyOfflinePlaylistCapturedOrder",
-      "firstTrack": "summer depression",
+      "playlist": "test",
       "timeoutMs": 1000,
       "intervalMs": 100
     },
@@ -80,10 +89,14 @@
       "intervalMs": 100
     },
     {
-      "name": "offline playlist header comes from cached online metadata",
-      "assert": "studifyOfflinePlaylistHeaderCached",
-      "timeoutMs": 1000,
-      "intervalMs": 100
+      "name": "click first downloaded offline song",
+      "action": "studifyClickFirstPlayableOfflineRow"
+    },
+    {
+      "name": "downloaded test song plays through Studify local audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
+      "timeoutMs": 15000,
+      "intervalMs": 250
     },
     {
       "type": "screenshot",
@@ -91,6 +104,6 @@
     }
   ],
   "expected": {
-    "outcome": "The offline playlist viewer renders the playlist captured by the online download intercept in date-added order and uses offline-owned downloaded icons."
+    "outcome": "The test playlist download creates local cache/audio, the playlist appears offline, and its first playable song starts Studify local playback."
   }
 }

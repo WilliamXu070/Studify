@@ -255,7 +255,7 @@ test('playlist scroll capture stores rows and adds permanent downloaded markers'
     }
   }, { maxSteps: 2, delayMs: 1, maxElapsedMs: 100 });
 
-  assert.equal(context.__studifyPlaylistScrollCapture.version, '1.4.1');
+  assert.equal(context.__studifyPlaylistScrollCapture.version, '1.6.0');
   assert.equal(snapshot.source, 'spotify-dom-scroll');
   assert.equal(snapshot.playlist.name, 'Kale wll def like');
   assert.equal(snapshot.playlist.capturedFrom, 'playlist-header-dom');
@@ -276,6 +276,125 @@ test('playlist scroll capture stores rows and adds permanent downloaded markers'
   assert.deepEqual(persisted.playlists['spotify:playlist:kale'].trackRefs.map((ref) => ref.songKey), ['spotify:track:one', 'spotify:track:two']);
   assert.equal(persisted.playlists['spotify:playlist:kale'].capturedFrom, 'playlist-header-dom');
   assert.equal(typeof listeners['studify:playlist-download-requested'], 'function');
+});
+
+test('playlist scroll capture appends downloaded marker to row wrapper outside artist container', async () => {
+  const row = element('div', { text: '1\nSummer Depression\nFrédéric Chopin, Mikhail Pletnev\nPiano Works\n4:26' });
+  const titleCell = element('div', { attrs: { role: 'gridcell' }, text: 'Summer Depression' });
+  const artistCell = element('div', { attrs: { role: 'gridcell' }, text: 'Frédéric Chopin, Mikhail Pletnev' });
+  const artistWrapper = element('div', { text: 'Frédéric Chopin, Mikhail Pletnev' });
+  artistWrapper.appendChild(element('a', { attrs: { href: '/track/one' }, text: 'Frédéric Chopin, Mikhail Pletnev' }));
+  artistCell.appendChild(artistWrapper);
+  row.appendChild(titleCell);
+  row.appendChild(artistCell);
+
+  row.querySelectorAll = function querySelectorAll(selector) {
+    const descendants = [];
+    const collect = (child) => {
+      descendants.push(child);
+      if (child.children) child.children.forEach(collect);
+    };
+    this.children.forEach(collect);
+    if (selector.includes("[role='gridcell']") || selector.includes("[role='cell']")) {
+      return descendants.filter((child) => child.getAttribute && (child.getAttribute('role') === 'gridcell' || child.getAttribute('role') === 'cell'));
+    }
+    if (selector.includes("a[href*='track']")) {
+      return descendants.filter((child) => child.tagName === 'A');
+    }
+    if (selector.includes('[data-studify-download-marker]')) {
+      return descendants.filter((child) => child.getAttribute && child.getAttribute('data-studify-download-marker'));
+    }
+    return [];
+  };
+  row.querySelector = function querySelector(selector) {
+    return this.querySelectorAll(selector)[0] || null;
+  };
+
+  const main = element('main', { scrollHeight: 300, clientHeight: 300 });
+  main.querySelectorAll = (selector) => {
+    if (selector.includes("[data-testid='tracklist-row']") || selector.includes("[role='row']")) return [row];
+    return [];
+  };
+
+  const listeners = {};
+  const storage = new Map();
+  const context = {
+    window: null,
+    document: {
+      body: element('body', { text: 'Playlist Test 1 item 4 min' }),
+      documentElement: main,
+      scrollingElement: main,
+      createElement: element,
+      getElementById() {
+        return null;
+      },
+      querySelector(selector) {
+        if (selector === 'main') return main;
+        if (selector === 'h1') return element('h1', { text: 'Playlist Test' });
+        return null;
+      },
+      querySelectorAll(selector) {
+        if (selector === '*') return [];
+        return main.querySelectorAll(selector);
+      },
+      head: {
+        appendChild() {}
+      }
+    },
+    Event: class Event {
+      constructor(type) {
+        this.type = type;
+      }
+    },
+    addEventListener(type, callback) {
+      listeners[type] = callback;
+    },
+    setTimeout(callback) {
+      callback();
+      return 1;
+    },
+    getComputedStyle() {
+      return { display: 'block', visibility: 'visible', opacity: '1', backgroundImage: '' };
+    },
+    localStorage: {
+      getItem(key) {
+        return storage.get(key) || null;
+      },
+      setItem(key, value) {
+        storage.set(key, value);
+      }
+    },
+    __studifyEmbeddedFixture: {
+      library: {
+        schemaVersion: 1,
+        downloads: {
+          'spotify:track:one': {
+            available: true,
+            localMediaUrl: 'http://127.0.0.1/media/one.mp3'
+          }
+        }
+      }
+    },
+    location: {
+      href: 'https://xpui.app.spotify.com/index.html'
+    }
+  };
+  context.window = context;
+
+  vm.createContext(context);
+  new vm.Script(source, { filename: sourcePath }).runInContext(context);
+
+  await context.__studifyPlaylistScrollCapture.start({
+    playlist: {
+      name: 'Playlist Test',
+      uri: 'spotify:playlist:test'
+    }
+  }, { maxSteps: 1, delayMs: 1, maxElapsedMs: 100 });
+
+  const marker = artistCell.querySelector('[data-studify-download-marker]');
+  assert.ok(marker);
+  assert.equal(marker.parentElement, artistCell);
+  assert.equal(artistWrapper.querySelector('[data-studify-download-marker]'), null);
 });
 
 test('playlist scroll capture reapplies downloaded markers after rows are recreated', async () => {

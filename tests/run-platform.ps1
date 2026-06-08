@@ -33,18 +33,47 @@ New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 function Test-StudifyMediaServer {
     try {
         $response = Invoke-WebRequest -Uri 'http://127.0.0.1:43879/health' -UseBasicParsing -TimeoutSec 1
-        return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+        if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
+            return $false
+        }
+        try {
+            Invoke-WebRequest -Uri 'http://127.0.0.1:43879/studify/download-job?id=__probe__' -UseBasicParsing -TimeoutSec 1 -ErrorAction Stop | Out-Null
+            return $true
+        }
+        catch {
+            $statusCode = $_.Exception.Response.StatusCode.value__
+            $body = ''
+            if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
+                $body = [string]$_.ErrorDetails.Message
+            }
+            return $statusCode -eq 404 -and $body -like '*Unknown download job*'
+        }
     }
     catch {
         return $false
     }
 }
 
+function Stop-StaleStudifyMediaServer {
+    $listeners = @(netstat -ano | Select-String -Pattern ':43879\s+.*LISTENING\s+(\d+)')
+    foreach ($listener in $listeners) {
+        $match = [regex]::Match([string]$listener, 'LISTENING\s+(\d+)')
+        if ($match.Success) {
+            Stop-Process -Id ([int]$match.Groups[1].Value) -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $mediaServerProcess = $null
 if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
+    Stop-StaleStudifyMediaServer
     $mediaRoot = 'C:\Users\William\Desktop\Spotify'
+    $mediaCacheRoot = Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\studify-download-cache"
     $mediaServerScript = Join-Path $repoRoot 'scripts\Start-StudifyLocalMediaServer.ps1'
     if ((Test-Path -LiteralPath $mediaRoot -PathType Container) -and (Test-Path -LiteralPath $mediaServerScript -PathType Leaf)) {
+        if (-not (Test-Path -LiteralPath $mediaCacheRoot -PathType Container)) {
+            New-Item -ItemType Directory -Path $mediaCacheRoot -Force | Out-Null
+        }
         $mediaStdout = Join-Path $artifactsDir 'media-server.stdout.log'
         $mediaStderr = Join-Path $artifactsDir 'media-server.stderr.log'
         $mediaServerProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
@@ -52,7 +81,9 @@ if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
             '-ExecutionPolicy', 'Bypass',
             '-File', $mediaServerScript,
             '-RootPath', $mediaRoot,
-            '-Port', '43879'
+            '-Port', '43879',
+            '-CacheRootPath', $mediaCacheRoot,
+            '-RepoRootPath', $repoRoot
         ) -WindowStyle Hidden -PassThru -RedirectStandardOutput $mediaStdout -RedirectStandardError $mediaStderr
         Start-Sleep -Milliseconds 500
     }

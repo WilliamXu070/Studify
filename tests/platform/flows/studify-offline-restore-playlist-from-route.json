@@ -1,0 +1,86 @@
+{
+  "id": "studify-offline-restore-playlist-from-route",
+  "description": "Hydrate the local download cache with Kale, open Kale online on its /playlist/<id> URL, then toggle Studify offline. The offline shell must restore Kale from the route key instead of dropping the user on the offline home page.",
+  "metadata": {
+    "component": "StudifyOfflineEntryRouteRecovery",
+    "runtimeMode": "online",
+    "testType": "ui-route-recovery"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "capture",
+      "name": "hydrateSeededDownloadCache",
+      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, localMediaCount: Array.isArray(seed.localMediaIndex) ? seed.localMediaIndex.length : 0, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
+    },
+    {
+      "name": "download cache contains Kale",
+      "assert": "studifyDownloadCacheHasPlaylists",
+      "playlists": [
+        "Kale wll def like"
+      ],
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open downloaded Kale playlist online",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like",
+      "forceClick": true
+    },
+    {
+      "name": "online playlist title is visible",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "online playlist page is loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "click toggle to offline while on playlist URL",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "offline shell restored the playlist from route, not home",
+      "assert": "studifyOfflineSeededPlaylistIntegrated",
+      "playlist": "Kale wll def like",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "offline seeded playlist uses Spotify-shaped header and controls",
+      "assert": "studifyOfflinePlaylistSpotifyShaped",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "type": "screenshot",
+      "name": "studify-offline-restore-playlist-from-route"
+    }
+  ],
+  "expected": {
+    "outcome": "Toggling Studify offline while sitting on a downloaded Spotify playlist URL must restore the playlist view in the offline shell, not fall back to the offline home page."
+  }
+}

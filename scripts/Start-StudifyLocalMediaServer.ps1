@@ -1,6 +1,8 @@
 param(
     [string]$RootPath = 'C:\Users\William\Desktop\Spotify',
-    [int]$Port = 43879
+    [int]$Port = 43879,
+    [string]$CacheRootPath = '',
+    [string]$RepoRootPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -229,9 +231,19 @@ if (-not (Test-Path -LiteralPath $RootPath -PathType Container)) {
     throw "Media root not found: $RootPath"
 }
 
+if (-not $RepoRootPath) {
+    $RepoRootPath = Split-Path -Parent $PSScriptRoot
+}
+if (-not $CacheRootPath) {
+    $CacheRootPath = Join-Path $RepoRootPath 'labs\spotx-lab\workspace\default\studify-download-cache'
+}
+if (-not (Test-Path -LiteralPath $CacheRootPath -PathType Container)) {
+    New-Item -ItemType Directory -Path $CacheRootPath -Force | Out-Null
+}
+
 $pythonServer = Join-Path $PSScriptRoot 'StudifyLocalMediaServer.py'
 if (Test-Path -LiteralPath $pythonServer -PathType Leaf) {
-    & python $pythonServer --root $RootPath --port $Port
+    & python $pythonServer --root $RootPath --port $Port --cache-root $CacheRootPath --repo-root $RepoRootPath
     exit $LASTEXITCODE
 }
 

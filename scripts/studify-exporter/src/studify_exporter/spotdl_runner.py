@@ -47,8 +47,14 @@ def playlist_track_keys(cache: dict, playlist_key: str) -> list[str]:
     keys = playlist.get("trackKeys")
     if isinstance(keys, list) and keys:
         return [str(key) for key in keys if key]
-    refs = playlist.get("trackRefs") if isinstance(playlist.get("trackRefs"), list) else []
-    return [str(ref.get("songKey") or ref.get("trackKey") or "") for ref in refs if isinstance(ref, dict)]
+    refs = (
+        playlist.get("trackRefs") if isinstance(playlist.get("trackRefs"), list) else []
+    )
+    return [
+        str(ref.get("songKey") or ref.get("trackKey") or "")
+        for ref in refs
+        if isinstance(ref, dict)
+    ]
 
 
 def missing_audio_urls(cache: dict, playlist_key: str, audio_dir: Path) -> list[str]:
@@ -66,15 +72,31 @@ def missing_audio_urls(cache: dict, playlist_key: str, audio_dir: Path) -> list[
 def write_songs_file(path: Path, urls: Iterable[str]) -> list[str]:
     requested = [str(url).strip() for url in urls if str(url).strip()]
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(requested) + ("\n" if requested else ""), encoding="utf-8")
+    path.write_text(
+        "\n".join(requested) + ("\n" if requested else ""), encoding="utf-8"
+    )
     return requested
 
 
-def build_env(spotdl_home: Path) -> dict[str, str]:
+def default_tools_dir() -> Path:
+    return Path.cwd() / "scripts" / "tools"
+
+
+def build_env(spotdl_home: Path, tools_dir: Path | None = None) -> dict[str, str]:
     env = os.environ.copy()
     home = str(spotdl_home.resolve())
     env["USERPROFILE"] = home
     env["HOME"] = home
+    resolved_tools = tools_dir or default_tools_dir()
+    if resolved_tools and Path(resolved_tools).exists():
+        ffmpeg_exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        deno_exe = "deno.exe" if os.name == "nt" else "deno"
+        if (Path(resolved_tools) / ffmpeg_exe).exists() or (
+            Path(resolved_tools) / deno_exe
+        ).exists():
+            tools_path = str(Path(resolved_tools).resolve())
+            existing = env.get("PATH", "")
+            env["PATH"] = tools_path + (os.pathsep + existing if existing else "")
     return env
 
 
@@ -95,13 +117,25 @@ def xargs_executable() -> str:
     ):
         if candidate.exists():
             return str(candidate)
-    raise FileNotFoundError("xargs executable not found on PATH; install/use Git Bash xargs for partial downloads")
+    raise FileNotFoundError(
+        "xargs executable not found on PATH; install/use Git Bash xargs for partial downloads"
+    )
 
 
-def run_command(command: list[str], *, env: dict[str, str], stdin_text: str | None, stdout_path: Path, stderr_path: Path) -> int:
+def run_command(
+    command: list[str],
+    *,
+    env: dict[str, str],
+    stdin_text: str | None,
+    stdout_path: Path,
+    stderr_path: Path,
+) -> int:
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     stderr_path.parent.mkdir(parents=True, exist_ok=True)
-    with stdout_path.open("w", encoding="utf-8") as stdout_file, stderr_path.open("w", encoding="utf-8") as stderr_file:
+    with (
+        stdout_path.open("w", encoding="utf-8") as stdout_file,
+        stderr_path.open("w", encoding="utf-8") as stderr_file,
+    ):
         completed = subprocess.run(
             command,
             input=stdin_text,
@@ -121,15 +155,26 @@ def run_spotdl_for_playlist(
     spotdl_home: Path,
     logs_dir: Path,
     dry_run: bool = False,
+    tools_dir: Path | None = None,
 ) -> SpotdlRunResult:
     output = str((audio_dir / "{track-id}.{output-ext}").resolve())
     command = [spotdl_executable(), "download", playlist_url, "--output", output]
     stdout_path = logs_dir / "spotdl-playlist.stdout.log"
     stderr_path = logs_dir / "spotdl-playlist.stderr.log"
     if dry_run:
-        return SpotdlRunResult("playlist", command, None, 0, stdout_path, stderr_path, [playlist_url])
-    returncode = run_command(command, env=build_env(spotdl_home), stdin_text=None, stdout_path=stdout_path, stderr_path=stderr_path)
-    return SpotdlRunResult("playlist", command, None, returncode, stdout_path, stderr_path, [playlist_url])
+        return SpotdlRunResult(
+            "playlist", command, None, 0, stdout_path, stderr_path, [playlist_url]
+        )
+    returncode = run_command(
+        command,
+        env=build_env(spotdl_home, tools_dir),
+        stdin_text=None,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+    )
+    return SpotdlRunResult(
+        "playlist", command, None, returncode, stdout_path, stderr_path, [playlist_url]
+    )
 
 
 def run_spotdl_for_song_list(
@@ -140,19 +185,32 @@ def run_spotdl_for_song_list(
     spotdl_home: Path,
     logs_dir: Path,
     dry_run: bool = False,
+    tools_dir: Path | None = None,
 ) -> SpotdlRunResult:
     requested = write_songs_file(songs_file, urls)
     output = str((audio_dir / "{track-id}.{output-ext}").resolve())
-    command = [xargs_executable(), "-n", "1", spotdl_executable(), "download", "--output", output]
+    command = [
+        xargs_executable(),
+        "-n",
+        "1",
+        spotdl_executable(),
+        "download",
+        "--output",
+        output,
+    ]
     stdout_path = logs_dir / "spotdl-songs.stdout.log"
     stderr_path = logs_dir / "spotdl-songs.stderr.log"
     if dry_run or not requested:
-        return SpotdlRunResult("songs", command, songs_file, 0, stdout_path, stderr_path, requested)
+        return SpotdlRunResult(
+            "songs", command, songs_file, 0, stdout_path, stderr_path, requested
+        )
     returncode = run_command(
         command,
-        env=build_env(spotdl_home),
+        env=build_env(spotdl_home, tools_dir),
         stdin_text=songs_file.read_text(encoding="utf-8"),
         stdout_path=stdout_path,
         stderr_path=stderr_path,
     )
-    return SpotdlRunResult("songs", command, songs_file, returncode, stdout_path, stderr_path, requested)
+    return SpotdlRunResult(
+        "songs", command, songs_file, returncode, stdout_path, stderr_path, requested
+    )

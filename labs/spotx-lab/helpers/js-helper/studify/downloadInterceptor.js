@@ -1,12 +1,17 @@
 (function installStudifyDownloadInterceptor(global) {
-  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.0.0") {
+  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.1.4") {
     return;
   }
 
   const state = {
-    version: "1.0.0",
+    version: "1.1.4",
     interceptCount: 0,
-    lastEvent: null
+    lastEvent: null,
+    backendStatus: "idle",
+    backendResult: null,
+    backendError: "",
+    suppressNativeUntil: 0,
+    lastSuppressedNavigation: ""
   };
 
   function textOf(node) {
@@ -21,6 +26,87 @@
 
   function normalize(value) {
     return String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
+  function safeDecode(value) {
+    try {
+      return decodeURIComponent(String(value || ""));
+    }
+    catch (_) {
+      return String(value || "");
+    }
+  }
+
+  function playlistIdFromValue(value) {
+    const raw = String(value || "").trim();
+    if (!raw || /xpui\.app\.spotify\.com\/index\.html/i.test(raw) || /^about:blank$/i.test(raw)) return "";
+    const candidates = [raw, safeDecode(raw)].filter(Boolean);
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (/^[A-Za-z0-9]{22}$/.test(candidate)) return candidate;
+      let match = candidate.match(/spotify:playlist:([A-Za-z0-9]{22})/i);
+      if (match) return match[1];
+      match = candidate.match(/\/playlist\/([A-Za-z0-9]{22})(?:[/?#]|$)/i);
+      if (match) return match[1];
+      match = candidate.match(/playlist[:/]([A-Za-z0-9]{22})(?:[/?#]|$)/i);
+      if (match) return match[1];
+    }
+    return "";
+  }
+
+  function canonicalPlaylistFromId(id, source) {
+    const playlistId = String(id || "").trim();
+    if (!/^[A-Za-z0-9]{22}$/.test(playlistId)) return null;
+    const uri = "spotify:playlist:" + playlistId;
+    const href = "https://open.spotify.com/playlist/" + playlistId;
+    return {
+      id: playlistId,
+      uri: uri,
+      href: href,
+      url: href,
+      canonicalRef: uri,
+      canonicalSource: String(source || "")
+    };
+  }
+
+  function playlistIdentityFromValue(value, source) {
+    const id = playlistIdFromValue(value);
+    return id ? canonicalPlaylistFromId(id, source) : null;
+  }
+
+  function playlistIdentityFromIconCache(playlistName) {
+    const wantedName = normalize(playlistName);
+    if (!wantedName || !global.__studifyPlaylistIconCache || typeof global.__studifyPlaylistIconCache.entries !== "function") {
+      return null;
+    }
+    try {
+      const entries = global.__studifyPlaylistIconCache.entries();
+      const matched = entries.find(function exact(entry) {
+        return normalize(entry && (entry.title || entry.name)) === wantedName;
+      }) || entries.find(function contains(entry) {
+        const label = normalize(entry && (entry.title || entry.name));
+        return label && (label.includes(wantedName) || wantedName.includes(label));
+      });
+      return matched ? playlistIdentityFromValue(matched.uri, "icon-cache.uri") ||
+        playlistIdentityFromValue(matched.href, "icon-cache.href") ||
+        playlistIdentityFromValue(matched.key, "icon-cache.key") : null;
+    }
+    catch (_) {
+      return null;
+    }
+  }
+
+  function playlistIdentityFromLastOpened(playlistName) {
+    const opened = global.__studifyLastOpenedPlaylist || null;
+    if (!opened || typeof opened !== "object") return null;
+    const wantedName = normalize(playlistName);
+    const openedName = normalize(opened.name || opened.title || opened.label);
+    if (wantedName && openedName && !openedName.includes(wantedName) && !wantedName.includes(openedName)) {
+      return null;
+    }
+    return playlistIdentityFromValue(opened.uri, "last-opened.uri") ||
+      playlistIdentityFromValue(opened.href, "last-opened.href") ||
+      playlistIdentityFromValue(opened.key, "last-opened.key");
   }
 
   function closestActionNode(target) {
@@ -43,10 +129,39 @@
   function isDownloadButton(node) {
     if (!node || isStudifyOwned(node)) return false;
     const label = normalize(textOf(node));
+    if (!label || /\b(go back|back|forward|top-bar-back-button|top-bar-forward-button|home|search)\b/i.test(label)) {
+      return false;
+    }
+    if (node.closest && node.closest("[data-testid='top-bar'],[data-testid='global-nav-bar'],header")) {
+      return false;
+    }
     if (label.includes("download") || label.includes("offline")) return true;
     const svgLabel = normalize(Array.from(node.querySelectorAll ? node.querySelectorAll("svg,path") : []).map(textOf).join(" "));
     if (svgLabel.includes("download") || svgLabel.includes("offline")) return true;
     return false;
+  }
+
+  function suppressNativeDownloadNavigation() {
+    state.suppressNativeUntil = Date.now() + 2000;
+  }
+
+  function shouldSuppressNavigation(value) {
+    const url = String(value || "");
+    return Date.now() <= state.suppressNativeUntil &&
+      /xpui\.app\.spotify\.com\/playlist\/[A-Za-z0-9]{22}/i.test(url);
+  }
+
+  function installNativeNavigationGuard() {
+    if (global.__studifyDownloadNavigationGuardInstalled || typeof global.open !== "function") return;
+    const delegate = global.open;
+    global.open = function studifyGuardedWindowOpen(url) {
+      if (shouldSuppressNavigation(url)) {
+        state.lastSuppressedNavigation = String(url || "");
+        return null;
+      }
+      return delegate.apply(this, arguments);
+    };
+    global.__studifyDownloadNavigationGuardInstalled = true;
   }
 
   function premiumPopupNodes() {
@@ -69,28 +184,54 @@
   }
 
   function readPlaylistIdentity() {
-    const heading = document.querySelector("h1");
-    const title = heading ? String(heading.textContent || "").trim() : "";
     const href = String(global.location && global.location.href || "");
-    const match = href.match(/playlist[:/]([^:?/#]+)/i);
-    return {
+    const documentTitle = String(document.title || "").trim();
+    const titleMatch = documentTitle.match(/^(.+?)\s+-\s+playlist\s+by\s+.+?(?:\s+\|\s+Spotify)?$/i);
+    const headingCandidates = Array.from(document.querySelectorAll("main h1,h1")).map(function titleText(node) {
+      return String(node.textContent || "").replace(/\s+/g, " ").trim();
+    }).filter(function usableTitle(value) {
+      const normalized = normalize(value);
+      return value && normalized !== "your library" && normalized !== "spotify";
+    });
+    const title = titleMatch && titleMatch[1] ? titleMatch[1].trim() : headingCandidates[0] || "";
+    const wantedName = normalize(title);
+    const anchorCandidates = Array.from(document.querySelectorAll("a[href*='/playlist/'],[href*='/playlist/']")).map(function mapAnchor(node) {
+      const anchorHref = String(node.getAttribute && node.getAttribute("href") || node.href || "");
+      const identity = playlistIdentityFromValue(anchorHref, "dom.href");
+      return identity ? Object.assign({ label: normalize(textOf(node)) }, identity) : null;
+    }).filter(Boolean);
+    const anchorIdentity = anchorCandidates.find(function samePlaylist(candidate) {
+      return wantedName && candidate.label && candidate.label.includes(wantedName);
+    }) || (!wantedName ? anchorCandidates[0] : null);
+    const identity =
+      playlistIdentityFromValue(href, "location.href") ||
+      anchorIdentity ||
+      playlistIdentityFromLastOpened(title) ||
+      playlistIdentityFromIconCache(title) ||
+      null;
+    return Object.assign({
       name: title,
-      href: href,
-      uri: match ? "spotify:playlist:" + match[1] : ""
-    };
+      href: "",
+      uri: "",
+      canonicalRef: "",
+      id: ""
+    }, identity || {});
   }
 
   function record(node) {
     state.interceptCount += 1;
     state.lastEvent = {
       time: Date.now(),
-      message: "hello world",
+      message: "backend download requested",
       targetLabel: textOf(node).slice(0, 200),
       playlist: readPlaylistIdentity()
     };
+    state.backendStatus = "queued";
+    state.backendResult = null;
+    state.backendError = "";
     global.__studifyDownloadInterceptorLastEvent = state.lastEvent;
     try {
-      console.log("Studify download intercept: hello world", state.lastEvent);
+      console.log("Studify download intercept: backend download requested", state.lastEvent);
     }
     catch (_) {
     }
@@ -104,11 +245,28 @@
     }
     catch (_) {
     }
+    if (global.__studifyBackendClient && typeof global.__studifyBackendClient.startDownload === "function") {
+      global.__studifyBackendClient.startDownload(state.lastEvent).then(function onDownloadResult(result) {
+        state.backendResult = result || null;
+        state.backendStatus = result && result.status || "completed";
+        state.backendError = result && result.error || "";
+        try {
+          global.dispatchEvent(new CustomEvent("studify:playlist-download-completed", { detail: result || {} }));
+        }
+        catch (_) {
+        }
+      });
+    }
+    else {
+      state.backendStatus = "failed";
+      state.backendError = "Studify backend client is not installed.";
+    }
   }
 
   function onClick(event) {
     const node = closestActionNode(event.target);
     if (!isDownloadButton(node)) return;
+    suppressNativeDownloadNavigation();
     event.preventDefault();
     event.stopPropagation();
     if (typeof event.stopImmediatePropagation === "function") {
@@ -121,16 +279,24 @@
   }
 
   document.addEventListener("click", onClick, true);
-  document.addEventListener("pointerdown", function onPointerDown(event) {
+  function onNativeGesture(event) {
     const node = closestActionNode(event.target);
     if (!isDownloadButton(node)) return;
+    suppressNativeDownloadNavigation();
     event.preventDefault();
     event.stopPropagation();
     if (typeof event.stopImmediatePropagation === "function") {
       event.stopImmediatePropagation();
     }
     suppressPremiumPopup();
-  }, true);
+  }
+
+  installNativeNavigationGuard();
+  document.addEventListener("pointerdown", onNativeGesture, true);
+  document.addEventListener("pointerup", onNativeGesture, true);
+  document.addEventListener("mousedown", onNativeGesture, true);
+  document.addEventListener("mouseup", onNativeGesture, true);
+  document.addEventListener("auxclick", onNativeGesture, true);
 
   if (typeof MutationObserver === "function") {
     const observer = new MutationObserver(suppressPremiumPopup);
@@ -146,6 +312,18 @@
     },
     get lastEvent() {
       return state.lastEvent;
+    },
+    get backendStatus() {
+      return state.backendStatus;
+    },
+    get backendResult() {
+      return state.backendResult;
+    },
+    get backendError() {
+      return state.backendError;
+    },
+    get lastSuppressedNavigation() {
+      return state.lastSuppressedNavigation;
     },
     isDownloadButton: isDownloadButton,
     suppressPremiumPopup: suppressPremiumPopup

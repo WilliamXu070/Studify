@@ -1,1 +1,18 @@
 AGENTS.md
+
+# Studify vendored development tools (see scripts/tools/README.md)
+scripts/tools/ffmpeg.exe
+scripts/tools/ffprobe.exe
+scripts/tools/deno.exe
+scripts/tools/_dl/
+
+# Studify runtime Spotify access token (real bearer, must not be committed)
+studify.spotifyAccessToken.txt
+studify-token*.txt
+labs/spotx-lab/workspace/*/studify-download-cache/studify.spotifyAccessToken.txt
+studify-diag-token-recovery.py
+studify-watch-download-click.py
+studify-scrape-live-token.ps1
+studify-scrape-live-token-loop.ps1
+labs\spotx-lab\workspace
+labs\spotx-lab\workspace\default\localappdata

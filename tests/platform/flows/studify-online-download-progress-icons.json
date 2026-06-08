@@ -1,0 +1,104 @@
+{
+  "id": "studify-online-download-progress-icons",
+  "description": "Open the Test playlist online, click download, and verify Studify places green hollow-arrow downloaded icons beside artist names online and offline.",
+  "metadata": {
+    "component": "StudifyDownloadProgressIcons",
+    "runtimeMode": "online",
+    "testType": "download-progress-icon-placement"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "Studify starts online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open Test playlist online",
+      "action": "openPlaylist",
+      "playlist": "test",
+      "forceClick": true
+    },
+    {
+      "name": "Test playlist title is visible",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlist": "test",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "playlist page is loaded",
+      "assert": "playlistLoaded",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "type": "wait",
+      "milliseconds": 2000
+    },
+    {
+      "name": "click playlist download button",
+      "action": "triggerDownload"
+    },
+    {
+      "name": "download-handle finishes and imports Test cache",
+      "assert": "studifyBackendDownloadHandleCompleted",
+      "playlist": "test",
+      "minAudio": 3,
+      "timeoutMs": 900000,
+      "intervalMs": 2000
+    },
+    {
+      "name": "online downloaded icons sit beside artist names",
+      "assert": "studifyOnlineDownloadIconsBesideArtists",
+      "minIcons": 3,
+      "timeoutMs": 5000,
+      "intervalMs": 250
+    },
+    {
+      "type": "screenshot",
+      "name": "online-download-icons-artist-placement"
+    },
+    {
+      "type": "wait",
+      "milliseconds": 2500
+    },
+    {
+      "name": "online downloaded icons remain stable beside artist names",
+      "assert": "studifyOnlineDownloadIconsBesideArtists",
+      "minIcons": 3,
+      "timeoutMs": 5000,
+      "intervalMs": 250
+    },
+    {
+      "name": "switch to offline mode",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "open cached Test playlist offline",
+      "action": "openPlaylist",
+      "playlist": "test",
+      "forceClick": true
+    },
+    {
+      "name": "offline downloaded icons sit beside artist names",
+      "assert": "studifyOfflineDownloadIconsBesideArtists",
+      "minIcons": 3,
+      "timeoutMs": 5000,
+      "intervalMs": 250
+    },
+    {
+      "type": "screenshot",
+      "name": "download-progress-icons"
+    }
+  ],
+  "expected": {
+    "outcome": "Downloaded status uses the green hollow-arrow icon beside artist names in online and offline playlist rows."
+  }
+}

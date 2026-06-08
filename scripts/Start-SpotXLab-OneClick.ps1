@@ -48,6 +48,12 @@ $workspaceBrowserData = Join-Path $workspaceLocalSpotify 'BrowserUserData'
 $readyFlag = Join-Path $workspaceProfile '.spotxlab.ready'
 $offlineFixturePath = Join-Path $workspaceProfile 'offline-fixtures.json'
 $offlineHelperFingerprintPath = Join-Path $workspaceProfile '.spotxlab.offline-helper.fingerprint'
+$studifyDownloadCacheRoot = Join-Path $workspaceProfile 'studify-download-cache'
+$studifyServiceLogDir = Join-Path $workspaceProfile '_services'
+$studifyLocalDownloadsPath = 'C:\Users\William\Desktop\Spotify'
+$studifyLocalMediaPort = 43879
+$downloadHandlePort = 8000
+$downloadHandleHost = '::1'
 
 function Stop-LabSpotifyProcesses {
     param(
@@ -85,6 +91,149 @@ function Test-SpotXLabAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-StudifyHttpEndpoint {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Uri
+    )
+
+    try {
+        $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 1 -ErrorAction Stop
+        return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+    }
+    catch {
+        return $false
+    }
+}
+
+function Wait-StudifyHttpEndpoint {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Uri,
+        [int]$TimeoutSeconds = 10
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        if (Test-StudifyHttpEndpoint -Uri $Uri) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+
+    return $false
+}
+
+function Get-PowerShellExe {
+    $pwsh = Join-Path $PSHOME 'pwsh.exe'
+    if (Test-Path -LiteralPath $pwsh -PathType Leaf) {
+        return $pwsh
+    }
+
+    $powershell = Join-Path $PSHOME 'powershell.exe'
+    if (Test-Path -LiteralPath $powershell -PathType Leaf) {
+        return $powershell
+    }
+
+    return 'powershell.exe'
+}
+
+function Get-StudifyLogTail {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return ''
+    }
+
+    return ((Get-Content -LiteralPath $Path -Tail 20 -ErrorAction SilentlyContinue) -join [Environment]::NewLine)
+}
+
+function Start-StudifyHelperServices {
+    if (-not (Test-Path -LiteralPath $studifyServiceLogDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $studifyServiceLogDir -Force | Out-Null
+    }
+    if (-not (Test-Path -LiteralPath $studifyDownloadCacheRoot -PathType Container)) {
+        New-Item -ItemType Directory -Path $studifyDownloadCacheRoot -Force | Out-Null
+    }
+
+    $mediaHealth = "http://127.0.0.1:$studifyLocalMediaPort/health"
+    if (Test-StudifyHttpEndpoint -Uri $mediaHealth) {
+        Write-Host "Studify local media server already listening at $mediaHealth."
+    }
+    else {
+        if (-not (Test-Path -LiteralPath $studifyLocalDownloadsPath -PathType Container)) {
+            throw "Studify local downloads folder not found: $studifyLocalDownloadsPath"
+        }
+
+        $mediaServerScript = Join-Path $PSScriptRoot 'Start-StudifyLocalMediaServer.ps1'
+        if (-not (Test-Path -LiteralPath $mediaServerScript -PathType Leaf)) {
+            throw "Studify local media server script not found: $mediaServerScript"
+        }
+
+        $mediaStdout = Join-Path $studifyServiceLogDir 'media-server.stdout.log'
+        $mediaStderr = Join-Path $studifyServiceLogDir 'media-server.stderr.log'
+        $mediaArgs = @(
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-File', $mediaServerScript,
+            '-RootPath', $studifyLocalDownloadsPath,
+            '-Port', [string]$studifyLocalMediaPort,
+            '-CacheRootPath', $studifyDownloadCacheRoot,
+            '-RepoRootPath', $repoRoot
+        )
+
+        $mediaProcess = Start-Process -FilePath (Get-PowerShellExe) -ArgumentList $mediaArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $mediaStdout -RedirectStandardError $mediaStderr
+        if (-not (Wait-StudifyHttpEndpoint -Uri $mediaHealth -TimeoutSeconds 10)) {
+            $tail = Get-StudifyLogTail -Path $mediaStderr
+            throw "Studify local media server did not become ready on $mediaHealth. PID=$($mediaProcess.Id). $tail"
+        }
+        Write-Host "Studify local media server started. PID=$($mediaProcess.Id) URL=$mediaHealth"
+    }
+
+    $downloadHealth = "http://[::1]:$downloadHandlePort/health"
+    if (Test-StudifyHttpEndpoint -Uri $downloadHealth) {
+        Write-Host "Studify download-handle already listening at $downloadHealth."
+        return
+    }
+
+    $downloadHandleRoot = Join-Path $repoRoot 'download-handle'
+    $downloadHandleServer = Join-Path $downloadHandleRoot 'server.js'
+    if (-not (Test-Path -LiteralPath $downloadHandleServer -PathType Leaf)) {
+        throw "download-handle server not found: $downloadHandleServer"
+    }
+
+    $nodeCommand = Get-Command 'node.exe' -ErrorAction SilentlyContinue
+    if (-not $nodeCommand) {
+        $nodeCommand = Get-Command 'node' -ErrorAction SilentlyContinue
+    }
+    if (-not $nodeCommand) {
+        throw "Node.js was not found on PATH; cannot start download-handle."
+    }
+
+    $downloadStdout = Join-Path $studifyServiceLogDir 'download-handle.stdout.log'
+    $downloadStderr = Join-Path $studifyServiceLogDir 'download-handle.stderr.log'
+    $previousCacheRoot = $env:STUDIFY_DOWNLOAD_CACHE_ROOT
+    $previousHost = $env:DOWNLOAD_HANDLE_HOST
+    $previousPort = $env:DOWNLOAD_HANDLE_PORT
+    try {
+        $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $studifyDownloadCacheRoot
+        $env:DOWNLOAD_HANDLE_HOST = $downloadHandleHost
+        $env:DOWNLOAD_HANDLE_PORT = [string]$downloadHandlePort
+        $downloadProcess = Start-Process -FilePath $nodeCommand.Source -ArgumentList @('server.js') -WorkingDirectory $downloadHandleRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $downloadStdout -RedirectStandardError $downloadStderr
+    }
+    finally {
+        $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $previousCacheRoot
+        $env:DOWNLOAD_HANDLE_HOST = $previousHost
+        $env:DOWNLOAD_HANDLE_PORT = $previousPort
+    }
+
+    if (-not (Wait-StudifyHttpEndpoint -Uri $downloadHealth -TimeoutSeconds 10)) {
+        $tail = Get-StudifyLogTail -Path $downloadStderr
+        throw "download-handle did not become ready on $downloadHealth. PID=$($downloadProcess.Id). $tail"
+    }
+    Write-Host "Studify download-handle started. PID=$($downloadProcess.Id) URL=$downloadHealth"
 }
 
 function Get-SpotXLabFirewallRuleNames {
@@ -783,6 +932,9 @@ if (Test-Path -LiteralPath $studifyRuntimeConfigScript -PathType Leaf) {
     if ($resetPlaylistCaptureCache) {
         Write-Host "Studify playlist capture cache reset requested for this launch."
     }
+}
+if ($StudifyHelper) {
+    Start-StudifyHelperServices
 }
 $disableStudifyHelper = $Online -and -not $StudifyHelper
 Update-SpotXLabOfflineHelper -SpotifyPath $spotifyExe.DirectoryName -FixturePath $offlineFixturePath -LabRoot $labRoot -WorkspaceProfilePath $workspaceProfile -SkipIfUnchanged:$FastStartup -DisableOfflineHelper:$disableStudifyHelper

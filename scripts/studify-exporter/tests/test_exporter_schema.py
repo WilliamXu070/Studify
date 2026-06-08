@@ -151,6 +151,7 @@ def test_cli_reuses_env_access_token_without_interactive(monkeypatch, tmp_path: 
     def fake_get_access_token(**kwargs: object) -> str:
         assert kwargs["access_token"] == "env-token"
         assert kwargs["allow_interactive"] is False
+        assert kwargs["client_id"] == ""
         return "env-token"
 
     def fake_create_session(access_token: str):
@@ -184,8 +185,6 @@ def test_cli_reuses_env_access_token_without_interactive(monkeypatch, tmp_path: 
             "test",
             "--out",
             str(out_path),
-            "--client-id",
-            "dummy-client-id",
             "--no-interactive",
         ]
     )

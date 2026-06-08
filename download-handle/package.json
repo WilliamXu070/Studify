@@ -1,0 +1,14 @@
+{
+  "name": "download-handle",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Exportify-style Spotify playlist CSV export server.",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

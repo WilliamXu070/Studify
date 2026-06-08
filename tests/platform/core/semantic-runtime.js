@@ -1,9 +1,10 @@
 (() => {
-  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.18') {
+  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.27') {
     return { success: true, status: 'already-installed', version: window.__studifySemanticRuntime.version };
   }
 
   const normalize = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  let lastDownloadAction = window.__studifyLastDownloadAction || null;
 
   const visible = (node) => {
     if (!node || !node.getBoundingClientRect) {
@@ -99,6 +100,58 @@
           downloads: parsed.downloads || {}
         };
       }
+      if (parsed && parsed.schemaVersion === 3) {
+        const playlists = {};
+        const songs = {};
+        const songPlaylists = {};
+        const downloads = {};
+        Object.keys(parsed.songs || {}).forEach((songKey) => {
+          const song = parsed.songs[songKey] || {};
+          const uri = String(song.uri || songKey);
+          songs[uri] = {
+            songKey: uri,
+            key: uri,
+            uri,
+            title: String(song.name || song.title || ''),
+            artists: Array.isArray(song.authors) ? song.authors : [],
+            imageUrl: String(song.image && (song.image.local || song.image.remote) || '')
+          };
+          downloads[uri] = {
+            songKey: uri,
+            status: String(song.music && song.music.status || ''),
+            localMediaUrl: String(song.music && song.music.local || ''),
+            localDownloadUrl: String(song.music && song.music.local || '')
+          };
+        });
+        Object.keys(parsed.playlists || {}).forEach((playlistKey) => {
+          const playlist = parsed.playlists[playlistKey] || {};
+          const key = String(playlist.uri || playlistKey);
+          const trackRefs = Array.isArray(playlist.tracks) ? playlist.tracks.map((ref, index) => ({
+            songKey: String(ref && ref.uri || ''),
+            trackKey: String(ref && ref.uri || ''),
+            playlistKey: key,
+            playlistName: String(playlist.name || ''),
+            position: Number(ref && ref.position || index + 1)
+          })).filter((ref) => ref.songKey) : [];
+          playlists[key] = {
+            key,
+            uri: key,
+            name: String(playlist.name || ''),
+            imageUrl: String(playlist.image && (playlist.image.local || playlist.image.remote) || ''),
+            trackRefs,
+            trackKeys: trackRefs.map((ref) => ref.songKey)
+          };
+          for (const ref of trackRefs) {
+            songPlaylists[ref.songKey] = songPlaylists[ref.songKey] || [];
+            songPlaylists[ref.songKey].push({
+              playlistKey: key,
+              playlistName: playlist.name || '',
+              position: ref.position
+            });
+          }
+        });
+        return { schemaVersion: 2, sourceSchemaVersion: 3, playlists, songs, songPlaylists, downloads };
+      }
       if (parsed && parsed.schemaVersion === 1) {
         const playlists = {};
         const songs = {};
@@ -152,7 +205,11 @@
         href: String(playlist.href || ''),
         trackCount: trackKeys.length,
         firstTrackTitle: String(firstTrack.title || ''),
-        downloadedTrackCount: trackKeys.filter((songKey) => Boolean(cache.downloads && cache.downloads[songKey])).length
+        downloadedTrackCount: trackKeys.filter((songKey) => Boolean(cache.downloads && cache.downloads[songKey])).length,
+        audioTrackCount: trackKeys.filter((songKey) => {
+          const download = cache.downloads && cache.downloads[songKey] || {};
+          return normalize(download.status) === 'audio' && Boolean(download.localMediaUrl || download.localDownloadUrl);
+        }).length
       };
     });
   };
@@ -175,22 +232,116 @@
     }).filter((entry) => entry.membershipCount > 1 && entry.downloaded);
   };
 
-  const playlistDownloadButton = () => {
+  const cachedPlaylistHrefByName = (playlistName = '') => {
+    const wanted = normalize(playlistName);
+    if (!wanted) return '';
+    const summary = studifyDownloadCacheSummaries().find((playlist) => normalize(playlist.name) === wanted);
+    if (!summary) return '';
+    const directHref = String(summary.href || '');
+    if (/\/playlist\/[A-Za-z0-9]{22}/.test(directHref)) {
+      return directHref.replace(/^https:\/\/open\.spotify\.com\//i, 'https://xpui.app.spotify.com/');
+    }
+    const ref = String(summary.uri || summary.key || '');
+    const match = ref.match(/spotify:playlist:([A-Za-z0-9]{22})/i) || ref.match(/\/playlist\/([A-Za-z0-9]{22})/i);
+    return match && match[1] ? `https://xpui.app.spotify.com/playlist/${match[1]}` : '';
+  };
+
+  const navigateSpotifyHref = (href) => {
+    const target = String(href || '');
+    if (!target) return false;
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = target;
+      anchor.style.position = 'fixed';
+      anchor.style.left = '0';
+      anchor.style.top = '0';
+      anchor.style.width = '1px';
+      anchor.style.height = '1px';
+      anchor.style.opacity = '0.01';
+      anchor.setAttribute('data-studify-semantic-navigation', 'true');
+      document.body.appendChild(anchor);
+      anchor.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      anchor.remove();
+      window.setTimeout(() => {
+        if (String(window.location.href || '') !== target) {
+          try {
+            window.history.pushState({}, '', target);
+            window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+          }
+          catch {
+          }
+        }
+      }, 50);
+      return true;
+    }
+    catch {
+      try {
+        window.location.assign(target);
+        return true;
+      }
+      catch {
+        return false;
+      }
+    }
+  };
+
+  const downloadControlLabel = (node) => normalize([
+    node && node.getAttribute && node.getAttribute('aria-label'),
+    node && node.getAttribute && node.getAttribute('title'),
+    node && node.getAttribute && node.getAttribute('data-testid')
+  ].filter(Boolean).join(' '));
+
+  const isNavigationControlLabel = (label) => {
+    return /\b(go back|back|forward|top-bar-back-button|top-bar-forward-button|home|search|create)\b/.test(label || '');
+  };
+
+  const isUsableDownloadControl = (node) => {
+    if (!node || !visible(node)) return false;
+    if (node.closest && node.closest("[data-studify-owned='true'],[data-studify-mode-toggle],#studify-offline-root")) {
+      return false;
+    }
+    const label = downloadControlLabel(node);
+    if (!label || isNavigationControlLabel(label)) return false;
+    if (node.closest && node.closest("[data-testid='top-bar'],[data-testid='global-nav-bar'],header")) {
+      return false;
+    }
+    return label.includes('download') || label.includes('offline');
+  };
+
+  const playlistDownloadCandidates = () => {
     const roots = all(selectors.playlistRoot);
     const searchRoots = roots.length ? roots : [document.querySelector('main'), document.body].filter(Boolean);
     const candidates = [];
+    const push = (node, source) => {
+      if (!isUsableDownloadControl(node)) return;
+      candidates.push({
+        node,
+        source,
+        label: downloadControlLabel(node),
+        rectTop: node.getBoundingClientRect ? Math.round(node.getBoundingClientRect().top) : 0
+      });
+    };
     for (const root of searchRoots) {
       for (const node of Array.from(root.querySelectorAll("button,[role='button'],a,[aria-label],[title]"))) {
-        if (!visible(node)) {
-          continue;
-        }
-        const label = normalize(labelOf(node));
-        if (label.includes('download') || label.includes('offline')) {
-          candidates.push(node);
-        }
+        push(node, 'playlist-root');
       }
     }
-    return candidates[0] || choose(selectors.download) || null;
+    all(selectors.download).forEach((node) => push(node, 'registry'));
+    const seen = new Set();
+    return candidates.filter((entry) => {
+      if (!entry.node || seen.has(entry.node)) return false;
+      seen.add(entry.node);
+      return true;
+    }).sort((a, b) => {
+      const aDownload = a.label.includes('download') ? 1 : 0;
+      const bDownload = b.label.includes('download') ? 1 : 0;
+      return bDownload - aDownload || a.rectTop - b.rectTop;
+    });
+  };
+
+  const playlistDownloadButton = () => {
+    const candidates = playlistDownloadCandidates();
+    return candidates[0]?.node || null;
   };
 
   const playlistByVisibleText = (text) => {
@@ -198,18 +349,48 @@
     if (!wanted) {
       return null;
     }
-    const candidates = Array.from(document.querySelectorAll("a[href*='/playlist/'],button,[role='button'],[role='row'],[role='listitem'],[aria-label]"))
+    const sidebarRoot = document.querySelector("[data-testid='Root__nav-bar'],[aria-label='Your Library'],nav,.Root__nav-bar");
+    const collect = (root, selector, source) => Array.from((root || document).querySelectorAll(selector))
       .filter(visible)
-      .map((node, index) => ({ node, index, label: normalize(labelOf(node)) }))
+      .map((node, index) => {
+        const href = String(node.getAttribute && (node.getAttribute('href') || node.href) || '');
+        const descendantHref = node.querySelector && node.querySelector("a[href*='/playlist/']");
+        const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+        return {
+          node,
+          index,
+          source,
+          label: normalize(labelOf(node)),
+          href,
+          hasPlaylistHref: /\/playlist\//i.test(href),
+          descendantHref,
+          area: Math.max(1, rect.width || 1) * Math.max(1, rect.height || 1)
+        };
+      });
+    const sidebarCandidates = sidebarRoot
+      ? collect(sidebarRoot, "a[href*='/playlist/'],button,[role='button'],[role='row'],[role='listitem'],[aria-label],div", 'sidebar')
+      : [];
+    const documentCandidates = collect(document, "a[href*='/playlist/'],button,[role='button'],[role='row'],[role='listitem'],[aria-label]", 'document');
+    const candidates = sidebarCandidates.concat(documentCandidates)
       .filter((entry) => entry.label.includes(wanted) && !entry.label.includes('download'))
       .filter((entry) => !entry.label.startsWith('play '))
       .filter((entry) => entry.label.length <= Math.max(80, wanted.length + 80));
     candidates.sort((a, b) => {
+      const aSidebar = a.source === 'sidebar' ? 1 : 0;
+      const bSidebar = b.source === 'sidebar' ? 1 : 0;
       const aExact = a.label === wanted ? 1 : 0;
       const bExact = b.label === wanted ? 1 : 0;
-      return bExact - aExact || a.index - b.index;
+      const aStarts = a.label.startsWith(wanted) ? 1 : 0;
+      const bStarts = b.label.startsWith(wanted) ? 1 : 0;
+      const aHref = a.hasPlaylistHref || a.descendantHref ? 1 : 0;
+      const bHref = b.hasPlaylistHref || b.descendantHref ? 1 : 0;
+      return bSidebar - aSidebar || bHref - aHref || bExact - aExact || bStarts - aStarts || a.area - b.area || a.index - b.index;
     });
-    return candidates[0]?.node || null;
+    const selected = candidates[0] || null;
+    if (!selected) return null;
+    return selected.hasPlaylistHref
+      ? selected.node
+      : (selected.descendantHref || selected.node.closest && selected.node.closest("a[href*='/playlist/'],button,[role='button']") || selected.node);
   };
 
   const sidebarPlaylistPlayTarget = (text) => {
@@ -391,6 +572,65 @@
     dispatchMouse(node, 'mouseup');
     node.click();
     return true;
+  };
+
+  const pointerClickNode = (node) => {
+    if (!node || !node.getBoundingClientRect) return { success: false, reason: 'missing-node' };
+    try {
+      node.scrollIntoView({ block: 'center', inline: 'center' });
+    }
+    catch {
+    }
+    const rect = node.getBoundingClientRect();
+    const points = [
+      { x: rect.left + Math.min(Math.max(18, rect.width * 0.15), rect.width / 2), y: rect.top + rect.height / 2 },
+      { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    ];
+    for (const point of points) {
+      const x = Math.max(1, Math.round(point.x));
+      const y = Math.max(1, Math.round(point.y));
+      const hit = document.elementFromPoint ? document.elementFromPoint(x, y) : node;
+      const target = hit && (node.contains(hit) || hit.contains && hit.contains(node)) ? hit : node;
+      const init = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 };
+      if (typeof PointerEvent !== 'undefined') {
+        target.dispatchEvent(new PointerEvent('pointerover', init));
+        target.dispatchEvent(new PointerEvent('pointerenter', init));
+        target.dispatchEvent(new PointerEvent('pointerdown', init));
+        target.dispatchEvent(new PointerEvent('pointerup', init));
+      }
+      target.dispatchEvent(new MouseEvent('mouseover', init));
+      target.dispatchEvent(new MouseEvent('mousemove', init));
+      target.dispatchEvent(new MouseEvent('mousedown', init));
+      target.dispatchEvent(new MouseEvent('mouseup', init));
+      target.dispatchEvent(new MouseEvent('click', init));
+      return {
+        success: true,
+        x,
+        y,
+        hitTag: hit ? hit.tagName : '',
+        hitLabel: hit ? labelOf(hit).slice(0, 200) : ''
+      };
+    }
+    return { success: false, reason: 'no-click-point' };
+  };
+
+  const playlistHrefOf = (node) => {
+    if (!node) return '';
+    const direct = String(node.getAttribute && (node.getAttribute('href') || node.href) || '');
+    if (/\/playlist\//i.test(direct)) return direct;
+    const child = node.querySelector && node.querySelector("a[href*='/playlist/']");
+    const childHref = child && String(child.getAttribute('href') || child.href || '') || '';
+    return /\/playlist\//i.test(childHref) ? childHref : '';
+  };
+
+  const playlistOpenedFor = (payload) => {
+    const after = probe();
+    const wanted = normalize(payload.playlist || '');
+    const title = normalize(after.spotifyPageHeading || after.studifySeededPlaylistTitle || '');
+    const bodyHasWanted = wanted && normalize(document.body && document.body.innerText || '').includes(wanted);
+    const rowsVisible = Number(after.playlistRowCount || after.studifySeededTrackRowCount || 0) > 0;
+    const opened = (!wanted || title.includes(wanted) || bodyHasWanted) && (rowsVisible || title.includes(wanted));
+    return { opened, after, title, bodyHasWanted, rowsVisible };
   };
 
   const registry = window.__studifyComponentRegistry || { components: {} };
@@ -706,6 +946,282 @@
     };
   };
 
+  const middleBox = (node) => {
+    if (!node || !node.getBoundingClientRect || !visible(node)) return null;
+    const rect = node.getBoundingClientRect();
+    return {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      right: Math.round(rect.right),
+      bottom: Math.round(rect.bottom)
+    };
+  };
+
+  const middleStyle = (node) => {
+    if (!node || !visible(node) || !window.getComputedStyle) return {};
+    const style = window.getComputedStyle(node);
+    return {
+      display: style.display,
+      gridTemplateColumns: style.gridTemplateColumns,
+      gap: style.gap,
+      columnGap: style.columnGap,
+      rowGap: style.rowGap,
+      padding: style.padding,
+      margin: style.margin,
+      fontFamily: style.fontFamily,
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      color: style.color,
+      alignItems: style.alignItems,
+      whiteSpace: style.whiteSpace,
+      overflow: style.overflow,
+      textOverflow: style.textOverflow
+    };
+  };
+
+  const firstVisible = (nodes) => Array.from(nodes || []).find((node) => visible(node)) || null;
+
+  const captureMiddlePlaylistLayout = (mode = '') => {
+    const offline = normalize(mode) === 'offline' || normalize(window.__studifyModeStore && window.__studifyModeStore.get && window.__studifyModeStore.get()) === 'offline';
+    const root = offline
+      ? document.querySelector('[data-studify-seeded-playlist="true"]')
+      : (choose(selectors.playlistRoot) || document.querySelector("[data-testid='playlist-page'], main, [role='main']"));
+    const row = offline
+      ? document.querySelector('[data-studify-track-row="true"],[data-studify-track-row]')
+      : (trackRows()[0] || null);
+    const rootBox = root && root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+    const rowBoxRaw = row && row.getBoundingClientRect ? row.getBoundingClientRect() : null;
+    const inPlaylistCenter = (node) => {
+      if (offline) return Boolean(node);
+      if (!node || !visible(node) || !rootBox || !node.getBoundingClientRect) return false;
+      const box = node.getBoundingClientRect();
+      return box.right > rootBox.left &&
+        box.left < rootBox.right &&
+        box.bottom > rootBox.top &&
+        box.top < rootBox.bottom &&
+        (!rowBoxRaw || box.top < rowBoxRaw.top);
+    };
+    const centerButtons = offline ? [] : Array.from((root || document).querySelectorAll('button,[role="button"]')).filter(inPlaylistCenter);
+    const title = offline
+      ? root && root.querySelector('.studify-playlist-title')
+      : Array.from(document.querySelectorAll('h1'))
+          .filter(inPlaylistCenter)
+          .sort((a, b) => {
+            const aSize = parseFloat(window.getComputedStyle(a).fontSize || '0') || 0;
+            const bSize = parseFloat(window.getComputedStyle(b).fontSize || '0') || 0;
+            return bSize - aSize;
+          })[0] || null;
+    const cover = offline
+      ? root && root.querySelector('.studify-playlist-cover')
+      : (() => {
+          const rowTop = rowBoxRaw ? rowBoxRaw.top : window.innerHeight;
+          return Array.from(document.querySelectorAll('img'))
+            .filter(visible)
+            .map((image) => ({ image, box: image.getBoundingClientRect() }))
+            .filter((entry) => entry.box.width >= 120 &&
+              entry.box.height >= 120 &&
+              entry.box.top < rowTop &&
+              (!rootBox || (entry.box.left >= rootBox.left && entry.box.right <= rootBox.right)))
+            .sort((a, b) => (b.box.width * b.box.height) - (a.box.width * a.box.height))[0]?.image || null;
+        })();
+    const actionbar = offline
+      ? root && root.querySelector('.studify-playlist-actionbar')
+      : (() => {
+          const play = centerButtons.find((node) => normalize(labelOf(node)).startsWith('play'));
+          return play && play.closest('section,div');
+        })();
+    const playButton = offline
+      ? root && root.querySelector('.studify-playlist-play')
+      : centerButtons.find((node) => normalize(labelOf(node)).startsWith('play'));
+    const downloadButton = offline
+      ? root && root.querySelector('.studify-playlist-download')
+      : centerButtons.find((node) => normalize(labelOf(node)).includes('download'));
+    const moreButton = offline
+      ? root && root.querySelector('.studify-playlist-more')
+      : centerButtons.find((node) => normalize(labelOf(node)).includes('more'));
+    const trackHeader = offline
+      ? root && root.querySelector('.studify-track-header')
+      : Array.from((root || document).querySelectorAll('[role="row"],div')).find((node) => {
+          if (!inPlaylistCenter(node)) return false;
+          const box = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+          if (!box || !rowBoxRaw || box.height > 90 || box.bottom > rowBoxRaw.top + 8 || box.width < rowBoxRaw.width * 0.7) return false;
+          const text = normalize(node.textContent || '');
+          return text.includes('title') && (text.includes('album') || text.includes('date added') || text.includes('duration'));
+        });
+    const trackHeaderCells = trackHeader && trackHeader.children
+      ? Array.from(trackHeader.children).filter((node) => visible(node))
+      : [];
+    const rowCells = row ? Array.from(row.querySelectorAll('[role="gridcell"],[role="cell"]')).filter(visible) : [];
+    const rowTitle = offline
+      ? row && row.querySelector('.studify-row-title')
+      : (row && (row.querySelector("[data-testid='internal-track-link']") || row.querySelector("a[href*='/track/']") || row.querySelector('[dir="auto"]')));
+    const rowArtists = offline
+      ? row && (row.querySelector('.studify-row-artists-text') || row.querySelector('.studify-row-artists'))
+      : (row && (row.querySelector("a[href*='/artist/']") || Array.from(row.querySelectorAll('span,div')).find((node) => visible(node) && normalize(node.textContent || '').includes('frederic'))));
+    const rowArt = offline
+      ? row && row.querySelector('.studify-row-art')
+      : (row && firstVisible(row.querySelectorAll('img')));
+    const rowAlbum = offline ? row && row.querySelector('.studify-row-album') : rowCells[2] || null;
+    const rowDate = offline ? row && row.querySelector('.studify-row-date') : rowCells[3] || null;
+    const rowDuration = offline ? row && row.querySelector('.studify-row-duration') : rowCells[4] || null;
+    const rowIndex = offline ? row && row.querySelector('.studify-row-index') : rowCells[0] || null;
+    const rowDownloadIcon = offline
+      ? row && row.querySelector("[data-studify-offline-download-icon-placement='artist']")
+      : row && row.querySelector("[data-studify-download-marker]");
+    const rowBox = middleBox(row);
+    const rel = (box) => box && rowBox ? {
+      x: box.x - rowBox.x,
+      y: box.y - rowBox.y,
+      width: box.width,
+      height: box.height,
+      right: box.right - rowBox.x,
+      bottom: box.bottom - rowBox.y
+    } : null;
+    const titleBox = middleBox(rowTitle);
+    const artistsBox = middleBox(rowArtists);
+    const artBox = middleBox(rowArt);
+    const albumBox = middleBox(rowAlbum);
+    const dateBox = middleBox(rowDate);
+    const durationBox = middleBox(rowDuration);
+    const indexBox = middleBox(rowIndex);
+    const downloadIconBox = middleBox(rowDownloadIcon);
+    return {
+      mode: offline ? 'offline' : 'online',
+      capturedAt: new Date().toISOString(),
+      href: location.href,
+      found: Boolean(root && row),
+      titleText: title ? String(title.textContent || '').trim() : '',
+      rowText: row ? String(row.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '',
+      headerTexts: trackHeaderCells.map((node) => normalize((node.getAttribute && node.getAttribute('aria-label')) || node.textContent || '')),
+      texts: {
+        rowTitle: rowTitle ? String(rowTitle.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        rowArtists: rowArtists ? String(rowArtists.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        rowAlbum: rowAlbum ? String(rowAlbum.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        rowDate: rowDate ? String(rowDate.textContent || '').replace(/\s+/g, ' ').trim() : '',
+        rowDuration: rowDuration ? String(rowDuration.textContent || '').replace(/\s+/g, ' ').trim() : ''
+      },
+      boxes: {
+        root: middleBox(root),
+        cover: middleBox(cover),
+        title: middleBox(title),
+        actionbar: middleBox(actionbar),
+        playButton: middleBox(playButton),
+        downloadButton: middleBox(downloadButton),
+        moreButton: middleBox(moreButton),
+        trackHeader: middleBox(trackHeader),
+        row: rowBox,
+        rowIndex: indexBox,
+        rowArt: artBox,
+        rowTitle: titleBox,
+        rowArtists: artistsBox,
+        rowAlbum: albumBox,
+        rowDate: dateBox,
+        rowDuration: durationBox,
+        rowDownloadIcon: downloadIconBox
+      },
+      relative: {
+        rowIndex: rel(indexBox),
+        rowArt: rel(artBox),
+        rowTitle: rel(titleBox),
+        rowArtists: rel(artistsBox),
+        rowAlbum: rel(albumBox),
+        rowDate: rel(dateBox),
+        rowDuration: rel(durationBox),
+        rowDownloadIcon: rel(downloadIconBox)
+      },
+      styles: {
+        title: middleStyle(title),
+        actionbar: middleStyle(actionbar),
+        trackHeader: middleStyle(trackHeader),
+        row: middleStyle(row),
+        rowTitle: middleStyle(rowTitle),
+        rowArtists: middleStyle(rowArtists),
+        rowAlbum: middleStyle(rowAlbum),
+        rowDate: middleStyle(rowDate),
+        rowDuration: middleStyle(rowDuration),
+        rowDownloadIcon: middleStyle(rowDownloadIcon)
+      }
+    };
+  };
+
+  const compareMiddlePlaylistLayout = (online, offline, payload = {}) => {
+    const failures = [];
+    const tolerance = Number(payload.tolerance || 10);
+    const requireNear = (label, a, b, allowed = tolerance) => {
+      if (!Number.isFinite(Number(a)) || !Number.isFinite(Number(b)) || Math.abs(Number(a) - Number(b)) > allowed) {
+        failures.push(`${label}: online=${a} offline=${b} tolerance=${allowed}`);
+      }
+    };
+    const requireEqual = (label, a, b) => {
+      if (String(a || '') !== String(b || '')) failures.push(`${label}: online=${a} offline=${b}`);
+    };
+    if (!online || !online.found) failures.push('online middle layout baseline missing');
+    if (!offline || !offline.found) failures.push('offline middle layout missing');
+    if (failures.length) return { pass: false, failures, online, offline };
+    const offlineHeaders = Array.isArray(offline.headerTexts) ? offline.headerTexts : [];
+    if (!offlineHeaders.includes('album')) failures.push(`trackHeader.albumLabel: headers=${offlineHeaders.join('|')}`);
+    if (offlineHeaders.includes('album or podcast')) failures.push('trackHeader.albumLabel still says album or podcast');
+    if (!offlineHeaders.includes('date added')) failures.push(`trackHeader.dateLabel: headers=${offlineHeaders.join('|')}`);
+    if (/^\d{4}-\d{2}-\d{2}t/i.test(String(offline.texts && offline.texts.rowDate || ''))) {
+      failures.push(`rowDate.text should be relative, got ${offline.texts && offline.texts.rowDate}`);
+    }
+    requireNear('cover.width', online.boxes.cover && online.boxes.cover.width, offline.boxes.cover && offline.boxes.cover.width, 12);
+    requireNear('cover.height', online.boxes.cover && online.boxes.cover.height, offline.boxes.cover && offline.boxes.cover.height, 12);
+    requireNear('playButton.width', online.boxes.playButton && online.boxes.playButton.width, offline.boxes.playButton && offline.boxes.playButton.width, 4);
+    requireNear('playButton.height', online.boxes.playButton && online.boxes.playButton.height, offline.boxes.playButton && offline.boxes.playButton.height, 4);
+    requireNear('row.height', online.boxes.row && online.boxes.row.height, offline.boxes.row && offline.boxes.row.height, 8);
+    requireNear('rowArt.width', online.relative.rowArt && online.relative.rowArt.width, offline.relative.rowArt && offline.relative.rowArt.width, 2);
+    requireNear('rowArt.height', online.relative.rowArt && online.relative.rowArt.height, offline.relative.rowArt && offline.relative.rowArt.height, 2);
+    requireNear('rowTitle.x', online.relative.rowTitle && online.relative.rowTitle.x, offline.relative.rowTitle && offline.relative.rowTitle.x, 12);
+    requireNear('rowTitle.y', online.relative.rowTitle && online.relative.rowTitle.y, offline.relative.rowTitle && offline.relative.rowTitle.y, 8);
+    requireNear('rowArtists.x', online.relative.rowArtists && online.relative.rowArtists.x, offline.relative.rowArtists && offline.relative.rowArtists.x, 12);
+    requireNear('rowArtists.y', online.relative.rowArtists && online.relative.rowArtists.y, offline.relative.rowArtists && offline.relative.rowArtists.y, 8);
+    requireNear('rowAlbum.x', online.relative.rowAlbum && online.relative.rowAlbum.x, offline.relative.rowAlbum && offline.relative.rowAlbum.x, 18);
+    requireNear('rowDate.x', online.relative.rowDate && online.relative.rowDate.x, offline.relative.rowDate && offline.relative.rowDate.x, 22);
+    requireNear('rowDuration.x', online.relative.rowDuration && online.relative.rowDuration.x, offline.relative.rowDuration && offline.relative.rowDuration.x, 22);
+    requireNear('rowDownloadIcon.width', online.relative.rowDownloadIcon && online.relative.rowDownloadIcon.width, offline.relative.rowDownloadIcon && offline.relative.rowDownloadIcon.width, 2);
+    requireNear('rowDownloadIcon.height', online.relative.rowDownloadIcon && online.relative.rowDownloadIcon.height, offline.relative.rowDownloadIcon && offline.relative.rowDownloadIcon.height, 2);
+    requireEqual('rowTitle.fontSize', online.styles.rowTitle && online.styles.rowTitle.fontSize, offline.styles.rowTitle && offline.styles.rowTitle.fontSize);
+    requireEqual('rowArtists.fontSize', online.styles.rowArtists && online.styles.rowArtists.fontSize, offline.styles.rowArtists && offline.styles.rowArtists.fontSize);
+    requireEqual('rowTitle.fontWeight', online.styles.rowTitle && online.styles.rowTitle.fontWeight, offline.styles.rowTitle && offline.styles.rowTitle.fontWeight);
+    requireEqual('trackHeader.fontSize', online.styles.trackHeader && online.styles.trackHeader.fontSize, offline.styles.trackHeader && offline.styles.trackHeader.fontSize);
+    return { pass: failures.length === 0, failures, online, offline };
+  };
+
+  const defaultTestMiddlePlaylistOnlineLayout = () => ({
+    mode: 'online',
+    capturedAt: 'baseline',
+    href: 'https://xpui.app.spotify.com/playlist/0syuhulfpzqesqhfredbyx',
+    found: true,
+    titleText: 'Test',
+    headerTexts: ['#', 'title', 'album', 'date added', 'duration'],
+    texts: {
+      rowDate: '2 weeks ago'
+    },
+    boxes: {
+      cover: { width: 232, height: 232 },
+      playButton: { width: 56, height: 56 },
+      row: { height: 56 }
+    },
+    relative: {
+      rowArt: { x: 49, y: 8, width: 40, height: 40 },
+      rowTitle: { x: 101, y: 8, width: 381, height: 22 },
+      rowArtists: { x: 123, y: 30, width: 101, height: 19 },
+      rowAlbum: { x: 633, y: 1, width: 202, height: 54 },
+      rowDate: { x: 851, y: 1, width: 150, height: 54 },
+      rowDuration: { x: 1017, y: 1, width: 149, height: 54 },
+      rowDownloadIcon: { x: 101, y: 31, width: 14, height: 14 }
+    },
+    styles: {
+      trackHeader: { fontSize: '14px' },
+      rowTitle: { fontSize: '16px', fontWeight: '700' },
+      rowArtists: { fontSize: '14px' }
+    }
+  });
+
   const probe = () => {
     const appWindow = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
     const appLocation = appWindow && appWindow.location ? appWindow.location : null;
@@ -748,6 +1264,10 @@
     const downloadNode = choose(selectors.downloadState);
     const downloadInterceptor = window.__studifyDownloadInterceptor || null;
     const downloadEvent = downloadInterceptor && downloadInterceptor.lastEvent || window.__studifyDownloadInterceptorLastEvent || null;
+    const backendClient = window.__studifyBackendClient || null;
+    const backendDownloadState = backendClient && typeof backendClient.getDownloadJobState === 'function'
+      ? backendClient.getDownloadJobState()
+      : {};
     const scrollCapture = window.__studifyPlaylistScrollCapture || null;
     const scrollSnapshot = scrollCapture && scrollCapture.lastSnapshot || window.__studifyPlaylistScrollCaptureLastSnapshot || null;
     const playlistIconCache = window.__studifyPlaylistIconCache || null;
@@ -812,6 +1332,37 @@
       ? window.__studifyOfflineShell.getPlaybackSnapshot()
       : {};
     const playableOfflineRows = Array.from(document.querySelectorAll("[data-studify-track-row][data-studify-track-playable='true']"));
+    const seededTrackArtworkSrcs = Array.from(document.querySelectorAll("#studify-offline-root [data-studify-track-row] .studify-row-art img"))
+      .map((image) => String(image.getAttribute('src') || image.currentSrc || image.src || ''))
+      .filter(Boolean);
+    const onlineDownloadMarkers = Array.from(document.querySelectorAll("[data-studify-download-marker]"));
+    const visibleOnlineDownloadMarkers = onlineDownloadMarkers.filter((marker) => visible(marker));
+    const onlineIndexCellDownloadMarkers = visibleOnlineDownloadMarkers.filter((marker) => {
+      const row = marker.closest && marker.closest("[data-testid='tracklist-row'],[role='row']");
+      if (!row || !row.querySelectorAll) return false;
+      const cells = Array.from(row.querySelectorAll("[role='gridcell'],[role='cell']"));
+      const markerCell = marker.closest && marker.closest("[role='gridcell'],[role='cell']");
+      return cells.length > 0 && markerCell === cells[0];
+    });
+    const onlineTitleLinkDownloadMarkers = visibleOnlineDownloadMarkers.filter((marker) => {
+      return Boolean(marker.closest && marker.closest("[data-testid='internal-track-link'],a[href*='/track/']"));
+    });
+    const onlineAbsoluteDownloadMarkers = visibleOnlineDownloadMarkers.filter((marker) => {
+      const style = window.getComputedStyle ? window.getComputedStyle(marker) : null;
+      return style && style.position === 'absolute';
+    });
+    const onlineArtistDownloadMarkers = onlineDownloadMarkers.filter((marker) => {
+      const parentText = String(marker.parentElement && marker.parentElement.textContent || '').trim();
+      const row = marker.closest && marker.closest("[data-testid='tracklist-row'],[role='row']");
+      if (!visible(marker) || !row || !parentText || !/[A-Za-z]/.test(parentText)) return false;
+      if (onlineIndexCellDownloadMarkers.includes(marker) || onlineTitleLinkDownloadMarkers.includes(marker)) return false;
+      const rowText = String(row.textContent || '');
+      return rowText.includes(parentText);
+    });
+    const offlineArtistDownloadMarkers = Array.from(document.querySelectorAll("#studify-offline-root .studify-row-artists > [data-studify-offline-download-icon-placement='artist']"))
+      .filter((marker) => visible(marker));
+    const offlineDownloadCellMarkers = Array.from(document.querySelectorAll("#studify-offline-root .studify-row-download [data-studify-offline-download-icon]"))
+      .filter((marker) => visible(marker));
     const selectedOfflineRow = document.querySelector("[data-studify-track-row][data-studify-selected='true']");
     const hoveredOfflineRow = document.querySelector("[data-studify-track-row][data-studify-hovered='true']");
     const hoveredPlayingOfflineRow = document.querySelector("[data-studify-track-row][data-studify-playing-visual='true'][data-studify-hovered='true']");
@@ -1018,6 +1569,18 @@
       studifySeededPlaylistTitle: seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-title]') ? String(seededPlaylist.querySelector('[data-studify-playlist-title]').textContent || '').trim() : null,
       studifySeededPlaylistSummary: seededPlaylist && seededPlaylist.querySelector('[data-studify-playlist-summary]') ? String(seededPlaylist.querySelector('[data-studify-playlist-summary]').textContent || '').trim() : null,
       studifySeededPlaylistCoverImageVisible: Boolean(seededPlaylist && seededPlaylist.querySelector('.studify-playlist-cover img')),
+      studifySeededPlaylistCoverImageSrc: seededPlaylist && seededPlaylist.querySelector('.studify-playlist-cover img') ? String(seededPlaylist.querySelector('.studify-playlist-cover img').getAttribute('src') || seededPlaylist.querySelector('.studify-playlist-cover img').currentSrc || '') : '',
+      studifySeededTrackArtworkSrcs: seededTrackArtworkSrcs,
+      studifySeededTrackArtworkMediaCacheCount: seededTrackArtworkSrcs.filter((src) => src.includes('/media-cache/')).length,
+      studifyOnlineDownloadMarkerCount: visibleOnlineDownloadMarkers.length,
+      studifyOnlineDownloadMarkerDownloadedCount: visibleOnlineDownloadMarkers.filter((marker) => marker.getAttribute('data-studify-download-marker') === 'downloaded').length,
+      studifyOnlineDownloadMarkerPendingCount: visibleOnlineDownloadMarkers.filter((marker) => marker.getAttribute('data-studify-download-marker') === 'pending').length,
+      studifyOnlineDownloadMarkerArtistPlacementCount: onlineArtistDownloadMarkers.length,
+      studifyOnlineDownloadMarkerIndexCellCount: onlineIndexCellDownloadMarkers.length,
+      studifyOnlineDownloadMarkerTitleLinkCount: onlineTitleLinkDownloadMarkers.length,
+      studifyOnlineDownloadMarkerAbsoluteCount: onlineAbsoluteDownloadMarkers.length,
+      studifyOfflineDownloadIconArtistPlacementCount: offlineArtistDownloadMarkers.length,
+      studifyOfflineDownloadIconCellPlacementCount: offlineDownloadCellMarkers.length,
       studifySeededTrackRowCount: document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]").length,
       studifySeededPlayableTrackRowCount: Array.from(document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]")).filter((row) => row.getAttribute('data-studify-track-playable') === 'true').length,
       studifySeededUnplayableTrackRowCount: Array.from(document.querySelectorAll("[data-studify-track-row='true'], [data-studify-track-row]")).filter((row) => row.getAttribute('data-studify-track-playable') === 'false').length,
@@ -1171,6 +1734,48 @@
       studifyDownloadInterceptCount: downloadInterceptor ? Number(downloadInterceptor.interceptCount || 0) : 0,
       studifyDownloadInterceptMessage: downloadEvent ? String(downloadEvent.message || '') : null,
       studifyDownloadInterceptPlaylist: downloadEvent && downloadEvent.playlist ? String(downloadEvent.playlist.name || downloadEvent.playlist.uri || '') : null,
+      studifyDownloadInterceptPlaylistHref: downloadEvent && downloadEvent.playlist ? String(downloadEvent.playlist.href || '') : '',
+      studifyDownloadInterceptPlaylistUri: downloadEvent && downloadEvent.playlist ? String(downloadEvent.playlist.uri || '') : '',
+      studifyDownloadInterceptPlaylistCanonicalRef: downloadEvent && downloadEvent.playlist ? String(downloadEvent.playlist.canonicalRef || '') : '',
+      studifyDownloadInterceptSuppressedNavigation: downloadInterceptor ? String(downloadInterceptor.lastSuppressedNavigation || '') : '',
+      studifyDownloadActionSuccess: Boolean(lastDownloadAction && lastDownloadAction.success),
+      studifyDownloadActionTarget: lastDownloadAction ? String(lastDownloadAction.target || '') : '',
+      studifyDownloadActionTargetLabel: lastDownloadAction ? String(lastDownloadAction.targetLabel || '') : '',
+      studifyDownloadActionReason: lastDownloadAction ? String(lastDownloadAction.reason || '') : '',
+      studifyDownloadActionCandidateLabels: lastDownloadAction && Array.isArray(lastDownloadAction.candidateLabels) ? lastDownloadAction.candidateLabels : [],
+      studifyDownloadBackendStatus: downloadInterceptor ? String(downloadInterceptor.backendStatus || '') : '',
+      studifyDownloadBackendError: downloadInterceptor ? String(downloadInterceptor.backendError || '') : '',
+      studifyDownloadBackendResultOk: Boolean(downloadInterceptor && downloadInterceptor.backendResult && downloadInterceptor.backendResult.ok),
+      studifyBackendClientInstalled: Boolean(backendClient),
+      studifyBackendClientVersion: backendClient && backendClient.version ? String(backendClient.version) : null,
+      studifyBackendBaseUrl: backendClient && typeof backendClient.getBackendBaseUrl === 'function' ? String(backendClient.getBackendBaseUrl()) : '',
+      studifyBackendSpotifyTokenAvailable: Boolean(
+        backendDownloadState.spotifyTokenAvailable ||
+        backendDownloadState.spotifyTokenCapturedAt ||
+        (backendClient && typeof backendClient.getSpotifyAccessToken === 'function' && backendClient.getSpotifyAccessToken())
+      ),
+      studifyBackendSpotifyTokenCapturedAt: String(backendDownloadState.spotifyTokenCapturedAt || ''),
+      studifyBackendSpotifyTokenSource: String(backendDownloadState.spotifyTokenSource || ''),
+      studifyBackendDownloadJobTokenAvailable: Boolean(backendDownloadState.lastJob && backendDownloadState.lastJob.spotifyAccessTokenAvailable),
+      studifyBackendDownloadRequestPlaylistName: String(backendDownloadState.lastRequest && backendDownloadState.lastRequest.playlist && backendDownloadState.lastRequest.playlist.name || ''),
+      studifyBackendDownloadRequestPlaylistHref: String(backendDownloadState.lastRequest && backendDownloadState.lastRequest.playlist && backendDownloadState.lastRequest.playlist.href || ''),
+      studifyBackendDownloadRequestPlaylistUri: String(backendDownloadState.lastRequest && backendDownloadState.lastRequest.playlist && backendDownloadState.lastRequest.playlist.uri || ''),
+      studifyBackendDownloadRequestPlaylistCanonicalRef: String(
+        backendDownloadState.lastRequest && (
+          backendDownloadState.lastRequest.playlistRef ||
+          backendDownloadState.lastRequest.playlist && backendDownloadState.lastRequest.playlist.canonicalRef
+        ) || ''
+      ),
+      studifyBackendDownloadJobPlaylistRef: String(backendDownloadState.lastJob && backendDownloadState.lastJob.playlistRef || ''),
+      studifyBackendDownloadRequestLimit: Number(backendDownloadState.lastRequest && backendDownloadState.lastRequest.limit || 0),
+      studifyBackendDownloadRequestPlaylistNameDirect: String(backendDownloadState.lastRequest && backendDownloadState.lastRequest.playlistName || ''),
+      studifyBackendDownloadRequestTargetUrl: String(backendDownloadState.lastRequest && backendDownloadState.lastRequest.targetUrl || ''),
+      studifyBackendDownloadRequestSpotifyTokenSent: Boolean(backendDownloadState.lastRequest && backendDownloadState.lastRequest.spotifyAccessToken),
+      studifyBackendDownloadStatus: String(backendDownloadState.status || ''),
+      studifyBackendDownloadError: String(backendDownloadState.lastError || ''),
+      studifyBackendDownloadResultOk: Boolean(backendDownloadState.lastResult && backendDownloadState.lastResult.ok),
+      studifyBackendDownloadAudioCount: Number(backendDownloadState.lastResult && backendDownloadState.lastResult.audioCount || 0),
+      studifyBackendDownloadCacheImportedAt: String(backendDownloadState.cacheImportedAt || ''),
       studifyPlaylistScrollCaptureInstalled: Boolean(scrollCapture),
       studifyPlaylistScrollCaptureVersion: scrollCapture && scrollCapture.version ? String(scrollCapture.version) : null,
       studifyPlaylistScrollCaptureStatus: scrollCapture ? String(scrollCapture.status || '') : null,
@@ -1184,6 +1789,7 @@
       studifyDownloadCachePlaylistCount: downloadCacheSummaries.length,
       studifyDownloadCachePlaylistNames: downloadCacheSummaries.map((playlist) => playlist.name),
       studifyDownloadCachePlaylistKeys: downloadCacheSummaries.map((playlist) => playlist.key),
+      studifyDownloadCacheAudioTrackCount: downloadCacheSummaries.reduce((sum, playlist) => sum + Number(playlist.audioTrackCount || 0), 0),
       locationHref: String(window.location && window.location.href || ''),
       studifyDownloadCachePlaylistSummaries: downloadCacheSummaries,
       studifyDownloadCacheSharedDownloadedSongCount: sharedDownloadSummaries.length,
@@ -1228,12 +1834,18 @@
       studifyOfflineAudioExecutionCurrentTimeMs: Number(offlineAudioProbe.currentTimeMs || 0),
       studifyOfflineAudioExecutionReadyState: Number(offlineAudioProbe.readyState || 0),
       studifyOfflineAudioExecutionError: offlineAudioProbe.error || null,
+      studifyMiddlePlaylistLayoutComparison: window.__studifyMiddlePlaylistLayoutComparison || null,
+      studifyMiddlePlaylistLayoutFailureCount: window.__studifyMiddlePlaylistLayoutComparison && Array.isArray(window.__studifyMiddlePlaylistLayoutComparison.failures)
+        ? window.__studifyMiddlePlaylistLayoutComparison.failures.length
+        : 0,
+      studifyMiddlePlaylistOnlineLayoutCaptured: Boolean(window.__studifyMiddlePlaylistOnlineLayout && window.__studifyMiddlePlaylistOnlineLayout.found),
+      studifyMiddlePlaylistOfflineLayoutCaptured: Boolean(window.__studifyMiddlePlaylistOfflineLayout && window.__studifyMiddlePlaylistOfflineLayout.found),
       hasOfflineUi: Boolean(choose(selectors.home)),
       hasPlaylistUi: Boolean(choose(selectors.playlistRoot) || rows.length > 0)
     };
   };
 
-  const registryOptionalActions = new Set(['openHome', 'openPlaylist', 'toggleStudifyMode', 'setStudifyMode', 'studifyStartRealAudioExecution', 'studifyHoverFirstPlayableOfflineRow', 'studifyClickFirstPlayableOfflineRow', 'studifyClickLastPlayableOfflineRow', 'studifyDragProgressSliderToEnd', 'extractSpotifyUiRegistry', 'studifyClickSidebarPlaylistPlayIcon']);
+  const registryOptionalActions = new Set(['openHome', 'openPlaylist', 'openPlaylistById', 'toggleStudifyMode', 'setStudifyMode', 'studifyStartRealAudioExecution', 'studifyHoverFirstPlayableOfflineRow', 'studifyClickFirstPlayableOfflineRow', 'studifyClickLastPlayableOfflineRow', 'studifyDragProgressSliderToEnd', 'extractSpotifyUiRegistry', 'studifyCaptureMiddlePlaylistLayoutBaseline', 'studifyClickSidebarPlaylistPlayIcon']);
   const registryOptionalAssertions = new Set([
     'homeLoaded',
     'offlineModeClean',
@@ -1261,6 +1873,7 @@
     'studifyOfflinePlaybackControllerSyncedToUi',
     'studifyOfflineNextChangedVisibleUi',
     'studifyOfflinePreviousReturnedVisibleUi',
+    'studifyOfflineMiddlePlaylistLayoutParity',
     'studifyOfflineRowClickStartsOfflineAudio',
     'studifyOfflineNativePlayPausePausesOfflineAudio',
     'studifyOfflineNativePlayPauseUsesOfflineAudio',
@@ -1345,6 +1958,36 @@
     if (name === 'extractSpotifyUiRegistry') {
       return Object.assign({ action: name }, extractSpotifyUiRegistry(payload));
     }
+    if (name === 'openPlaylistById') {
+      const playlistId = String(payload.playlistId || payload.id || '').trim();
+      if (!/^[A-Za-z0-9]{22}$/.test(playlistId)) {
+        return { success: false, action: name, reason: 'invalid-playlist-id', probe: probe() };
+      }
+      const href = `https://xpui.app.spotify.com/playlist/${playlistId}`;
+      window.__studifyLastOpenedPlaylist = {
+        name: String(payload.playlist || playlistId),
+        label: 'playlist-id-direct-navigation',
+        href,
+        capturedAt: Date.now()
+      };
+      navigateSpotifyHref(href);
+      return { success: true, action: name, href, navigatedByHref: true, probe: probe() };
+    }
+    if (name === 'studifyCaptureMiddlePlaylistLayoutBaseline') {
+      let layout = captureMiddlePlaylistLayout(payload.mode || 'online');
+      if ((!layout || !layout.found) && payload.fallback === 'test-online-default') {
+        layout = defaultTestMiddlePlaylistOnlineLayout();
+      }
+      window.__studifyMiddlePlaylistOnlineLayout = layout;
+      window.__studifyMiddlePlaylistLayoutComparison = null;
+      return {
+        success: Boolean(layout && layout.found),
+        action: name,
+        layout,
+        reason: layout && layout.found ? '' : 'middle-playlist-layout-not-found',
+        probe: probe()
+      };
+    }
     if (name === 'clickSeededBottomPlayerControl') {
       const control = String(payload.control || '').trim();
       const target = control ? document.querySelector(`[data-studify-offline-bottom-player-clone="true"] [data-studify-banner-control="${control}"]`) : null;
@@ -1369,10 +2012,75 @@
       if (existing.playlistRowCount > 0 && !payload.forceClick) {
         return { success: true, action: name, alreadyOpen: true, probe: existing };
       }
+      const directCachedHref = payload.directFromCache ? cachedPlaylistHrefByName(payload.playlist || '') : '';
+      if (directCachedHref) {
+        window.__studifyLastOpenedPlaylist = {
+          name: String(payload.playlist || ''),
+          label: 'studify-cache-direct-navigation',
+          href: directCachedHref,
+          capturedAt: Date.now()
+        };
+        navigateSpotifyHref(directCachedHref);
+        return {
+          success: true,
+          action: name,
+          target: null,
+          href: directCachedHref,
+          navigatedByHref: true,
+          click: { success: false, reason: 'direct-from-cache-requested' },
+          reason: '',
+          probe: probe()
+        };
+      }
       const fallback = choose(selectors.playlistContainer, { playlist: payload.playlist, index: payload.index });
       const fallbackLabel = normalize(labelOf(fallback));
       const node = playlistByVisibleText(payload.playlist) || (fallbackLabel.startsWith('play ') ? null : fallback);
-      return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
+      const href = playlistHrefOf(node);
+      const cachedHref = !href ? cachedPlaylistHrefByName(payload.playlist || '') : '';
+      if (!node && cachedHref) {
+        window.__studifyLastOpenedPlaylist = {
+          name: String(payload.playlist || ''),
+          label: 'studify-cache-direct-navigation',
+          href: cachedHref,
+          capturedAt: Date.now()
+        };
+        navigateSpotifyHref(cachedHref);
+        return {
+          success: true,
+          action: name,
+          target: null,
+          href: cachedHref,
+          navigatedByHref: true,
+          click: { success: false, reason: 'playlist-target-not-visible' },
+          reason: '',
+          probe: probe()
+        };
+      }
+      const click = pointerClickNode(node);
+      let navigatedByHref = false;
+      if (href) {
+        window.__studifyLastOpenedPlaylist = {
+          name: String(payload.playlist || ''),
+          label: node ? labelOf(node).slice(0, 200) : '',
+          href,
+          capturedAt: Date.now()
+        };
+      }
+      const checked = playlistOpenedFor(payload);
+      if (!checked.opened && href) {
+        navigatedByHref = true;
+        navigateSpotifyHref(href);
+      }
+      return {
+        success: click.success || Boolean(href),
+        action: name,
+        target: node ? labelOf(node).slice(0, 200) : null,
+        href,
+        navigatedByHref,
+        click,
+        reason: click.success || href ? '' : 'playlist-click-target-not-found',
+        probe: probe()
+      };
     }
     if (name === 'studifyClickSidebarPlaylistPlayIcon') {
       const baseline = probe();
@@ -1456,8 +2164,21 @@
       return { success: interact(node, 'hover'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'triggerDownload') {
-      const node = playlistDownloadButton();
-      return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
+      const candidates = playlistDownloadCandidates();
+      const node = candidates[0]?.node || null;
+      const click = node ? pointerClickNode(node) : { success: false, reason: 'missing-download-button' };
+      lastDownloadAction = {
+        success: Boolean(node && click.success),
+        action: name,
+        target: node ? labelOf(node).slice(0, 200) : null,
+        targetLabel: node ? downloadControlLabel(node) : '',
+        source: candidates[0] ? candidates[0].source : '',
+        reason: node ? (click.success ? '' : click.reason || 'download-click-failed') : 'real-playlist-download-button-not-found',
+        candidateLabels: candidates.slice(0, 8).map((entry) => entry.label).filter(Boolean),
+        click
+      };
+      window.__studifyLastDownloadAction = lastDownloadAction;
+      return Object.assign({}, lastDownloadAction, { probe: probe() });
     }
     if (name === 'capturePlaylistMembership') {
       const capture = window.__studifyPlaylistScrollCapture || null;
@@ -1758,6 +2479,15 @@
         state.studifySeededPlaylistControlsVisible === true &&
         state.studifySeededPlaylistControlsRightVisible === true &&
         state.studifyVisibleHomeFilterChipCount === 0;
+    }
+    else if (name === 'studifyOfflineMiddlePlaylistLayoutParity') {
+      expected = 'offline Test playlist middle region matches the captured online playlist header, actionbar, and row layout contract';
+      const online = window.__studifyMiddlePlaylistOnlineLayout || null;
+      const offline = captureMiddlePlaylistLayout('offline');
+      const comparison = compareMiddlePlaylistLayout(online, offline, payload);
+      window.__studifyMiddlePlaylistOfflineLayout = offline;
+      window.__studifyMiddlePlaylistLayoutComparison = comparison;
+      pass = comparison.pass === true;
     }
     else if (name === 'studifyOfflineSurfacesDisabled') {
       expected = 'offline mode is active and Studify offline surfaces are intentionally disabled';
@@ -2575,7 +3305,97 @@
       expected = 'Studify download interceptor caught the playlist download click';
       pass = state.studifyDownloadInterceptorInstalled === true &&
         state.studifyDownloadInterceptCount > 0 &&
-        normalize(state.studifyDownloadInterceptMessage) === 'hello world';
+        (normalize(state.studifyDownloadInterceptMessage) === 'backend download requested' || normalize(state.studifyDownloadInterceptMessage) === 'hello world');
+    }
+    else if (name === 'studifyDownloadTargetReal') {
+      expected = 'triggerDownload clicked a real playlist download/offline control, not top chrome navigation';
+      const target = normalize(state.studifyDownloadActionTarget + ' ' + state.studifyDownloadActionTargetLabel);
+      pass = state.studifyDownloadActionSuccess === true &&
+        (target.includes('download') || target.includes('offline')) &&
+        !isNavigationControlLabel(target);
+    }
+    else if (name === 'studifyBackendDownloadCompleted') {
+      expected = 'Studify backend completed the exporter download and imported an audio-backed cache';
+      const wantedPlaylist = normalize(payload.playlist || '');
+      const minAudio = Number(payload.minAudio || 1);
+      const playlistOk = !wantedPlaylist || (state.studifyDownloadCachePlaylistNames || []).some((nameValue) => normalize(nameValue).includes(wantedPlaylist));
+      pass = state.studifyBackendClientInstalled === true &&
+        normalize(state.studifyBackendDownloadStatus || state.studifyDownloadBackendStatus) === 'completed' &&
+        (state.studifyBackendDownloadResultOk === true || state.studifyDownloadBackendResultOk === true) &&
+        Number(state.studifyBackendDownloadAudioCount || state.studifyDownloadCacheAudioTrackCount || 0) >= minAudio &&
+        Boolean(state.studifyBackendDownloadCacheImportedAt) &&
+        playlistOk;
+    }
+    else if (name === 'studifyBackendDownloadHandleCompleted') {
+      expected = 'Studify download button posted to download-handle, did not send a Spotify bearer token, and imported an audio-backed cache';
+      const wantedPlaylist = normalize(payload.playlist || '');
+      const minAudio = Number(payload.minAudio || 1);
+      const targetUrl = String(state.studifyBackendDownloadRequestTargetUrl || '');
+      const playlistOk = !wantedPlaylist || normalize(state.studifyBackendDownloadRequestPlaylistNameDirect || state.studifyBackendDownloadRequestPlaylistName || '').includes(wantedPlaylist) ||
+        (state.studifyDownloadCachePlaylistNames || []).some((nameValue) => normalize(nameValue).includes(wantedPlaylist));
+      pass = state.studifyBackendClientInstalled === true &&
+        /:\/\/(\[::1\]|localhost|127\.0\.0\.1):8000\/download$/i.test(targetUrl) &&
+        state.studifyBackendDownloadRequestSpotifyTokenSent === false &&
+        normalize(state.studifyBackendDownloadStatus || state.studifyDownloadBackendStatus) === 'completed' &&
+        (state.studifyBackendDownloadResultOk === true || state.studifyDownloadBackendResultOk === true) &&
+        Number(state.studifyBackendDownloadAudioCount || state.studifyDownloadCacheAudioTrackCount || 0) >= minAudio &&
+        Boolean(state.studifyBackendDownloadCacheImportedAt) &&
+        playlistOk;
+    }
+    else if (name === 'studifyBackendSpotifyAuthCaptured') {
+      expected = 'Studify backend client has captured a Spotify Bearer token for exporter auth';
+      pass = state.studifyBackendClientInstalled === true &&
+        (state.studifyBackendSpotifyTokenAvailable === true || state.studifyBackendDownloadJobTokenAvailable === true);
+    }
+    else if (name === 'studifyBackendPlaylistRefCanonical') {
+      expected = 'Studify download request and backend job use canonical spotify:playlist refs without XPUI URLs';
+      const requestRef = String(state.studifyBackendDownloadRequestPlaylistCanonicalRef || state.studifyBackendDownloadRequestPlaylistUri || '');
+      const jobRef = String(state.studifyBackendDownloadJobPlaylistRef || '');
+      const requestHref = String(state.studifyBackendDownloadRequestPlaylistHref || '');
+      const interceptHref = String(state.studifyDownloadInterceptPlaylistHref || '');
+      const canonicalPattern = /^spotify:playlist:[A-Za-z0-9]{22}$/;
+      pass = state.studifyBackendClientInstalled === true &&
+        canonicalPattern.test(requestRef) &&
+        (!jobRef || canonicalPattern.test(jobRef)) &&
+        !/xpui\.app\.spotify\.com/i.test(requestRef + ' ' + jobRef + ' ' + requestHref + ' ' + interceptHref);
+    }
+    else if (name === 'studifyDownloadedAudioCacheContainsPlaylist') {
+      expected = 'Studify localStorage download cache contains the requested playlist with audio downloads';
+      const wantedPlaylist = normalize(payload.playlist || '');
+      const minAudio = Number(payload.minAudio || 1);
+      pass = (state.studifyDownloadCachePlaylistSummaries || []).some((summary) => {
+        return (!wantedPlaylist || normalize(summary.name).includes(wantedPlaylist)) &&
+          Number(summary.audioTrackCount || 0) >= minAudio;
+      });
+    }
+    else if (name === 'studifyOfflineSchemaV3TestPlaylistLoaded') {
+      expected = 'offline mode renders the Test playlist from the new cache schema with three playable rows, artwork, and downloaded icons';
+      const wantedPlaylist = normalize(payload.playlist || 'test');
+      const expectedRows = Number(payload.trackCount || 3);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifySeededPlaylistVisible === true &&
+        normalize(state.studifySeededPlaylistTitle || '').includes(wantedPlaylist) &&
+        Number(state.studifySeededTrackRowCount || 0) === expectedRows &&
+        Number(state.studifySeededPlayableTrackRowCount || 0) === expectedRows &&
+        Number(state.studifyOfflineDownloadIconCount || 0) >= expectedRows &&
+        state.studifySeededPlaylistCoverImageVisible === true &&
+        Number(state.studifySeededTrackArtworkMediaCacheCount || 0) >= 1;
+    }
+    else if (name === 'studifyOnlineDownloadIconsBesideArtists') {
+      expected = 'online playlist downloaded markers sit beside the artist/subtitle text, never in the index column or track title link';
+      const minIcons = Number(payload.minIcons || 1);
+      pass = Number(state.studifyOnlineDownloadMarkerCount || 0) >= minIcons &&
+        Number(state.studifyOnlineDownloadMarkerArtistPlacementCount || 0) >= minIcons &&
+        Number(state.studifyOnlineDownloadMarkerIndexCellCount || 0) === 0 &&
+        Number(state.studifyOnlineDownloadMarkerTitleLinkCount || 0) === 0 &&
+        Number(state.studifyOnlineDownloadMarkerAbsoluteCount || 0) === 0;
+    }
+    else if (name === 'studifyOfflineDownloadIconsBesideArtists') {
+      expected = 'offline playlist downloaded markers sit to the left of artist names and no longer occupy the separate download column';
+      const minIcons = Number(payload.minIcons || 1);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Number(state.studifyOfflineDownloadIconArtistPlacementCount || 0) >= minIcons &&
+        Number(state.studifyOfflineDownloadIconCellPlacementCount || 0) === 0;
     }
     else if (name === 'premiumDownloadPopupSuppressed') {
       expected = 'Spotify Premium download upsell is not visible after Studify intercept';
@@ -2610,7 +3430,7 @@
   };
 
   window.__studifySemanticRuntime = {
-    version: '1.0.18',
+    version: '1.0.27',
     selectors,
     probe,
     action,

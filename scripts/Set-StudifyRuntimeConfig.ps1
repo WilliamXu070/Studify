@@ -76,6 +76,7 @@ if ($null -ne $fixture) {
 $parent = Split-Path -Parent $FixturePath
 $sidecarLibraryPath = if ($parent) { Join-Path $parent 'studify-library.json' } else { $null }
 $sidecarDownloadSeedPath = if ($parent) { Join-Path $parent 'studify-download-cache.seed.json' } else { $null }
+$downloadCacheRoot = if ($parent) { Join-Path $parent 'studify-download-cache' } else { '' }
 if ($ResetPlaylistCaptureCache -and $sidecarLibraryPath -and (Test-Path -LiteralPath $sidecarLibraryPath -PathType Leaf)) {
     Remove-Item -LiteralPath $sidecarLibraryPath -Force -ErrorAction SilentlyContinue
 }
@@ -113,6 +114,11 @@ $properties['studifyRuntimeConfig'] = [ordered]@{
     schemaVersion = 1
     mode = $Mode
     generatedAt = (Get-Date).ToUniversalTime().ToString('o')
+    backendBaseUrl = 'http://127.0.0.1:43879/studify'
+    localMediaBaseUrl = 'http://127.0.0.1:43879/media'
+    downloadCacheBaseUrl = 'http://127.0.0.1:43879/media-cache'
+    downloadHandleBaseUrl = 'http://[::1]:8000'
+    downloadCacheRoot = $downloadCacheRoot
     capabilities = [ordered]@{
         offlineFixture = $false
         networkPatches = $false
@@ -122,6 +128,7 @@ $properties['studifyRuntimeConfig'] = [ordered]@{
         probe = $enableProbe
         deepDomPatch = $false
         downloadMarkers = $false
+        downloadHandle = $true
         onlineSignalsPatch = $false
         offlineShell = $isOffline
         disableOfflineHome = [bool]$DisableOfflineHome
