@@ -4,9 +4,11 @@ const path = require("path");
 const { URL } = require("url");
 
 const auth = require("./src/auth");
+const csv = require("./src/csv");
+const discoveryManifest = require("./src/discovery-manifest");
+const sldl = require("./src/sldl");
 const spotify = require("./src/spotify");
 const studifyCache = require("./src/studify-cache");
-const spotdl = require("./src/spotdl");
 
 const PORT = Number(process.env.DOWNLOAD_HANDLE_PORT || process.env.PORT || 8000);
 const HOST = process.env.DOWNLOAD_HANDLE_HOST || "::1";
@@ -119,6 +121,8 @@ async function handleDownload(req, res) {
   const limit = Math.max(0, Math.min(500, Number(payload.limit || 0) || 0));
   const skipAudio = Boolean(payload.skipAudio);
   const dryRunAudio = Boolean(payload.dryRunAudio);
+  const discoveryOnly = Boolean(payload.discoveryOnly || payload.mode === "discovery");
+  const expectedTrackCount = Math.max(0, Number(payload.expectedTrackCount || 0) || 0);
   if (!playlistName) {
     sendJson(res, 400, { ok: false, status: "failed", error: "POST /download requires playlistName." });
     return;
@@ -154,10 +158,49 @@ async function handleDownload(req, res) {
   }
   try {
     const data = await spotify.getExportData(token, playlistName, limit);
+    if (discoveryOnly) {
+      const discovery = discoveryManifest.buildDiscoveryManifest({
+        playlist: data.playlist,
+        items: data.items,
+        expectedTrackCount
+      });
+      const files = discoveryManifest.writeDiscoveryFiles({
+        manifest: discovery.manifest,
+        report: discovery.report,
+        exportsDir: EXPORTS_DIR
+      });
+      sendJson(res, discovery.validation.ok ? 200 : 422, {
+        ok: discovery.validation.ok,
+        status: discovery.validation.ok ? "discovery_ready" : "discovery_failed",
+        mode: "discovery",
+        playlistName: discovery.manifest.playlistName,
+        playlistKey: discovery.manifest.playlistUri,
+        expectedTrackCount: discovery.validation.expectedTrackCount,
+        trackCount: discovery.validation.actualTrackCount,
+        uniqueTrackIdCount: discovery.validation.uniqueTrackIdCount,
+        validation: discovery.validation,
+        manifestJsonPath: files.manifestJsonPath,
+        manifestCsvPath: files.manifestCsvPath,
+        reportJsonPath: files.reportJsonPath,
+        manifestCsvRowCount: files.manifestCsvRowCount,
+        reportPendingSearchCount: files.reportPendingSearchCount,
+        searchStarted: false,
+        sldlStarted: false,
+        message: discovery.validation.ok
+          ? "Discovery manifest written and stopped before sldl search."
+          : "Discovery manifest failed strict source metadata gates; search was not started."
+      });
+      return;
+    }
     const result = await studifyCache.writeStudifyCache({
       playlist: data.playlist,
       items: data.items,
       cacheRoot: CACHE_ROOT
+    });
+    const csvResult = csv.writePlaylistCsv({
+      playlist: data.playlist,
+      items: data.items,
+      exportsDir: EXPORTS_DIR
     });
     let audioResult = {
       ok: true,
@@ -171,10 +214,11 @@ async function handleDownload(req, res) {
       commandResults: []
     };
     if (!skipAudio) {
-      audioResult = await spotdl.runSpotdlForCache({
+      audioResult = await sldl.runSldlForCache({
         cachePath: result.cachePath,
         cacheRoot: result.cacheRoot,
         playlistKey: result.playlistKey,
+        csvPath: csvResult.csvPath,
         dryRun: dryRunAudio
       });
     }
@@ -190,22 +234,26 @@ async function handleDownload(req, res) {
       playlistKey: result.playlistKey,
       cachePath: result.cachePath,
       cacheRoot: result.cacheRoot,
+      csvPath: csvResult.csvPath,
+      csvFileName: csvResult.fileName,
+      csvTrackCount: csvResult.trackCount,
       schemaVersion: 3,
       audioStatus: audioResult.audioCount > 0 ? "audio" : "metadata-only",
-      spotdlMode: audioResult.mode,
+      sldlMode: audioResult.mode,
       alreadyDownloadedCount: audioResult.alreadyDownloadedCount,
       requestedDownloadCount: audioResult.requestedDownloadCount,
       audioCount: audioResult.audioCount,
       missingAfterDownload: audioResult.missingAfterDownload,
-      spotdlCommands: audioResult.commands,
-      spotdlCommandResults: audioResult.commandResults,
-      spotdlStdoutLog: audioResult.stdoutLog || "",
-      spotdlStderrLog: audioResult.stderrLog || "",
-      spotdlBin: audioResult.spotdlBin || "",
+      sldlCommands: audioResult.commands,
+      sldlCommandResults: audioResult.commandResults,
+      sldlStdoutLog: audioResult.stdoutLog || "",
+      sldlStderrLog: audioResult.stderrLog || "",
+      sldlBin: audioResult.sldlBin || "",
       toolsDir: audioResult.toolsDir || "",
+      downloadDir: audioResult.downloadDir || "",
       message: skipAudio
-        ? "Studify schema v3 JSON cache written; audio download skipped by request."
-        : "Studify schema v3 JSON cache written and SpotDL audio stage completed or reported missing tracks."
+        ? "Studify schema v3 JSON and CSV written; audio download skipped by request."
+        : "Studify schema v3 JSON and CSV written; sldl audio stage completed or reported missing tracks."
     });
   } catch (err) {
     sendJson(res, 500, {
