@@ -34,6 +34,7 @@
       if (!src) return "";
       if (audio.src !== src) {
         audio.src = src;
+        try { audio.currentTime = 0; } catch (_) {}
       }
       lastSrc = src;
       return src;

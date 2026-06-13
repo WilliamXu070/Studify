@@ -261,6 +261,19 @@ Avoids a false pass where capturing two playlists duplicates full song objects o
 Verification method:
 Run unit tests for `playlistScrollCapture.js` and `backendClient.js`, then run the strict platform flow `studify-overlap-download-visible-across-playlists` and report screenshot artifacts.
 
+## Golden flow protection
+
+Existing golden flow test files under `tests/platform/flows/` are the regression suite. Never alter them without explicit user approval.
+
+Violations caught in practice:
+- Changing `nativeKeyPress` to `keyPress` in a golden flow to work around a real keyboard interception bug bypasses the entire purpose of the test.
+
+Rules:
+1. Golden flow files are read-only unless the user explicitly says "edit this flow" or grants approval.
+2. If a golden flow fails, fix the runtime code, not the flow.
+3. If you need a different key dispatch mechanism for diagnosis, create a debug flow (`*-debug.json`), do not modify the golden flow.
+4. If the golden flow's test technique (e.g. `nativeKeyPress` via `SendKeys`) is unreliable, document the limitation and propose an infrastructure fix — do not silently substitute a different dispatch method.
+
 ## Bad tests
 
 - Only checking that a file exists.

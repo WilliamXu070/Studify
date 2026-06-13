@@ -577,12 +577,26 @@ function Update-SpotXLabOfflineHelper {
         (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackStore.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackSelectors.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackController.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\homeView.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\playlistPage.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\rightPanel.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\bottomPlayerTemplate.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\bottomPlayer.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\nativeBottomPlayerAdapter.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\offlineShell.js')
+    )
+    $studifyStylePaths = @(
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\shell.css'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\homeView.css'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\playlistPage.css'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\trackRows.css'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\rightPanel.css'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\styles\bottomPlayer.css')
     )
     $archivePath = Join-Path (Join-Path $SpotifyPath 'Apps') 'xpui.spa'
 
     function Get-OfflineHelperFingerprint {
-        param([string]$TemplatePath, [string]$FixturePath, [string]$RuntimeBoundaryPath, [string[]]$StudifyModulePaths)
+        param([string]$TemplatePath, [string]$FixturePath, [string]$RuntimeBoundaryPath, [string[]]$StudifyModulePaths, [string[]]$StudifyStylePaths)
 
         $templateHash = if (Test-Path -LiteralPath $TemplatePath -PathType Leaf) {
             (Get-FileHash -LiteralPath $TemplatePath -Algorithm SHA256).Hash
@@ -610,10 +624,18 @@ function Update-SpotXLabOfflineHelper {
             }
         }) -join ',')
 
-        return ($templateHash + '|' + $runtimeBoundaryHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v7')
+        $studifyStyleHash = (($StudifyStylePaths | ForEach-Object {
+            if (Test-Path -LiteralPath $_ -PathType Leaf) {
+                (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
+            } else {
+                'missing'
+            }
+        }) -join ',')
+
+        return ($templateHash + '|' + $runtimeBoundaryHash + '|' + $studifyModuleHash + '|' + $studifyStyleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v8')
     }
 
-    $fingerprint = Get-OfflineHelperFingerprint -TemplatePath $templatePath -FixturePath $FixturePath -RuntimeBoundaryPath $runtimeBoundaryPath -StudifyModulePaths $studifyModulePaths
+    $fingerprint = Get-OfflineHelperFingerprint -TemplatePath $templatePath -FixturePath $FixturePath -RuntimeBoundaryPath $runtimeBoundaryPath -StudifyModulePaths $studifyModulePaths -StudifyStylePaths $studifyStylePaths
     if ($SkipIfUnchanged -and (Test-Path -LiteralPath $offlineHelperFingerprintPath -PathType Leaf)) {
         try {
             $previous = Get-Content -LiteralPath $offlineHelperFingerprintPath -Raw -Encoding UTF8
@@ -717,10 +739,16 @@ function Update-SpotXLabOfflineHelper {
     $helper = $template.Replace('/* SPOTX_OFFLINE_FIXTURES_JSON */ {"enabled":false,"tracks":[]}', $fixtureJson)
     $availableStudifyModules = @($studifyModulePaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
     if ($availableStudifyModules.Count -eq $studifyModulePaths.Count) {
+        $componentCss = (($studifyStylePaths | ForEach-Object {
+            if (Test-Path -LiteralPath $_ -PathType Leaf) {
+                Get-Content -LiteralPath $_ -Raw -Encoding UTF8
+            }
+        }) -join [Environment]::NewLine)
+        $componentCssJson = $componentCss | ConvertTo-Json -Compress
         $moduleSource = (($studifyModulePaths | ForEach-Object {
             Get-Content -LiteralPath $_ -Raw -Encoding UTF8
         }) -join [Environment]::NewLine)
-        $helper = "window.__studifyEmbeddedFixture = $fixtureJson;" + [Environment]::NewLine + $moduleSource
+        $helper = "window.__studifyEmbeddedFixture = $fixtureJson;" + [Environment]::NewLine + "window.__studifyOfflineComponentCss = $componentCssJson;" + [Environment]::NewLine + $moduleSource
     }
     elseif (-not [string]::IsNullOrWhiteSpace($runtimeBoundary)) {
         $helper = $runtimeBoundary + [Environment]::NewLine + $helper

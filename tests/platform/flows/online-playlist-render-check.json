@@ -9,7 +9,7 @@
   "actions": [
     { "action": "openHome", "name": "home.open" },
     { "assert": "homeLoaded", "name": "home.loaded", "timeoutMs": 15000 },
-    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Kale wll def like" },
+    { "action": "openPlaylist", "name": "playlist.open", "playlist": "Test" },
     { "assert": "playlistLoaded", "name": "playlist.loaded", "timeoutMs": 15000 },
     { "type": "snapshot", "name": "playlist.online.loaded" },
     { "type": "screenshot", "name": "playlist.online.loaded" }

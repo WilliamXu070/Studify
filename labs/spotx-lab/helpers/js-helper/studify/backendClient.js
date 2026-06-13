@@ -1,5 +1,5 @@
 (function installStudifyBackendClient(global) {
-  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "1.7.0") {
+  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "1.8.0") {
     return;
   }
 
@@ -20,6 +20,16 @@
     spotifyTokenCapturedAt: "",
     spotifyTokenSource: "",
     spotifyTokenAvailable: false
+  };
+  const soulseekState = {
+    status: "unknown",
+    connected: false,
+    username: "",
+    lastError: "",
+    soulseekQtInstalled: false,
+    soulseekQtRunning: false,
+    downloaderInstalled: false,
+    verifiedAt: ""
   };
 
   function toArray(value) {
@@ -700,6 +710,72 @@
           return normalizeDownloadStatus(download.status) === "audio" && Boolean(download.localMediaUrl || download.localDownloadUrl);
         }).length
       };
+    });
+  }
+
+  function updateSoulseekState(payload) {
+    const next = Object.assign({}, soulseekState, payload || {});
+    next.connected = Boolean(next.connected);
+    next.username = String(next.username || "");
+    next.lastError = String(next.lastError || next.error || "");
+    next.status = String(next.status || (next.connected ? "connected" : "needs_signin"));
+    Object.keys(soulseekState).forEach(function assign(key) {
+      soulseekState[key] = next[key];
+    });
+    try {
+      global.__studifySoulseekAuth = Object.assign({}, soulseekState);
+      global.dispatchEvent(new CustomEvent("studify:soulseek-auth-updated", { detail: Object.assign({}, soulseekState) }));
+    }
+    catch (_) {
+    }
+    return Object.assign({}, soulseekState);
+  }
+
+  function getSoulseekStatus() {
+    return requestJson(backendBaseUrl() + "/soulseek/status")
+      .then(updateSoulseekState)
+      .catch(function failed(error) {
+        return updateSoulseekState({
+          ok: false,
+          status: "failed",
+          connected: false,
+          lastError: error && error.message || String(error)
+        });
+      });
+  }
+
+  function openSoulseekSetup() {
+    return requestJson(backendBaseUrl() + "/soulseek/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ installIfMissing: true })
+    }).then(updateSoulseekState).catch(function failed(error) {
+      return updateSoulseekState({
+        ok: false,
+        status: "failed",
+        connected: false,
+        lastError: error && error.message || String(error)
+      });
+    });
+  }
+
+  function verifySoulseekCredentials(credentials) {
+    const payload = {
+      username: String(credentials && credentials.username || ""),
+      password: String(credentials && credentials.password || "")
+    };
+    return requestJson(backendBaseUrl() + "/soulseek/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(updateSoulseekState).catch(function failed(error) {
+      return updateSoulseekState({
+        ok: false,
+        status: "failed",
+        connected: false,
+        username: payload.username,
+        lastError: error && error.message || String(error)
+      });
     });
   }
 
@@ -1573,7 +1649,7 @@
   }
 
   global.__studifyBackendClient = {
-    version: "1.7.0",
+    version: "1.8.0",
     getOfflineState: getOfflineState,
     getPlaylistState: getPlaylistState,
     getPlaylists: getPlaylists,
@@ -1591,6 +1667,11 @@
     getExportifyAccessToken: readExportifyToken,
     ensureExportifyToken: ensureExportifyToken,
     captureSpotifyTokenFromRequest: captureSpotifyTokenFromRequest,
-    canonicalizePlaylistForDownload: enrichPlaylistForDownload
+    canonicalizePlaylistForDownload: enrichPlaylistForDownload,
+    getSoulseekStatus: getSoulseekStatus,
+    openSoulseekSetup: openSoulseekSetup,
+    verifySoulseekCredentials: verifySoulseekCredentials,
+    getSoulseekAuthState: function getSoulseekAuthState() { return Object.assign({}, soulseekState); }
   };
+  getSoulseekStatus();
 })(window);

@@ -62,6 +62,27 @@ This is better than relying only on DOM focus traps or synthetic CDP key events:
 those can pass while the real GUI Space key is still consumed by Spotify native
 playback.
 
+## Neutralize Spotify before toggling offline playback
+
+Every offline playback toggle path (`toggleOfflinePlaybackFromNativeControl`, `movePlayback`) must call `pauseNativeSpotifyPlaybackForOfflineEntry()` first — even if the capture-phase keydown listener already fired. Spotify's capture-phase listener may have registered before Studify's, meaning Spotify already started playing before Studify's `stopImmediatePropagation()` runs. The neutralization at the start of the toggle function catches this case by clicking Spotify's pause button before Studify touches its own audio.
+
+Example regression shape:
+
+```text
+Start online
+Toggle offline
+Open cached playlist
+Click playable row (Studify audio plays)
+Press Space (native key)
+If Spotify's capture listener fired first, it would start Spotify online playback.
+Studify's handler neutralizes Spotify, then toggles Studify audio.
+Assert document title did not change to Spotify track name.
+Assert playlist view is still visible (not replaced by Spotify now-playing UI).
+Assert studifyOfflinePlaybackNativeBridgeLastAction is 'play' or 'pause'.
+```
+
+This is better than relying solely on capture-phase `stopImmediatePropagation()` because listener registration order on `window`/`document` is unpredictable when Studify loads as a patch after Spotify's React init. The neutralization works regardless of which capture listener fires first.
+
 ## Bottom player repeat ownership
 
 Bottom-player repeat controls must be targeted by Studify-owned attributes, not

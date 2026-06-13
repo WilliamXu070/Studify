@@ -4504,6 +4504,7 @@
   }
 
   function shouldIgnoreSeededSpaceToggle(event) {
+    console.log("penis5");
     if (!event) return true;
     if (!isSeededSpaceKey(event)) return true;
     if (event.ctrlKey || event.metaKey || event.altKey) return true;
@@ -4528,15 +4529,23 @@
     return true;
   }
 
+  function logDiag(msg) {
+    (window.__studifyDiagnosticLogs || (window.__studifyDiagnosticLogs = [])).push(msg);
+    try { console.log(msg); } catch(e) {}
+  }
+
   function toggleSeededAudioFromSpace() {
+    console.log("penis6");
     const now = Date.now();
     if (now - seededAudioState.lastSpaceToggleAt < 25) return;
     seededAudioState.lastSpaceToggleAt = now;
+    logDiag("[Studify:offlineFixture] Space keydown intercepted - initiating seeded audio toggle");
     const playPauseButton =
       document.querySelector("[data-testid='control-button-playpause']") ||
       document.querySelector("[data-spotx-lab-side-play]") ||
       document.querySelector("[data-spotx-lab-seeded-play]");
     if (playPauseButton) {
+      logDiag("[Studify:offlineFixture] Dispatching synthetic pointerdown to play/pause button");
       const PointerEventCtor = window.PointerEvent || window.MouseEvent;
       const proxyEvent = new PointerEventCtor("pointerdown", {
         bubbles: true,
@@ -4547,10 +4556,12 @@
       playPauseButton.dispatchEvent(proxyEvent);
       return;
     }
+    logDiag("[Studify:offlineFixture] Toggling seeded audio directly (no button found)");
     toggleSeededAudio();
   }
 
   function installSeededKeyboardShortcuts() {
+    console.log("penis");
     if (document.__spotxLabKeyboardShortcutsInstalled) return;
     document.__spotxLabKeyboardShortcutsInstalled = true;
     const onSeededGlobalKeydown = function onSeededGlobalKeydown(event) {

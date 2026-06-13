@@ -9,16 +9,14 @@ Follow `AGENTS.md`.
 Before editing, return a scoped plan with:
 
 ```text
-Task summary
-Agent identity
-Isolated directory
-Exact files to modify
-Exact files to create
-Exact directories to create
-No-touch list
-Risk notes
-Approval request
+Modify
+Create
+Proposed approach
 ```
+
+Keep each proposed approach item to one short technical sentence.
+
+Do not print routine agent identity, isolated directory, no-touch, risk, registry, or approval-request boilerplate unless a real blocker, file conflict, scope expansion, or unusual risk must be surfaced.
 
 ## Registry
 

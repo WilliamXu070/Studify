@@ -99,16 +99,37 @@
 
     function move(direction, options) {
       const repeatMode = state.repeatMode;
-      const endedRepeatsCurrentTrack = Boolean(options.fromEnded && direction > 0 && repeatMode === "all");
-      const index = endedRepeatsCurrentTrack
-        ? queue.playableOrFirst(state.queue, state.queueIndex)
-        : state.shuffleMode !== "off"
-        ? (direction < 0
-            ? queue.previousShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed)
-            : queue.nextShuffleIndex(state.queue, state.queueIndex, repeatMode, state.shuffleSeed))
-        : (direction < 0
-            ? queue.previousLinearIndex(state.queue, state.queueIndex, repeatMode)
-            : queue.nextLinearIndex(state.queue, state.queueIndex, repeatMode));
+      const naturalEndedNext = Boolean(options.fromEnded && direction > 0);
+      const continuousForwardNext = direction > 0 && repeatMode !== "one";
+      const effectiveRepeatMode = continuousForwardNext && repeatMode === "off" ? "all" : repeatMode;
+      let nextShuffleSeed = "";
+      let index = -1;
+
+      if (state.shuffleMode !== "off") {
+        if (direction < 0) {
+          index = queue.previousShuffleIndex(state.queue, state.queueIndex, effectiveRepeatMode, state.shuffleSeed);
+        }
+        else {
+          index = queue.nextShuffleIndex(state.queue, state.queueIndex, continuousForwardNext ? "off" : effectiveRepeatMode, state.shuffleSeed);
+          if (index < 0 && continuousForwardNext) {
+            nextShuffleSeed = String(Date.now()) + ":" + String(Math.random());
+            const shuffled = typeof queue.shuffledPlayableIndexes === "function"
+              ? queue.shuffledPlayableIndexes(state.queue, nextShuffleSeed)
+              : [];
+            index = shuffled.find(function findDifferentTrack(nextIndex) {
+              return nextIndex !== state.queueIndex;
+            });
+            if (typeof index !== "number") {
+              index = shuffled.length ? shuffled[0] : queue.firstPlayableIndex(state.queue);
+            }
+          }
+        }
+      }
+      else {
+        index = direction < 0
+          ? queue.previousLinearIndex(state.queue, state.queueIndex, effectiveRepeatMode)
+          : queue.nextLinearIndex(state.queue, state.queueIndex, effectiveRepeatMode);
+      }
 
       if (index < 0) {
         return setState({
@@ -123,7 +144,8 @@
         queueIndex: index,
         currentTrackKey: track ? track.key : "",
         selectedTrackKey: track ? track.key : "",
-        isPlaying: options.fromEnded ? repeatMode !== "off" || index !== state.queueIndex : state.isPlaying,
+        isPlaying: options.fromEnded ? true : state.isPlaying,
+        shuffleSeed: nextShuffleSeed || state.shuffleSeed,
         positionMs: 0,
         durationMs: Number(track && track.durationMs || 0),
         lastAction: direction < 0 ? "previous" : "next"

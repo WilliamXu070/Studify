@@ -1,0 +1,45 @@
+.studify-track-header,.studify-seeded-row{display:grid;grid-template-columns:[index] 16px [first] minmax(300px,1fr) [var1] minmax(160px,202px) [var2] minmax(120px,150px) [last] 149px;gap:16px;align-items:center;}
+.studify-track-header{height:36px;padding:0 16px;color:#b3b3b3;font-size:16px;font-weight:400;line-height:normal;}
+.studify-track-duration-head{display:flex;align-items:center;justify-content:flex-end;}
+.studify-track-duration-head svg{width:16px;height:16px;display:block;fill:currentColor;}
+[data-studify-track-list="true"]{border-radius:4px;overflow:hidden;}
+.studify-seeded-row{position:relative;height:56px;min-height:0px;padding:0 16px;border-radius:0px;color:#b3b3b3;cursor:pointer;}
+.studify-seeded-row:hover{background:rgba(255,255,255,.1);}
+.studify-seeded-row[data-studify-hovered='true']{background:rgba(255,255,255,.1);}
+.studify-seeded-row[data-studify-selected='true'] .studify-row-title{color:#1ed760;}
+.studify-seeded-row[data-studify-track-playable='false']{color:#727272;opacity:.58;cursor:not-allowed;}
+.studify-seeded-row[data-studify-track-playable='false'][data-studify-hovered='true']{background:transparent;}
+.studify-seeded-row[data-studify-track-playable='false'] .studify-row-title,.studify-seeded-row[data-studify-track-playable='false'] .studify-row-artists,.studify-seeded-row[data-studify-track-playable='false'] .studify-row-album,.studify-seeded-row[data-studify-track-playable='false'] .studify-row-date,.studify-seeded-row[data-studify-track-playable='false'] .studify-row-duration{color:#727272;}
+.studify-row-index{color:#b3b3b3;text-align:center;font-size:14px;display:flex;align-items:center;justify-content:center;min-width:0;}
+.studify-row-number{display:inline-flex;align-items:center;justify-content:center;min-width:18px;}
+.studify-row-play-affordance{display:none;align-items:center;justify-content:center;width:18px;height:18px;border:0;background:transparent;color:#fff;padding:0;cursor:pointer;}
+.studify-row-play-affordance svg{width:16px;height:16px;fill:currentColor;display:block;}
+.studify-row-play-affordance .studify-row-play-icon{display:block;}
+.studify-row-play-affordance .studify-row-pause-icon{display:none;}
+.studify-seeded-row[data-studify-hovered='true'][data-studify-track-playable='true'] .studify-row-number{display:none;}
+.studify-seeded-row[data-studify-hovered='true'][data-studify-track-playable='true'] .studify-row-play-affordance{display:inline-flex;}
+.studify-equalizer{display:none;width:14px;height:14px;align-items:end;justify-content:center;gap:2px;color:#1ed760;}
+.studify-equalizer span{width:3px;border-radius:2px;background:#1ed760;animation:studify-eq .72s infinite ease-in-out;}
+.studify-equalizer span:nth-child(1){height:6px;animation-delay:-.24s;}
+.studify-equalizer span:nth-child(2){height:12px;animation-delay:-.12s;}
+.studify-equalizer span:nth-child(3){height:8px;animation-delay:0s;}
+.studify-seeded-row[data-studify-playing-visual='true'] .studify-row-number,.studify-seeded-row[data-studify-playing-visual='true'] .studify-row-play-affordance{display:none;}
+.studify-seeded-row[data-studify-playing-visual='true'] .studify-equalizer{display:inline-flex;}
+.studify-seeded-row[data-studify-playing-visual='true'][data-studify-hovered='true'] .studify-equalizer{display:none;}
+.studify-seeded-row[data-studify-playing-visual='true'][data-studify-hovered='true'][data-studify-track-playable='true'] .studify-row-play-affordance{display:inline-flex;}
+.studify-seeded-row[data-studify-playing-visual='true'][data-studify-hovered='true'][data-studify-track-playable='true'] .studify-equalizer{display:none!important;}
+.studify-seeded-row[data-studify-playing-visual='true'][data-studify-hovered='true'] .studify-row-play-affordance .studify-row-play-icon{display:none;}
+.studify-seeded-row[data-studify-playing-visual='true'][data-studify-hovered='true'] .studify-row-play-affordance .studify-row-pause-icon{display:block;}
+@keyframes studify-eq{0%,100%{transform:scaleY(.45)}50%{transform:scaleY(1)}}
+.studify-title-cell{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;align-items:center;min-width:0;}
+.studify-row-art{width:40px;height:40px;border-radius:4px;background:#282828;display:flex;align-items:center;justify-content:center;color:#b3b3b3;font-size:16px;font-weight:800;overflow:hidden;}
+.studify-row-art img{width:40px;height:40px;object-fit:cover;display:block;}
+.studify-row-title{font-size:16px;line-height:20px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.studify-row-artists{font-size:14px;line-height:normal;color:#b3b3b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:4px;min-width:0;}
+.studify-row-artists-text{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+.studify-row-album,.studify-row-date,.studify-row-duration{font-size:14px;line-height:normal;color:#b3b3b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.studify-row-date{text-align:left;}
+.studify-row-duration{text-align:right;}
+.studify-row-download{display:flex;align-items:center;justify-content:center;}
+[data-studify-offline-download-icon='true']{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;color:#1ed760;flex:0 0 auto;}
+[data-studify-offline-download-icon='true'] svg{width:14px;height:14px;display:block;fill:currentColor;}

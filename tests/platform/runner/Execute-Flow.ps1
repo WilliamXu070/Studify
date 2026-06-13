@@ -19,6 +19,8 @@ using System.Text;
 using System.Threading;
 
 public static class SpotXLabCdpClient {
+    public static readonly ManualResetEvent ConsoleListenerStop = new ManualResetEvent(false);
+
     public static string Send(string webSocketUrl, string method, string paramsJson, int timeoutMs = 10000) {
         var start = DateTime.UtcNow;
         var delayMs = 250;
@@ -71,6 +73,44 @@ public static class SpotXLabCdpClient {
         }
 
         throw new InvalidOperationException("Unable to connect or read from CDP websocket.", lastError);
+    }
+
+    public static void ListenConsole(string webSocketUrl, int timeoutMs = 300000) {
+        ConsoleListenerStop.Reset();
+        using (var socket = new ClientWebSocket()) {
+            try {
+                socket.ConnectAsync(new Uri(webSocketUrl), CancellationToken.None).GetAwaiter().GetResult();
+                var enablePayload = "{\"id\":100,\"method\":\"Runtime.enable\",\"params\":{}}";
+                socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(enablePayload)), WebSocketMessageType.Text, true, CancellationToken.None).GetAwaiter().GetResult();
+                var buffer = new byte[1024 * 1024];
+                socket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None).GetAwaiter().GetResult();
+                var start = DateTime.UtcNow;
+                var responseBuilder = new StringBuilder();
+                while ((DateTime.UtcNow - start).TotalMilliseconds < timeoutMs && socket.State == WebSocketState.Open && !ConsoleListenerStop.WaitOne(0)) {
+                    buffer = new byte[1024 * 1024];
+                    var segment = new ArraySegment<byte>(buffer);
+                    var receiveTask = socket.ReceiveAsync(segment, CancellationToken.None);
+                    while (!receiveTask.IsCompleted) {
+                        if (ConsoleListenerStop.WaitOne(100)) return;
+                    }
+                    var result = receiveTask.GetAwaiter().GetResult();
+                    if (result.MessageType == WebSocketMessageType.Close) break;
+                    responseBuilder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                    if (result.EndOfMessage) {
+                        var text = responseBuilder.ToString();
+                        responseBuilder.Clear();
+                        if (text.Contains("\"method\":\"Runtime.consoleAPICalled\"")) {
+                            var valueMatch = System.Text.RegularExpressions.Regex.Match(text, "\"value\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+                            if (valueMatch.Success) {
+                                var val = valueMatch.Groups[1].Value;
+                                val = val.Replace("\\\"", "\"").Replace("\\\\", "\\").Replace("\\n", "\n").Replace("\\t", "\t");
+                                Console.WriteLine("[CDP] " + val);
+                            }
+                        }
+                    }
+                }
+            } catch { }
+        }
     }
 }
 "@
@@ -248,6 +288,171 @@ function Save-CdpScreenshot {
     }
 }
 
+function Save-CdpElementScreenshot {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string]$Selector,
+        [Parameter(Mandatory = $true)] [string]$FilePath,
+        [int]$Padding = 2,
+        [int]$Scale = 1
+    )
+
+    $selectorJson = $Selector | ConvertTo-Json -Depth 20 -Compress
+    $rect = Invoke-CdpEvaluate -Session $Session -Expression @"
+(() => {
+  const selector = $selectorJson;
+  const node = document.querySelector(selector);
+  if (!node || !node.getBoundingClientRect || !node.isConnected) {
+    return null;
+  }
+
+  const rect = node.getBoundingClientRect();
+  if (!rect || rect.width < 2 || rect.height < 2) {
+    return null;
+  }
+
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1280;
+  const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 720;
+  const pad = Number($Padding);
+  const left = Math.max(0, Math.floor(rect.left) - pad);
+  const top = Math.max(0, Math.floor(rect.top) - pad);
+  const width = Math.max(2, Math.ceil(rect.width) + (pad * 2));
+  const height = Math.max(2, Math.ceil(rect.height) + (pad * 2));
+  return {
+    left: left,
+    top: top,
+    width: Math.min(width, Math.max(2, Math.floor(viewportWidth - left))),
+    height: Math.min(height, Math.max(2, Math.floor(viewportHeight - top)))
+  };
+})();
+"@
+
+    if (-not $rect -or ($null -eq $rect.left) -or ($null -eq $rect.top) -or ($null -eq $rect.width) -or ($null -eq $rect.height) -or $rect.width -le 0 -or $rect.height -le 0) {
+        return $null
+    }
+
+    $left = [Math]::Max(0, [Math]::Floor([double]$rect.left))
+    $top = [Math]::Max(0, [Math]::Floor([double]$rect.top))
+    $width = [Math]::Max(2, [Math]::Ceiling([double]$rect.width))
+    $height = [Math]::Max(2, [Math]::Ceiling([double]$rect.height))
+
+    $params = @{
+        format       = 'png'
+        fromSurface  = $true
+        clip         = @{
+            x      = $left
+            y      = $top
+            width  = $width
+            height = $height
+            scale  = [Math]::Max(1, [int]$Scale)
+        }
+        captureBeyondViewport = $true
+    } | ConvertTo-Json -Depth 20 -Compress
+    $result = Invoke-Cdp -Session $Session -Method 'Page.captureScreenshot' -ParamsJson $params -TimeoutMs 15000
+    if ($result -and $result.data) {
+        [System.IO.File]::WriteAllBytes($FilePath, [Convert]::FromBase64String($result.data))
+        return @{
+            file     = $FilePath
+            data     = [string]$result.data
+            x        = $left
+            y        = $top
+            width    = $width
+            height   = $height
+            selector = $Selector
+        }
+    }
+
+    return $null
+}
+
+function Convert-Base64ToBitmap {
+    param(
+        [Parameter(Mandatory = $true)] [string]$Base64
+    )
+
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop | Out-Null
+    $bytes = [Convert]::FromBase64String($Base64)
+    $stream = New-Object IO.MemoryStream
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Seek(0, 'Begin') | Out-Null
+    $bitmap = New-Object System.Drawing.Bitmap $stream
+    return @{ Bitmap = $bitmap; Stream = $stream }
+}
+
+function Read-Base64FromImageFile {
+    param(
+        [Parameter(Mandatory = $true)] [string]$FilePath
+    )
+
+    return [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($FilePath))
+}
+
+function Resolve-VisualIconReferencePath {
+    param(
+        [Parameter(Mandatory = $true)] $FlowState,
+        [Parameter(Mandatory = $true)] [string]$Reference
+    )
+
+    $candidate = if ($FlowState.ContainsKey($Reference) -and $FlowState[$Reference]) {
+        [string]$FlowState[$Reference]
+    }
+    else {
+        $Reference
+    }
+
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        throw "Visual icon reference file not found: $candidate"
+    }
+
+    return $candidate
+}
+
+function Measure-ImageDistance {
+    param(
+        [Parameter(Mandatory = $true)] [string]$Base64A,
+        [Parameter(Mandatory = $true)] [string]$Base64B
+    )
+
+    $first = Convert-Base64ToBitmap -Base64 $Base64A
+    $second = Convert-Base64ToBitmap -Base64 $Base64B
+    try {
+        $bitmapA = $first.Bitmap
+        $bitmapB = $second.Bitmap
+        $width = [Math]::Min($bitmapA.Width, $bitmapB.Width)
+        $height = [Math]::Min($bitmapA.Height, $bitmapB.Height)
+        if ($width -le 0 -or $height -le 0) {
+            return $null
+        }
+
+        $sum = 0.0
+        for ($y = 0; $y -lt $height; $y += 1) {
+            for ($x = 0; $x -lt $width; $x += 1) {
+                $colorA = $bitmapA.GetPixel($x, $y)
+                $colorB = $bitmapB.GetPixel($x, $y)
+                $dr = $colorA.R - $colorB.R
+                $dg = $colorA.G - $colorB.G
+                $db = $colorA.B - $colorB.B
+                $sum += ($dr * $dr) + ($dg * $dg) + ($db * $db)
+            }
+        }
+
+        $pixels = $width * $height * 3
+        if ($pixels -le 0) {
+            return $null
+        }
+
+        # RMS of normalized RGB distance (0 = identical, 1 = maximal channel mismatch).
+        $rms = [Math]::Sqrt($sum / ($pixels * 65025))
+        return [Math]::Round([double]$rms, 6)
+    }
+    finally {
+        $first.Bitmap.Dispose()
+        $first.Stream.Dispose()
+        $second.Bitmap.Dispose()
+        $second.Stream.Dispose()
+    }
+}
+
 function Save-CdpSnapshot {
     param(
         [Parameter(Mandatory = $true)] $Session,
@@ -359,6 +564,111 @@ function Invoke-NativeKeyPress {
         spotifyProcessId = $spotifyPid
         activated = $activated
     }
+}
+
+function Invoke-PlaywrightOnlineAction {
+    param(
+        [Parameter(Mandatory = $true)] [int]$RemoteDebugPort,
+        [Parameter(Mandatory = $true)] [string]$ArtifactsDir,
+        [Parameter(Mandatory = $true)] $Step,
+        [Parameter(Mandatory = $true)] [hashtable]$FlowState
+    )
+
+    $scriptPath = Join-Path $PSScriptRoot 'Invoke-PlaywrightOnlineAction.py'
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+        throw "Playwright action helper not found: $scriptPath"
+    }
+
+    $payload = Get-StepPayload -Step $Step -FlowState $FlowState
+    if ($Step.PSObject.Properties.Name -contains 'action') {
+        $payload['action'] = [string]$Step.action
+    }
+    if ($Step.PSObject.Properties.Name -contains 'timeoutMs') {
+        $payload['timeoutMs'] = [int]$Step.timeoutMs
+    }
+    if ($Step.PSObject.Properties.Name -contains 'name') {
+        $payload['name'] = [string]$Step.name
+    }
+
+    $payloadFile = Join-Path $ArtifactsDir ("playwright-action-{0}.json" -f ([Guid]::NewGuid().ToString('N')))
+    $payload | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $payloadFile -Encoding UTF8
+
+    $pythonCandidates = @()
+    if ($env:STUDIFY_PLAYWRIGHT_PYTHON) {
+        $pythonCandidates += [string]$env:STUDIFY_PLAYWRIGHT_PYTHON
+    }
+    if ($env:LOCALAPPDATA) {
+        $pythonCandidates += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python313\python.exe')
+        $pythonCandidates += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe')
+        $pythonCandidates += (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python311\python.exe')
+    }
+    $pythonCommand = $null
+    foreach ($candidate in $pythonCandidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $pythonCommand = $candidate
+            break
+        }
+    }
+    if (-not $pythonCommand) {
+        $pythonCommand = (Get-Command python -CommandType Application -ErrorAction Stop).Source
+    }
+
+    $processInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $processInfo.FileName = $pythonCommand
+    $processInfo.Arguments = ('"{0}" --remote-debug-port {1} --payload-file "{2}"' -f $scriptPath, $RemoteDebugPort, $payloadFile)
+    $processInfo.UseShellExecute = $false
+    $processInfo.RedirectStandardOutput = $true
+    $processInfo.RedirectStandardError = $true
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $processInfo
+    [void]$process.Start()
+    $stdout = $process.StandardOutput.ReadToEnd()
+    $stderr = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    $exitCode = $process.ExitCode
+    if ([string]::IsNullOrWhiteSpace($stdout)) {
+        $text = $stderr.Trim()
+    }
+    else {
+        $text = $stdout.Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return [pscustomobject]@{
+            success = $false
+            reason = 'playwright-helper-empty-output'
+            exitCode = $exitCode
+            python = $pythonCommand
+            stderr = $stderr
+            payloadFile = $payloadFile
+        }
+    }
+
+    try {
+        $result = $text | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch {
+        return [pscustomobject]@{
+            success = $false
+            reason = 'playwright-helper-invalid-json'
+            exitCode = $exitCode
+            python = $pythonCommand
+            output = $text
+            stderr = $stderr
+            payloadFile = $payloadFile
+        }
+    }
+
+    if ($null -ne $result -and -not ($result.PSObject.Properties.Name -contains 'payloadFile')) {
+        $result | Add-Member -NotePropertyName payloadFile -NotePropertyValue $payloadFile -Force
+    }
+    if ($null -ne $result -and -not ($result.PSObject.Properties.Name -contains 'exitCode')) {
+        $result | Add-Member -NotePropertyName exitCode -NotePropertyValue $exitCode -Force
+    }
+    if ($null -ne $result -and -not ($result.PSObject.Properties.Name -contains 'python')) {
+        $result | Add-Member -NotePropertyName python -NotePropertyValue $pythonCommand -Force
+    }
+
+    return $result
 }
 
 function Install-SemanticRuntime {
@@ -1072,6 +1382,94 @@ function Invoke-RealElementClick {
     }
 }
 
+function Invoke-RealElementDrag {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string[]]$Selectors,
+        [string]$PlaylistName,
+        [string]$Text,
+        [int]$Index = -1,
+        [double]$DeltaX = 72,
+        [double]$DeltaY = 38
+    )
+
+    $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
+    $indexJson = [string]$Index
+    $resolved = Invoke-CdpEvaluate -Session $Session -TimeoutMs 8000 -Expression @"
+(() => {
+  const selectors = $selectorsJson;
+  const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : 0;
+  const visible = (node) => {
+    if (!node || !node.getBoundingClientRect) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect || rect.width < 2 || rect.height < 2) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+    if (style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) return false;
+    return true;
+  };
+  const collect = [];
+  for (const selector of selectors) {
+    try {
+      Array.from(document.querySelectorAll(selector)).forEach((node) => {
+        if (!node || !node.isConnected || !visible(node)) return;
+        const rect = node.getBoundingClientRect();
+        collect.push({
+          selector,
+          tag: node.tagName,
+          text: String(node.textContent || '').trim().slice(0, 220),
+          x: Math.round(rect.left + Math.min(rect.width - 4, Math.max(4, rect.width * 0.35))),
+          y: Math.round(rect.top + Math.min(rect.height - 4, Math.max(4, rect.height * 0.5))),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height)
+        });
+      });
+    }
+    catch (_) {}
+  }
+  const target = collect[requestedIndex] || collect[0] || null;
+  if (!target) return { success: false, reason: 'No real-drag target found', selectors };
+  return { success: true, target, candidates: collect.slice(0, 10) };
+})()
+"@
+    if (-not $resolved -or $resolved.success -ne $true -or -not $resolved.target) {
+        return $resolved
+    }
+
+    $startX = [double]$resolved.target.x
+    $startY = [double]$resolved.target.y
+    $midX = $startX + ($DeltaX / 2)
+    $midY = $startY + ($DeltaY / 2)
+    $endX = $startX + $DeltaX
+    $endY = $startY + $DeltaY
+
+    $events = @(
+        @{ type = 'mouseMoved'; x = $startX; y = $startY; button = 'none' },
+        @{ type = 'mousePressed'; x = $startX; y = $startY; button = 'left'; buttons = 1; clickCount = 1 },
+        @{ type = 'mouseMoved'; x = $midX; y = $midY; button = 'left'; buttons = 1 },
+        @{ type = 'mouseMoved'; x = $endX; y = $endY; button = 'left'; buttons = 1 },
+        @{ type = 'mouseReleased'; x = $endX; y = $endY; button = 'left'; buttons = 0; clickCount = 1 }
+    )
+
+    foreach ($event in $events) {
+        $params = $event | ConvertTo-Json -Depth 10 -Compress
+        Invoke-Cdp -Session $Session -Method 'Input.dispatchMouseEvent' -ParamsJson $params -TimeoutMs 5000 | Out-Null
+        Start-Sleep -Milliseconds 40
+    }
+
+    return [ordered]@{
+        success = $true
+        action = 'realDrag'
+        startX = $startX
+        startY = $startY
+        endX = $endX
+        endY = $endY
+        deltaX = $DeltaX
+        deltaY = $DeltaY
+        target = $resolved.target
+        candidates = $resolved.candidates
+    }
+}
+
 function Invoke-FlowCondition {
     param(
         [Parameter(Mandatory = $true)] $Session,
@@ -1141,11 +1539,26 @@ $summary = [ordered]@{
     steps = @()
 }
 
+function Start-CdpConsoleListener {
+    param([string]$WebSocketUrl)
+    try { [SpotXLabCdpClient]::ConsoleListenerStop.Reset() } catch {}
+    $ps = [powershell]::Create()
+    $null = $ps.AddScript({
+        param($url)
+        try { [SpotXLabCdpClient]::ListenConsole($url, 300000) } catch {}
+    })
+    $null = $ps.AddParameter("url", $WebSocketUrl)
+    $asyncResult = $ps.BeginInvoke()
+    return @{ PowerShell = $ps; AsyncResult = $asyncResult }
+}
+
 try {
     Invoke-Cdp -Session $session -Method 'Runtime.enable' -ParamsJson '{}' | Out-Null
     Invoke-Cdp -Session $session -Method 'Network.enable' -ParamsJson '{}' | Out-Null
     Invoke-Cdp -Session $session -Method 'Log.enable' -ParamsJson '{}' | Out-Null
     Invoke-Cdp -Session $session -Method 'Page.enable' -ParamsJson '{}' | Out-Null
+    $consoleListener = Start-CdpConsoleListener -WebSocketUrl $webSocketUrl
+    Write-Host "[CDP] Console listener started. logDiag messages will appear below as [CDP] prefixed lines." -ForegroundColor Cyan
     $semanticInstall = Install-SemanticRuntime -Session $session
 
     $summary.preflightRuntimeMode = if ($flow.metadata -and $flow.metadata.runtimeMode) { [string]$flow.metadata.runtimeMode } else { 'unknown' }
@@ -1224,11 +1637,126 @@ try {
                     throw "Semantic assert failed: $assertName. $details"
                 }
             }
+            'playwrightAction' {
+                $result = Invoke-PlaywrightOnlineAction -RemoteDebugPort $RemoteDebugPort -ArtifactsDir $ArtifactsDir -Step $step -FlowState $flowState
+                $stepResult.result = $result
+                if (-not $result -or $result.success -ne $true) {
+                    $stepResult.status = 'fail'
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Playwright action failed: $details"
+                }
+                try {
+                    Install-SemanticRuntime -Session $session | Out-Null
+                }
+                catch {
+                }
+            }
             'screenshot' {
                 $label = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { [string]$stepIndex }
                 $file = Join-Path $ArtifactsDir ("screenshot-{0}.png" -f $label)
                 Save-CdpScreenshot -Session $session -FilePath $file
                 $stepResult.output = $file
+            }
+            'visualIcon' {
+                $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+                if (-not $selectors -or -not $selectors.Count) {
+                    throw "visualIcon step requires selector/selectorKey in spotify-selectors.json."
+                }
+                $selector = [string]$selectors[0]
+                $label = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { [string]$stepIndex }
+                $mode = if ($step.PSObject.Properties.Name -contains 'mode' -and $step.mode) { [string]$step.mode.ToString().ToLowerInvariant() } else { 'assert' }
+                $padding = if ($step.PSObject.Properties.Name -contains 'padding' -and $null -ne $step.padding) { [int]$step.padding } else { 2 }
+                $scale = if ($step.PSObject.Properties.Name -contains 'scale' -and $null -ne $step.scale) { [int]$step.scale } else { 1 }
+                $file = Join-Path $ArtifactsDir ("icon-{0}.png" -f $label)
+
+                if ($mode -eq 'capture') {
+                    $referenceKey = if ($step.PSObject.Properties.Name -contains 'reference' -and $step.reference) { [string]$step.reference } else { '' }
+                    if ([string]::IsNullOrWhiteSpace($referenceKey)) {
+                        throw "visualIcon step in capture mode requires 'reference' key."
+                    }
+
+                    $capture = Save-CdpElementScreenshot -Session $session -Selector $selector -FilePath $file -Padding $padding -Scale $scale
+                    if (-not $capture -or -not $capture.file) {
+                        $stepResult.status = 'fail'
+                        throw "visualIcon capture failed for selector '$selector'"
+                    }
+
+                    $flowState[$referenceKey] = $capture.file
+                    $stepResult.result = [ordered]@{
+                        mode = 'capture'
+                        selector = $selector
+                        file = $capture.file
+                        storedAs = $referenceKey
+                    }
+                    break
+                }
+
+                $expectedState = if ($step.PSObject.Properties.Name -contains 'expectedState' -and $step.expectedState) { [string]$step.expectedState.ToString().ToLowerInvariant() } else { '' }
+                $pauseReference = if ($step.PSObject.Properties.Name -contains 'pauseReference' -and $step.pauseReference) { [string]$step.pauseReference } else { '' }
+                $playReference = if ($step.PSObject.Properties.Name -contains 'playReference' -and $step.playReference) { [string]$step.playReference } else { '' }
+                if ([string]::IsNullOrWhiteSpace($pauseReference) -or [string]::IsNullOrWhiteSpace($playReference)) {
+                    throw "visualIcon assert mode requires pauseReference and playReference."
+                }
+
+                $pauseReferencePath = Resolve-VisualIconReferencePath -FlowState $flowState -Reference $pauseReference
+                $playReferencePath = Resolve-VisualIconReferencePath -FlowState $flowState -Reference $playReference
+                $current = Save-CdpElementScreenshot -Session $session -Selector $selector -FilePath $file -Padding $padding -Scale $scale
+                if (-not $current -or -not $current.data) {
+                    throw "visualIcon assertion failed to capture element for selector '$selector'"
+                }
+
+                $pauseReferenceData = Read-Base64FromImageFile -FilePath $pauseReferencePath
+                $playReferenceData = Read-Base64FromImageFile -FilePath $playReferencePath
+                $pauseDistance = Measure-ImageDistance -Base64A $current.data -Base64B $pauseReferenceData
+                $playDistance = Measure-ImageDistance -Base64A $current.data -Base64B $playReferenceData
+                if ($null -eq $pauseDistance -or $null -eq $playDistance) {
+                    throw "visualIcon step failed to measure image distance."
+                }
+
+                $bestState = if ($pauseDistance -le $playDistance) { 'pause' } else { 'play' }
+                $bestDistance = if ($bestState -eq 'pause') { $pauseDistance } else { $playDistance }
+                $otherDistance = if ($bestState -eq 'pause') { $playDistance } else { $pauseDistance }
+                $distanceGap = [Math]::Abs($pauseDistance - $playDistance)
+                $maxDistance = if ($step.PSObject.Properties.Name -contains 'maxDistance' -and $null -ne $step.maxDistance) { [double]$step.maxDistance } else { 0.22 }
+                $minGap = if ($step.PSObject.Properties.Name -contains 'minGap' -and $null -ne $step.minGap) { [double]$step.minGap } else { 0.02 }
+
+                $stepResult.result = [ordered]@{
+                    mode = 'assert'
+                    selector = $selector
+                    pauseDistance = $pauseDistance
+                    playDistance = $playDistance
+                    gap = [Math]::Round($distanceGap, 6)
+                    bestMatch = $bestState
+                    selectedDistance = $bestDistance
+                    otherDistance = $otherDistance
+                    expectedState = $expectedState
+                    maxDistance = $maxDistance
+                    minGap = $minGap
+                    file = $current.file
+                    pauseReference = $pauseReference
+                    playReference = $playReference
+                }
+
+                $failReasons = @()
+                if (-not [string]::IsNullOrWhiteSpace($expectedState) -and $bestState -ne $expectedState) {
+                    $failReasons += "best visual icon '$bestState' does not match expected '$expectedState'"
+                }
+                if ($bestDistance -gt $maxDistance) {
+                    $failReasons += "best distance $bestDistance exceeds maxDistance $maxDistance"
+                }
+                if ($distanceGap -lt $minGap) {
+                    $failReasons += "distance gap $distanceGap is below minGap $minGap"
+                }
+
+                if ($failReasons.Count -gt 0) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result.failReasons = $failReasons
+                    throw "Visual icon assertion failed: $($failReasons -join '; ')"
+                }
             }
             'snapshot' {
                 $label = if ($step.PSObject.Properties.Name -contains 'name' -and $step.name) { [string]$step.name } else { [string]$stepIndex }
@@ -1293,6 +1821,29 @@ try {
                         [string]$result
                     }
                     throw "Real click action failed: $details"
+                }
+                $stepResult.result = $result
+            }
+            'realDrag' {
+                $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+                if (-not $selectors -or -not $selectors.Count) {
+                    throw "Real drag step requires selector list selector/selectorKey in spotify-selectors.json."
+                }
+                $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+                $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+                $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
+                $deltaX = if ($step.PSObject.Properties.Name -contains 'deltaX' -and $null -ne $step.deltaX) { [double]$step.deltaX } else { 72 }
+                $deltaY = if ($step.PSObject.Properties.Name -contains 'deltaY' -and $null -ne $step.deltaY) { [double]$step.deltaY } else { 38 }
+                $result = Invoke-RealElementDrag -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -DeltaX $deltaX -DeltaY $deltaY
+                if (-not $result -or $result.success -ne $true) {
+                    $stepResult.status = 'fail'
+                    $stepResult.result = $result
+                    $details = try {
+                        $result | ConvertTo-Json -Depth 20 -Compress
+                    } catch {
+                        [string]$result
+                    }
+                    throw "Real drag action failed: $details"
                 }
                 $stepResult.result = $result
             }
@@ -1419,7 +1970,7 @@ try {
             }
             'wait' {
                 $delay = if ($step.PSObject.Properties.Name -contains 'milliseconds') { [int]$step.milliseconds } else { 1000 }
-                $effectiveDelay = if ($delay -gt 1000) { 1000 } else { $delay }
+                $effectiveDelay = $delay
                 Start-Sleep -Milliseconds $effectiveDelay
                 $stepResult.durationMs = $delay
                 $stepResult.effectiveDurationMs = $effectiveDelay
@@ -1453,6 +2004,11 @@ catch {
     throw
 }
 finally {
+    if ($consoleListener -and $consoleListener.PowerShell) {
+        try { [SpotXLabCdpClient]::ConsoleListenerStop.Set() } catch {}
+        try { $consoleListener.PowerShell.Stop() } catch {}
+        try { $consoleListener.PowerShell.Dispose() } catch {}
+    }
     $hookFile = Join-Path $ArtifactsDir 'hooks.jsonl'
     $session.Hooks | ForEach-Object {
         $json = $_ | ConvertTo-Json -Depth 20 -Compress

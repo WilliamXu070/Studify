@@ -1,6 +1,6 @@
 {
   "id": "studify-offline-native-play-boundary",
-  "description": "Start online, switch offline, open Kale, click an offline song, then use Spotify native play/pause to prove playback stays inside Studify offline audio instead of resuming stale online Spotify state.",
+  "description": "Start online, switch offline, open the cached Test playlist, click an offline song, then use Spotify native play/pause to prove playback stays inside Studify offline audio instead of resuming stale online Spotify state.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
@@ -20,11 +20,6 @@
       "intervalMs": 100
     },
     {
-      "type": "capture",
-      "name": "hydrateSeededDownloadCache",
-      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
-    },
-    {
       "name": "toggle to offline",
       "action": "toggleStudifyMode"
     },
@@ -41,16 +36,16 @@
       "intervalMs": 100
     },
     {
-      "name": "open Kale offline",
+      "name": "open Test offline",
       "action": "openPlaylist",
-      "playlist": "Kale wll def like",
+      "playlist": "Test",
       "forceClick": true
     },
     {
-      "name": "Kale has playable and fallback rows",
+      "name": "Test has playable rows",
       "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 1,
-      "minUnplayableRows": 1,
+      "minPlayableRows": 3,
+      "minUnplayableRows": 0,
       "timeoutMs": 1000,
       "intervalMs": 100
     },

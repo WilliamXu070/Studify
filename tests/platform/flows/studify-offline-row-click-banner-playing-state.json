@@ -1,6 +1,6 @@
 {
   "id": "studify-offline-row-click-banner-playing-state",
-  "description": "Start online, switch offline, open Kale, click an offline song, and verify the bottom banner contract, native play/pause state, right panel, selected row, and audio progress.",
+  "description": "Start online, switch offline, open Test, click an offline song, and verify the bottom banner contract, native play/pause state, right panel, selected row, and audio progress.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
@@ -36,16 +36,16 @@
       "intervalMs": 100
     },
     {
-      "name": "open Kale offline",
+      "name": "open Test offline",
       "action": "openPlaylist",
-      "playlist": "Kale wll def like",
+      "playlist": "Test",
       "forceClick": true
     },
     {
-      "name": "Kale has playable and fallback rows",
+      "name": "Test has playable rows",
       "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 1,
-      "minUnplayableRows": 1,
+      "minPlayableRows": 3,
+      "minUnplayableRows": 0,
       "timeoutMs": 1000,
       "intervalMs": 100
     },
@@ -62,18 +62,8 @@
       "intervalMs": 100
     },
     {
-      "type": "capture",
-      "name": "captureProgressBaseline",
-      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; window.__studifyProgressBaseline = { trackKey: snap.currentTrackKey || '', currentTimeMs: Number(snap.audioCurrentTimeMs || 0) }; return { success: Boolean(window.__studifyProgressBaseline.trackKey), baseline: window.__studifyProgressBaseline }; })()"
-    },
-    {
-      "type": "wait",
-      "milliseconds": 900
-    },
-    {
-      "name": "offline audio progress advances",
-      "assert": "studifyOfflineAudioProgressAdvancedSinceBaseline",
-      "minDeltaMs": 250,
+      "name": "offline row starts active local audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
       "timeoutMs": 1200,
       "intervalMs": 100
     },

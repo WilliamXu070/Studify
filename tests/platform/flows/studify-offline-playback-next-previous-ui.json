@@ -1,6 +1,6 @@
 {
   "id": "studify-offline-playback-next-previous-ui",
-  "description": "Start online, hydrate seeded Kale cache, switch offline, open Kale, click a playable row, then real-click offline next/previous controls and verify controller plus Spotify UI update.",
+  "description": "Start online, switch offline, open the cached Test playlist, click a playable row, then real-click offline next/previous controls and verify controller plus Spotify UI update.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
@@ -14,25 +14,20 @@
       "intervalMs": 100
     },
     {
-      "type": "capture",
-      "name": "hydrateSeededDownloadCache",
-      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
-    },
-    {
       "name": "toggle to offline",
       "action": "toggleStudifyMode"
     },
     {
-      "name": "open Kale offline",
+      "name": "open Test offline",
       "action": "openPlaylist",
-      "playlist": "Kale wll def like",
+      "playlist": "Test",
       "forceClick": true
     },
     {
-      "name": "Kale has playable and fallback rows",
+      "name": "Test has playable rows",
       "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 2,
-      "minUnplayableRows": 1,
+      "minPlayableRows": 3,
+      "minUnplayableRows": 0,
       "timeoutMs": 1000,
       "intervalMs": 100
     },
@@ -58,6 +53,18 @@
       "name": "offline-playback-initial-clicked-song"
     },
     {
+      "type": "capture",
+      "name": "dragProgressBeforeNext",
+      "expression": "(() => { const slider = document.querySelector('[data-studify-native-bottom-progress=\\'true\\'], [data-studify-slider=\\'progress\\'], [data-testid=\\'playback-progressbar\\'], [role=\\'progressbar\\']'); if (!slider) return { success: false, reason: 'missing-progress-slider' }; const rect = slider.getBoundingClientRect(); const y = Math.round(rect.top + rect.height / 2); const startRatio = 0.05; const endRatio = 0.55; const startX = Math.round(rect.left + rect.width * startRatio); const endX = Math.round(rect.left + rect.width * endRatio); const mouse = (target, type, x, ratio) => { const event = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 }); Object.defineProperty(event, '__studifySliderRatio', { value: ratio }); return target.dispatchEvent(event); }; mouse(slider, 'mousedown', startX, startRatio); mouse(document, 'mousemove', endX, endRatio); mouse(document, 'mouseup', endX, endRatio); const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifyProgressResetBaseline = { trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), title: String(state.studifyOfflinePlaybackCurrentTrackTitle || '') }; return { success: Boolean(window.__studifyProgressResetBaseline.trackKey), baseline: window.__studifyProgressResetBaseline, endRatio }; })()"
+    },
+    {
+      "name": "progress thumb tracks fill before next",
+      "assert": "studifyOfflineProgressThumbTracksFill",
+      "maxDeltaPx": 8,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
       "name": "click Spotify next control in offline mode",
       "action": "next"
     },
@@ -68,8 +75,21 @@
       "intervalMs": 100
     },
     {
+      "name": "next reset audio and progress",
+      "assert": "studifyOfflineProgressResetsOnNewTrack",
+      "maxResetMs": 2500,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
       "name": "next visibly updates banner and right panel",
       "assert": "studifyOfflineNextChangedVisibleUi",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "sequential next lands on second Test track",
+      "assert": "studifyOfflineSequentialNextLandsOnSecondTrack",
       "timeoutMs": 1000,
       "intervalMs": 100
     },

@@ -1,5 +1,5 @@
 (() => {
-  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.27') {
+  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === '1.0.29') {
     return { success: true, status: 'already-installed', version: window.__studifySemanticRuntime.version };
   }
 
@@ -58,11 +58,23 @@
     const hrefText = Array.from(node.querySelectorAll ? node.querySelectorAll('a[href]') : [])
       .map((link) => String(link.getAttribute('href') || link.href || ''))
       .join(' ');
+    const lines = String(node.innerText || node.textContent || '')
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const hasDuration = lines.some((line) => /^\d+:\d{2}(:\d{2})?$/.test(line));
+    const hasDownloadMarker = Boolean(node.querySelector && node.querySelector("[data-studify-download-marker]"));
 
     if (node.matches("[data-testid='tracklist-row'], [data-studify-testid='track-row'], [data-spotx-lab-seeded-row='true']")) {
       return true;
     }
+    if (/^(# )?title album|date added|custom order|your library|create|recents$/.test(label)) {
+      return false;
+    }
     if (hrefText.includes('/track/')) {
+      return true;
+    }
+    if (hasDownloadMarker && hasDuration) {
       return true;
     }
     if (label.includes('playlist') || hrefText.includes('/playlist/') || label.includes('pinnedplaylist')) {
@@ -72,7 +84,35 @@
     return false;
   };
 
-  const trackRows = () => all(selectors.trackRows).filter(isTrackRow);
+  const trackRows = () => {
+    const seen = new Set();
+    const rows = [];
+    const push = (node) => {
+      if (!node || seen.has(node) || !visible(node) || !isTrackRow(node)) return;
+      seen.add(node);
+      rows.push(node);
+    };
+    all(selectors.trackRows).forEach(push);
+    const roots = [
+      document.querySelector("[data-testid='playlist-page']"),
+      document.querySelector("main"),
+      document.body
+    ].filter(Boolean);
+    const rowSelectors = [
+      "[data-testid='tracklist-row']",
+      "[role='row'][aria-rowindex]",
+      "[role='row']"
+    ];
+    roots.forEach((root) => {
+      rowSelectors.forEach((selector) => {
+        Array.from(root.querySelectorAll(selector)).forEach(push);
+      });
+    });
+    Array.from(document.querySelectorAll("[data-studify-download-marker]")).forEach((marker) => {
+      push(marker.closest("[data-testid='tracklist-row'],[role='row'][aria-rowindex],[role='row']"));
+    });
+    return rows;
+  };
 
   const premiumDownloadPopupVisible = () => {
     return Array.from(document.querySelectorAll('body *')).some((node) => {
@@ -246,10 +286,19 @@
     return match && match[1] ? `https://xpui.app.spotify.com/playlist/${match[1]}` : '';
   };
 
-  const navigateSpotifyHref = (href) => {
+  const navigateSpotifyHref = (href, options = {}) => {
     const target = String(href || '');
     if (!target) return false;
     try {
+      const current = String(window.location && window.location.href || '');
+      if (options.forceRouteRefresh === true && current.toLowerCase() === target.toLowerCase()) {
+        try {
+          window.history.pushState({}, '', 'https://xpui.app.spotify.com/');
+          window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+        }
+        catch {
+        }
+      }
       const anchor = document.createElement('a');
       anchor.href = target;
       anchor.style.position = 'fixed';
@@ -537,6 +586,16 @@
     return document.querySelector(`[data-studify-bottom-player-injection='true'] [data-studify-bottom-control='${controlName}']`);
   };
 
+  const nativeBottomControl = (name) => {
+    const controlName = String(name || '');
+    if (!controlName) return null;
+    const host = document.querySelector("[data-studify-native-bottom-player='true'],[data-testid='now-playing-bar'],footer,.Root__now-playing-bar");
+    const selector = `[data-studify-native-bottom-control='${controlName}']`;
+    const direct = host && host.querySelector ? host.querySelector(selector) : null;
+    if (direct) return direct;
+    return document.querySelector(selector);
+  };
+
   const dispatchMouse = (node, type) => {
     const rect = node.getBoundingClientRect();
     const x = Math.max(1, rect.left + rect.width / 2);
@@ -628,7 +687,9 @@
     const wanted = normalize(payload.playlist || '');
     const title = normalize(after.spotifyPageHeading || after.studifySeededPlaylistTitle || '');
     const bodyHasWanted = wanted && normalize(document.body && document.body.innerText || '').includes(wanted);
-    const rowsVisible = Number(after.playlistRowCount || after.studifySeededTrackRowCount || 0) > 0;
+    const rowsVisible = normalize(after.studifyMode) === 'offline'
+      ? Number(after.playlistRowCount || after.studifySeededTrackRowCount || 0) > 0
+      : Number(after.playlistRowCount || 0) > 0;
     const opened = (!wanted || title.includes(wanted) || bodyHasWanted) && (rowsVisible || title.includes(wanted));
     return { opened, after, title, bodyHasWanted, rowsVisible };
   };
@@ -711,6 +772,22 @@
     }
 
     return null;
+  };
+
+  const nativeOnlineProgressState = () => {
+    const host = document.querySelector("[data-testid='now-playing-bar'],.Root__now-playing-bar,footer");
+    const progress = host && host.querySelector ? host.querySelector("[data-testid='playback-progressbar'],[role='progressbar'],input[type='range']") : null;
+    const box = progress && progress.getBoundingClientRect ? progress.getBoundingClientRect() : null;
+    return {
+      visible: Boolean(progress && visible(progress)),
+      ariaNow: progress ? Number(progress.getAttribute('aria-valuenow') || progress.value || 0) : 0,
+      ariaMax: progress ? Number(progress.getAttribute('aria-valuemax') || progress.max || 0) : 0,
+      box: box ? { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) } : null,
+      subjugated: Boolean(host && host.matches && host.matches("[data-studify-native-bottom-player='true'],[data-studify-subjugated='bottom-player']")),
+      offlineAttrCount: host && host.querySelectorAll ? host.querySelectorAll("[data-studify-native-bottom-control],[data-studify-native-bottom-progress='true'],[data-studify-native-bottom-volume='true'],[data-studify-native-progress-fill='true'],[data-studify-native-progress-thumb='true']").length : 0,
+      disabledAttrCount: host && host.querySelectorAll ? host.querySelectorAll("[data-studify-disabled-reason]").length : 0,
+      keyboardTrapCount: host && host.querySelectorAll ? host.querySelectorAll("[data-studify-keyboard-trap='true']").length : 0
+    };
   };
 
   const cssPathOf = (node) => {
@@ -878,6 +955,206 @@
       style: styleOf(node),
       children: childSummary,
       icons: iconNodes.map((icon) => iconInfo(icon, rect)).filter(Boolean)
+    };
+  };
+
+  const nativeProgressFillState = () => {
+    const host = document.querySelector("[data-studify-native-bottom-player='true'], [data-testid='now-playing-bar'], .Root__now-playing-bar, footer");
+    const progress = host && host.querySelector ? host.querySelector("[data-studify-native-bottom-progress='true'], [data-testid='playback-progressbar'], [role='progressbar']") : null;
+    const progressTag = String(progress && progress.tagName || '').toUpperCase();
+    const visualRoot = progressTag === 'INPUT'
+      ? (progress.parentElement && progress.parentElement.closest && progress.parentElement.closest("[data-testid='playback-progressbar'],label,div") || progress.parentElement || progress)
+      : progress;
+    const progressBox = rectOf(visualRoot || progress);
+    const ariaNow = progress ? Number(progress.getAttribute('aria-valuenow') || 0) : 0;
+    const ariaMax = progress ? Number(progress.getAttribute('aria-valuemax') || 0) : 0;
+    const progressCenterY = progressBox ? Number(progressBox.top || 0) + Number(progressBox.height || 0) / 2 : 0;
+    const allProgressNodes = visualRoot && visualRoot.querySelectorAll ? Array.from(visualRoot.querySelectorAll('*')) : [];
+    const thumbNode = visualRoot && visualRoot.querySelector ? visualRoot.querySelector("[data-studify-native-progress-thumb='true']") : null;
+    const thumbBox = rectOf(thumbNode);
+    const thumbCenterX = thumbBox ? Number(thumbBox.left || 0) + Number(thumbBox.width || 0) / 2 : 0;
+    const thumbRatio = thumbBox && progressBox && progressBox.width
+      ? Math.max(0, Math.min(1, (thumbCenterX - Number(progressBox.left || 0)) / Number(progressBox.width || 1)))
+      : 0;
+    const timeLabels = (() => {
+      const pattern = /^\d{1,2}:\d{2}$/;
+      const labels = [];
+      let scope = visualRoot || progress;
+      for (let depth = 0; scope && depth < 7; depth += 1) {
+        if (scope.querySelectorAll) {
+          Array.from(scope.querySelectorAll('span,div,p,time')).forEach((node) => {
+            if (!node || labels.includes(node)) return;
+            const text = String(node.textContent || '').trim();
+            if (!pattern.test(text)) return;
+            if (!visible(node)) return;
+            labels.push(node);
+          });
+        }
+        if (labels.length >= 2) break;
+        scope = scope.parentElement;
+      }
+      labels.sort((a, b) => {
+        const aBox = rectOf(a) || { left: 0 };
+        const bBox = rectOf(b) || { left: 0 };
+        return Number(aBox.left || 0) - Number(bBox.left || 0);
+      });
+      return labels.map((node) => String(node.textContent || '').trim());
+    })();
+    const candidates = allProgressNodes.map((node) => {
+      const tag = String(node.tagName || '').toUpperCase();
+      const box = rectOf(node);
+      const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+      const transform = style ? String(style.transform || '') : '';
+      const width = box && progressBox && progressBox.width ? Math.max(0, Math.min(1, Number(box.width || 0) / Number(progressBox.width || 1))) : 0;
+      let scaleX = 0;
+      const matrix = transform.match(/^matrix\(([^,]+)/);
+      if (matrix) scaleX = Math.max(0, Math.min(1, Number(matrix[1] || 0)));
+      const attrs = attrsOf(node);
+      const className = String(attrs.class || attrs.className || '');
+      const testId = String(attrs['data-testid'] || '');
+      const studifyFill = Boolean(node.getAttribute && node.getAttribute('data-studify-native-progress-fill') === 'true');
+      const studifyThumb = Boolean(node.getAttribute && node.getAttribute('data-studify-native-progress-thumb') === 'true');
+      const name = (className + ' ' + testId + ' ' + String(attrs['data-studify-role'] || '')).toLowerCase();
+      const yCenter = box ? Number(box.top || 0) + Number(box.height || 0) / 2 : 0;
+      return {
+        tag,
+        selector: cssPathOf(node),
+        attrs,
+        box,
+        widthRatio: width,
+        scaleX,
+        transform,
+        likelyFillName: studifyFill || /fill|progress|bar|indicator|track/.test(name),
+        studifyFill,
+        studifyThumb,
+        verticalDistance: Math.abs(yCenter - progressCenterY),
+        visibleOpacity: style ? Number(style.opacity || 1) : 1,
+        backgroundColor: style ? String(style.backgroundColor || '') : '',
+        color: style ? String(style.color || '') : ''
+      };
+    }).filter((entry) => {
+      if (['INPUT', 'LABEL', 'BUTTON', 'SVG', 'PATH'].includes(entry.tag)) return false;
+      if (entry.studifyFill) return true;
+      if (entry.studifyThumb) return false;
+      if (!entry.box || entry.box.height <= 0) return false;
+      if (entry.box.width <= 0) return false;
+      if (progressBox && Number(entry.box.height || 0) > Math.max(12, Number(progressBox.height || 0) + 8)) return false;
+      if (entry.verticalDistance > Math.max(10, Number(progressBox.height || 0))) return false;
+      if (!entry.likelyFillName) return false;
+      if (entry.widthRatio > 0 && entry.widthRatio < 0.98) return true;
+      if (entry.scaleX > 0 && entry.scaleX < 0.98) return true;
+      return false;
+    });
+    candidates.sort((a, b) => {
+      if (a.studifyFill !== b.studifyFill) return a.studifyFill ? -1 : 1;
+      return Math.max(b.widthRatio, b.scaleX) - Math.max(a.widthRatio, a.scaleX);
+    });
+    const best = candidates[0] || null;
+    const renderedRatio = best
+      ? (best.studifyFill ? Number(best.widthRatio || 0) : Math.max(Number(best.widthRatio || 0), Number(best.scaleX || 0)))
+      : 0;
+    const fillEndX = best && best.box ? Number(best.box.left || 0) + Number(best.box.width || 0) : 0;
+    const thumbDeltaPx = thumbBox && fillEndX ? Math.abs(thumbCenterX - fillEndX) : 0;
+    const staleVisible = candidates.filter((entry) => !entry.studifyFill && Number(entry.visibleOpacity) > 0.05);
+    const colorParts = (value) => {
+      const match = String(value || '').match(/rgba?\(([^)]+)\)/i);
+      if (!match) return null;
+      const parts = match[1].split(',').map((part) => Number(String(part).trim()));
+      if (parts.length < 3 || parts.some((part, index) => index < 3 && !Number.isFinite(part))) return null;
+      return {
+        r: parts[0],
+        g: parts[1],
+        b: parts[2],
+        a: Number.isFinite(parts[3]) ? parts[3] : 1
+      };
+    };
+    const isVisibleLightColor = (value) => {
+      const color = colorParts(value);
+      if (!color || color.a < 0.55) return false;
+      return color.r >= 180 && color.g >= 180 && color.b >= 180;
+    };
+    const visualLeakSegments = (() => {
+      if (!host || !host.querySelectorAll || !progressBox || !progressBox.width) return [];
+      return Array.from(host.querySelectorAll('*')).map((node) => {
+        const tag = String(node.tagName || '').toUpperCase();
+        if (['INPUT', 'LABEL', 'BUTTON', 'SVG', 'PATH', 'IMG'].includes(tag)) return null;
+        if (!visible(node)) return null;
+        const box = rectOf(node);
+        if (!box || box.width <= 0 || box.height <= 0) return null;
+        const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+        if (!style) return null;
+        const opacity = Number(style.opacity || 1);
+        if (opacity <= 0.05 || style.display === 'none' || style.visibility === 'hidden') return null;
+        const yCenter = Number(box.top || 0) + Number(box.height || 0) / 2;
+        const verticalDistance = Math.abs(yCenter - progressCenterY);
+        if (verticalDistance > Math.max(7, Number(progressBox.height || 0))) return null;
+        if (Number(box.height || 0) > Math.max(8, Number(progressBox.height || 0) + 4)) return null;
+        const overlapsProgressX =
+          Number(box.right || 0) > Number(progressBox.left || 0) &&
+          Number(box.left || 0) < Number(progressBox.right || 0);
+        if (!overlapsProgressX) return null;
+        const colors = [
+          style.backgroundColor,
+          style.borderTopColor,
+          style.borderRightColor,
+          style.borderBottomColor,
+          style.borderLeftColor
+        ];
+        if (!colors.some(isVisibleLightColor)) return null;
+        const transform = String(style.transform || '');
+        const matrix = transform.match(/^matrix\(([^,]+)/);
+        const scaleX = matrix ? Math.max(0, Math.min(1, Number(matrix[1] || 0))) : 0;
+        const leftRatio = Math.max(0, Math.min(1, (Number(box.left || 0) - Number(progressBox.left || 0)) / Number(progressBox.width || 1)));
+        const rightRatio = Math.max(0, Math.min(1, (Number(box.right || 0) - Number(progressBox.left || 0)) / Number(progressBox.width || 1)));
+        const effectiveRightRatio = scaleX > 0 && scaleX < 0.99
+          ? Math.max(0, Math.min(1, leftRatio + ((Number(box.width || 0) * scaleX) / Number(progressBox.width || 1))))
+          : rightRatio;
+        const widthRatio = Math.max(0, effectiveRightRatio - leftRatio);
+        if (widthRatio <= 0.005) return null;
+        return {
+          selector: cssPathOf(node),
+          tag,
+          attrs: attrsOf(node),
+          box,
+          leftRatio,
+          rightRatio: effectiveRightRatio,
+          widthRatio,
+          scaleX,
+          backgroundColor: style.backgroundColor,
+          borderTopColor: style.borderTopColor,
+          borderBottomColor: style.borderBottomColor,
+          opacity
+        };
+      }).filter(Boolean).sort((a, b) => {
+        if (b.rightRatio !== a.rightRatio) return b.rightRatio - a.rightRatio;
+        return b.widthRatio - a.widthRatio;
+      });
+    })();
+    const visualLeak = visualLeakSegments[0] || null;
+    return {
+      found: Boolean(best),
+      progressBox,
+      ariaNow,
+      ariaMax,
+      ariaRatio: ariaMax > 0 ? ariaNow / ariaMax : 0,
+      renderedRatio,
+      renderedMs: ariaMax > 0 ? renderedRatio * ariaMax : 0,
+      thumbFound: Boolean(thumbBox),
+      thumbBox,
+      thumbRatio,
+      thumbDeltaPx,
+      fillEndX,
+      timeLabels,
+      currentTimeText: timeLabels[0] || '',
+      durationTimeText: timeLabels.length > 1 ? timeLabels[timeLabels.length - 1] : '',
+      staleVisibleCount: staleVisible.length,
+      staleVisible: staleVisible.slice(0, 8),
+      visualLeakRatio: visualLeak ? Number(visualLeak.rightRatio || 0) : 0,
+      visualLeakWidthRatio: visualLeak ? Number(visualLeak.widthRatio || 0) : 0,
+      visualLeak,
+      visualLeakSegments: visualLeakSegments.slice(0, 8),
+      best,
+      candidates: candidates.slice(0, 8)
     };
   };
 
@@ -1222,6 +1499,71 @@
     }
   });
 
+  const offlineImageIdentityTargets = () => {
+    const all = (selector) => Array.from(document.querySelectorAll(selector)).filter((node) => node && node.tagName === 'IMG');
+    return {
+      bottomArt: Array.from(document.querySelectorAll("[data-studify-bottom-player-injection='true'] [data-studify-bottom-player-art='true'] img")).slice(0, 1),
+      rightPanelCover: Array.from(document.querySelectorAll("[data-studify-right-panel-injection='true'] [data-studify-right-panel-cover='true'] img")).slice(0, 1),
+      playlistCover: Array.from(document.querySelectorAll("[data-studify-seeded-playlist='true'] .studify-playlist-cover img")).slice(0, 1),
+      rowArtwork: all("[data-studify-seeded-playlist='true'] [data-studify-track-row] .studify-row-art img")
+    };
+  };
+
+  const markOfflineImageDomIdentity = () => {
+    window.__studifyOfflineImageDomIdentityCounter = Number(window.__studifyOfflineImageDomIdentityCounter || 0);
+    const targets = offlineImageIdentityTargets();
+    Object.keys(targets).forEach((key) => {
+      targets[key].forEach((node) => {
+        if (!node.getAttribute('data-studify-probe-image-id')) {
+          window.__studifyOfflineImageDomIdentityCounter += 1;
+          node.setAttribute('data-studify-probe-image-id', `studify-image-${Date.now()}-${window.__studifyOfflineImageDomIdentityCounter}`);
+        }
+      });
+    });
+    return captureOfflineImageDomIdentity();
+  };
+
+  const captureOfflineImageDomIdentity = () => {
+    const targets = offlineImageIdentityTargets();
+    const read = (node) => ({
+      id: node ? String(node.getAttribute('data-studify-probe-image-id') || '') : '',
+      src: node ? String(node.getAttribute('src') || node.currentSrc || node.src || '') : '',
+      visible: Boolean(node && visible(node))
+    });
+    return {
+      bottomArt: read(targets.bottomArt[0] || null),
+      rightPanelCover: read(targets.rightPanelCover[0] || null),
+      playlistCover: read(targets.playlistCover[0] || null),
+      rowArtwork: targets.rowArtwork.map(read)
+    };
+  };
+
+  const compareOfflineImageDomIdentity = (baseline, current) => {
+    const failures = [];
+    const requireSame = (label, before, after) => {
+      if (!before || !before.id) {
+        failures.push(`${label}: missing baseline image id`);
+        return;
+      }
+      if (!after || !after.id) {
+        failures.push(`${label}: missing current image id`);
+        return;
+      }
+      if (before.id !== after.id) failures.push(`${label}.id changed from ${before.id} to ${after.id}`);
+      if (before.src !== after.src) failures.push(`${label}.src changed from ${before.src} to ${after.src}`);
+    };
+    requireSame('bottomArt', baseline && baseline.bottomArt, current && current.bottomArt);
+    requireSame('rightPanelCover', baseline && baseline.rightPanelCover, current && current.rightPanelCover);
+    requireSame('playlistCover', baseline && baseline.playlistCover, current && current.playlistCover);
+    const beforeRows = Array.isArray(baseline && baseline.rowArtwork) ? baseline.rowArtwork : [];
+    const afterRows = Array.isArray(current && current.rowArtwork) ? current.rowArtwork : [];
+    if (beforeRows.length !== afterRows.length) {
+      failures.push(`rowArtwork.length changed from ${beforeRows.length} to ${afterRows.length}`);
+    }
+    beforeRows.forEach((before, index) => requireSame(`rowArtwork[${index}]`, before, afterRows[index]));
+    return { pass: failures.length === 0, failures, baseline, current };
+  };
+
   const probe = () => {
     const appWindow = typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null);
     const appLocation = appWindow && appWindow.location ? appWindow.location : null;
@@ -1245,6 +1587,28 @@
     const topModeToggleStyle = topModeToggle && window.getComputedStyle ? window.getComputedStyle(topModeToggle) : null;
     const bottomModeToggleStyle = bottomModeToggle && window.getComputedStyle ? window.getComputedStyle(bottomModeToggle) : null;
     const modeToggleStyle = modeToggle && window.getComputedStyle ? window.getComputedStyle(modeToggle) : null;
+    const soulseekBanner = document.querySelector("[data-studify-soulseek-banner='true']");
+    const soulseekProfileRow = document.querySelector("[data-studify-soulseek-profile-row='true']");
+    const soulseekProfileSection = document.querySelector("[data-studify-soulseek-profile-section='true']");
+    const soulseekPopover = document.querySelector("[data-studify-soulseek-popover='true']");
+    const soulseekUsername = document.querySelector("[data-studify-soulseek-username='true']");
+    const soulseekPassword = document.querySelector("[data-studify-soulseek-password='true']");
+    const soulseekStatus = document.querySelector("[data-studify-soulseek-status='true']");
+    const soulseekOpenClient = document.querySelector("[data-studify-soulseek-open-client='true']");
+    const soulseekVerify = document.querySelector("[data-studify-soulseek-verify='true']");
+    const spotifyProfileMenu = (() => {
+      const candidates = Array.from(document.querySelectorAll("[role='menu'],[data-testid*='menu' i],div"));
+      const found = candidates.filter((node) => {
+        if (!visible(node)) return false;
+        const text = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return text.includes('account') && text.includes('profile') && text.includes('settings') && text.includes('log out');
+      }).sort((a, b) => {
+        const ar = a.getBoundingClientRect();
+        const br = b.getBoundingClientRect();
+        return (ar.width * ar.height) - (br.width * br.height);
+      })[0] || null;
+      return found;
+    })();
     const modeToggleHitTest = (() => {
       if (!modeToggle || !modeToggle.getBoundingClientRect || !document.elementFromPoint) {
         return { hit: false, tag: null, aria: null, testid: null };
@@ -1268,6 +1632,21 @@
     const backendDownloadState = backendClient && typeof backendClient.getDownloadJobState === 'function'
       ? backendClient.getDownloadJobState()
       : {};
+    const soulseekAuthState = backendClient && typeof backendClient.getSoulseekAuthState === 'function'
+      ? backendClient.getSoulseekAuthState()
+      : (window.__studifySoulseekAuth || {});
+    const soulseekInputDragProbe = (() => {
+      const saved = window.__studifySoulseekInputDragProbe || null;
+      if (!saved || !soulseekPopover || !soulseekPopover.getBoundingClientRect) return saved;
+      const current = soulseekPopover.getBoundingClientRect();
+      const before = saved.before || {};
+      return Object.assign({}, saved, {
+        movedX: Math.round(current.left - Number(before.left || current.left)),
+        movedY: Math.round(current.top - Number(before.top || current.top)),
+        dragDebug: window.__studifySoulseekDragDebug || saved.dragDebug || null,
+        after: { left: Math.round(current.left), top: Math.round(current.top) }
+      });
+    })();
     const scrollCapture = window.__studifyPlaylistScrollCapture || null;
     const scrollSnapshot = scrollCapture && scrollCapture.lastSnapshot || window.__studifyPlaylistScrollCaptureLastSnapshot || null;
     const playlistIconCache = window.__studifyPlaylistIconCache || null;
@@ -1328,6 +1707,12 @@
     const offlineEntryReconcile = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getOfflineEntryReconcile === 'function'
       ? window.__studifyOfflineShell.getOfflineEntryReconcile()
       : {};
+    const offlineEntryPlaybackStatus = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getOfflineEntryPlaybackStatus === 'function'
+      ? window.__studifyOfflineShell.getOfflineEntryPlaybackStatus()
+      : (window.__studifyOfflineEntryPlaybackStatus || {});
+    const onlineEntryPlaybackStatus = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getOnlineEntryPlaybackStatus === 'function'
+      ? window.__studifyOfflineShell.getOnlineEntryPlaybackStatus()
+      : (window.__studifyOnlineEntryPlaybackStatus || {});
     const offlinePlaybackSnapshot = window.__studifyOfflineShell && typeof window.__studifyOfflineShell.getPlaybackSnapshot === 'function'
       ? window.__studifyOfflineShell.getPlaybackSnapshot()
       : {};
@@ -1379,6 +1764,7 @@
       : null;
     const fakeNowPlayingBanner = document.querySelector("[data-studify-now-playing-banner='true']");
     const bottomPlayerInjection = document.querySelector("[data-studify-bottom-player-injection='true']");
+    const nativeBottomPlayerHost = document.querySelector("[data-studify-native-bottom-player='true']");
     const bottomPlayerHost = bottomPlayerInjection ? bottomPlayerInjection.closest("[data-testid='now-playing-widget'],[data-testid='now-playing-bar'],.Root__now-playing-bar,footer") : null;
     const bottomPlayerInjectionCount = document.querySelectorAll("[data-studify-bottom-player-injection='true']").length;
     const bottomPlayerHiddenNativeChildCount = bottomPlayerHost ? bottomPlayerHost.querySelectorAll("[data-studify-hidden-by-offline-player='true']").length : 0;
@@ -1396,20 +1782,33 @@
     const nowPlayingCheck = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-check='true']") : null;
     const nowPlayingArt = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-player-art='true']") : null;
     const bottomPlayerPlayPauseControl = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-control='playpause']") : null;
+    const nativeNowPlayingTitle = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-testid='context-item-info-title'],[data-studify-native-bottom-title='true']") : null;
+    const nativeNowPlayingArtist = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-testid='context-item-info-artist'],[data-studify-native-bottom-artist='true']") : null;
+    const nativeNowPlayingArt = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-studify-native-bottom-art='true'],[data-testid='cover-art-image'],img") : null;
+    const nativeBottomPlayerPlayPauseControl = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-studify-native-bottom-control='playpause'],[data-testid='control-button-playpause'],[data-testid='play-pause-button']") : null;
     const bottomPlayerControlCount = bottomPlayerInjection ? bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control],[data-studify-prev],[data-studify-next],[data-studify-toggle-play]").length : 0;
     const bottomPlayerTransportControlCount = bottomPlayerInjection ? bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='shuffle'],[data-studify-bottom-control='previous'],[data-studify-bottom-control='playpause'],[data-studify-bottom-control='next'],[data-studify-bottom-control='repeat']").length : 0;
     const bottomPlayerProgress = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-progress='true']") : null;
     const bottomPlayerVolume = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-control='volume'],[data-studify-bottom-control='volume-slider']") : null;
     const unsupportedBottomControls = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control='now-playing-view'],[data-studify-bottom-control='lyrics'],[data-studify-bottom-control='devices'],[data-studify-bottom-control='queue'],[data-studify-bottom-control='miniplayer'],[data-studify-bottom-control='fullscreen']")) : [];
-    const bottomPlayerUnsupportedControlCount = unsupportedBottomControls.length;
-    const bottomPlayerDisabledUnsupportedControlCount = unsupportedBottomControls.filter((node) => node.getAttribute('data-studify-disabled') === 'true' || node.getAttribute('aria-disabled') === 'true').length;
-    const bottomPlayerEnabledUnsupportedControlCount = unsupportedBottomControls.length - bottomPlayerDisabledUnsupportedControlCount;
-    const bottomPlayerSelectedControls = bottomPlayerInjection ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control][data-studify-selected='true'],[data-studify-bottom-control][data-active='true']")).map((node) => node.getAttribute('data-studify-bottom-control')).filter(Boolean) : [];
+    const nativeUnsupportedBottomControls = nativeBottomPlayerHost ? Array.from(nativeBottomPlayerHost.querySelectorAll("[data-studify-disabled-reason='unsupported-offline-bottom-control']")) : [];
+    const bottomPlayerUnsupportedControlCount = bottomPlayerInjection ? unsupportedBottomControls.length : nativeUnsupportedBottomControls.length;
+    const bottomPlayerDisabledUnsupportedControlCount = (bottomPlayerInjection ? unsupportedBottomControls : nativeUnsupportedBottomControls).filter((node) => node.getAttribute('data-studify-disabled') === 'true' || node.getAttribute('aria-disabled') === 'true').length;
+    const bottomPlayerEnabledUnsupportedControlCount = bottomPlayerUnsupportedControlCount - bottomPlayerDisabledUnsupportedControlCount;
+    const bottomPlayerSelectedControls = bottomPlayerInjection
+      ? Array.from(bottomPlayerInjection.querySelectorAll("[data-studify-bottom-control][data-studify-selected='true'],[data-studify-bottom-control][data-active='true']")).map((node) => node.getAttribute('data-studify-bottom-control')).filter(Boolean)
+      : nativeBottomPlayerHost
+        ? Array.from(nativeBottomPlayerHost.querySelectorAll("[data-studify-native-bottom-control][data-studify-selected='true'],[data-studify-native-bottom-control][data-active='true']")).map((node) => node.getAttribute('data-studify-native-bottom-control')).filter(Boolean)
+        : [];
     const bottomPlayerRepeatControl = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-bottom-control='repeat']") : null;
+    const nativeBottomPlayerRepeatControl = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-studify-native-bottom-control='repeat']") : null;
     const bottomPlayerRepeatOneBadge = bottomPlayerRepeatControl ? bottomPlayerRepeatControl.querySelector('.studify-bottom-repeat-one') : null;
     const bottomPlayerProgressSlider = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-slider='progress']") : null;
+    const nativeBottomPlayerProgress = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-studify-native-bottom-progress='true'],[data-testid='playback-progressbar']") : null;
+    const nativeBottomPlayerProgressFill = nativeProgressFillState();
     const bottomPlayerProgressThumb = bottomPlayerProgressSlider ? bottomPlayerProgressSlider.querySelector('.studify-bottom-slider-thumb') : null;
     const bottomPlayerVolumeSlider = bottomPlayerInjection ? bottomPlayerInjection.querySelector("[data-studify-slider='volume']") : null;
+    const nativeBottomPlayerVolume = nativeBottomPlayerHost ? nativeBottomPlayerHost.querySelector("[data-studify-native-bottom-volume='true'],[data-testid='volume-bar']") : null;
     const bottomPlayerVolumeThumb = bottomPlayerVolumeSlider ? bottomPlayerVolumeSlider.querySelector('.studify-bottom-slider-thumb') : null;
   const progressBaseline = window.__studifyProgressBaseline || {};
   const spaceBaseline = window.__studifySpaceBaseline || {};
@@ -1601,31 +2000,46 @@
       studifyOfflineSelectedTrackTitle: selectedOfflineTitle ? String(selectedOfflineTitle.textContent || '').trim() : '',
       studifyOfflineSelectedTitleColor: selectedOfflineTitle ? getComputedStyle(selectedOfflineTitle).color : '',
       studifyOfflineEqualizerVisible: Boolean(selectedOfflineRow && selectedOfflineRow.querySelector("[data-studify-equalizer='true']") && visible(selectedOfflineRow.querySelector("[data-studify-equalizer='true']"))),
-      studifyOfflineNowPlayingVisible: Boolean(bottomPlayerInjection && visible(bottomPlayerInjection)),
-      studifyOfflineNowPlayingTitle: nowPlayingTitle ? String(nowPlayingTitle.textContent || '').trim() : '',
-      studifyOfflineNowPlayingArtist: nowPlayingArtist ? String(nowPlayingArtist.textContent || '').trim() : '',
+      studifyOfflineNowPlayingVisible: Boolean((bottomPlayerInjection && visible(bottomPlayerInjection)) || (nativeBottomPlayerHost && visible(nativeBottomPlayerHost))),
+      studifyOfflineNowPlayingTitle: nowPlayingTitle ? String(nowPlayingTitle.textContent || '').trim() : nativeBottomPlayerHost ? String(nativeBottomPlayerHost.getAttribute('data-studify-native-bottom-title') || nativeNowPlayingTitle && nativeNowPlayingTitle.textContent || '').trim() : '',
+      studifyOfflineNowPlayingArtist: nowPlayingArtist ? String(nowPlayingArtist.textContent || '').trim() : nativeBottomPlayerHost ? String(nativeBottomPlayerHost.getAttribute('data-studify-native-bottom-artist') || nativeNowPlayingArtist && nativeNowPlayingArtist.textContent || '').trim() : '',
       studifyOfflineNowPlayingDuration: nowPlayingDuration ? String(nowPlayingDuration.textContent || '').trim() : '',
       studifyOfflineNowPlayingDurationVisible: Boolean(nowPlayingDuration && visible(nowPlayingDuration)),
-      studifyOfflineNowPlayingArtVisible: Boolean(nowPlayingArt && visible(nowPlayingArt)),
-      studifyOfflineNowPlayingAvailable: bottomPlayerInjection ? bottomPlayerInjection.getAttribute('data-studify-now-playing-available') : null,
+      studifyOfflineNowPlayingArtVisible: Boolean((nowPlayingArt && visible(nowPlayingArt)) || (nativeNowPlayingArt && visible(nativeNowPlayingArt))),
+      studifyOfflineNowPlayingAvailable: bottomPlayerInjection ? bottomPlayerInjection.getAttribute('data-studify-now-playing-available') : nativeBottomPlayerHost ? nativeBottomPlayerHost.getAttribute('data-studify-now-playing-available') : null,
       studifyOfflineNowPlayingCheckVisible: Boolean(nowPlayingCheck && visible(nowPlayingCheck)),
       studifyOfflineBottomPlayerControlCount: bottomPlayerControlCount,
       studifyOfflineBottomPlayerTransportControlCount: bottomPlayerTransportControlCount,
-      studifyOfflineBottomPlayerProgressVisible: Boolean(bottomPlayerProgress && visible(bottomPlayerProgress)),
-      studifyOfflineBottomPlayerVolumeVisible: Boolean(bottomPlayerVolume && visible(bottomPlayerVolume)),
+      studifyOfflineBottomPlayerProgressVisible: Boolean((bottomPlayerProgress && visible(bottomPlayerProgress)) || (nativeBottomPlayerProgress && visible(nativeBottomPlayerProgress))),
+      studifyOfflineBottomPlayerVolumeVisible: Boolean((bottomPlayerVolume && visible(bottomPlayerVolume)) || (nativeBottomPlayerVolume && visible(nativeBottomPlayerVolume))),
       studifyOfflineBottomPlayerUnsupportedControlCount: bottomPlayerUnsupportedControlCount,
       studifyOfflineBottomPlayerDisabledUnsupportedControlCount: bottomPlayerDisabledUnsupportedControlCount,
       studifyOfflineBottomPlayerEnabledUnsupportedControlCount: bottomPlayerEnabledUnsupportedControlCount,
       studifyOfflineBottomPlayerSelectedControls: bottomPlayerSelectedControls,
-      studifyOfflineBottomPlayerPlayPauseAria: bottomPlayerPlayPauseControl ? String(bottomPlayerPlayPauseControl.getAttribute('aria-label') || bottomPlayerPlayPauseControl.getAttribute('title') || '') : '',
-      studifyOfflineBottomPlayerRepeatState: bottomPlayerRepeatControl ? String(bottomPlayerRepeatControl.getAttribute('data-studify-repeat-state') || '') : '',
+      studifyOfflineBottomPlayerPlayPauseAria: bottomPlayerPlayPauseControl ? String(bottomPlayerPlayPauseControl.getAttribute('aria-label') || bottomPlayerPlayPauseControl.getAttribute('title') || '') : nativeBottomPlayerPlayPauseControl ? String(nativeBottomPlayerPlayPauseControl.getAttribute('aria-label') || nativeBottomPlayerPlayPauseControl.getAttribute('title') || '') : '',
+      studifyOfflineBottomPlayerRepeatState: bottomPlayerRepeatControl ? String(bottomPlayerRepeatControl.getAttribute('data-studify-repeat-state') || '') : nativeBottomPlayerRepeatControl ? String(nativeBottomPlayerRepeatControl.getAttribute('data-studify-repeat-state') || '') : '',
       studifyOfflineBottomPlayerRepeatOneBadgeVisible: Boolean(bottomPlayerRepeatOneBadge),
-      studifyOfflineBottomPlayerProgressSliderVisible: Boolean(bottomPlayerProgressSlider && visible(bottomPlayerProgressSlider)),
-      studifyOfflineBottomPlayerProgressThumbExists: Boolean(bottomPlayerProgressThumb),
-      studifyOfflineBottomPlayerProgressAriaNow: bottomPlayerProgressSlider ? Number(bottomPlayerProgressSlider.getAttribute('aria-valuenow') || 0) : 0,
-      studifyOfflineBottomPlayerVolumeSliderVisible: Boolean(bottomPlayerVolumeSlider && visible(bottomPlayerVolumeSlider)),
+      studifyOfflineBottomPlayerProgressSliderVisible: Boolean((bottomPlayerProgressSlider && visible(bottomPlayerProgressSlider)) || (nativeBottomPlayerProgress && visible(nativeBottomPlayerProgress))),
+      studifyOfflineBottomPlayerProgressThumbExists: Boolean(bottomPlayerProgressThumb || nativeBottomPlayerProgressFill.thumbFound),
+      studifyOfflineBottomPlayerProgressAriaNow: bottomPlayerProgressSlider ? Number(bottomPlayerProgressSlider.getAttribute('aria-valuenow') || 0) : nativeBottomPlayerProgress ? Number(nativeBottomPlayerProgress.getAttribute('aria-valuenow') || 0) : 0,
+      studifyOfflineBottomPlayerProgressRenderedRatio: Number(nativeBottomPlayerProgressFill.renderedRatio || 0),
+      studifyOfflineBottomPlayerProgressRenderedMs: Number(nativeBottomPlayerProgressFill.renderedMs || 0),
+      studifyOfflineBottomPlayerProgressRenderedFound: Boolean(nativeBottomPlayerProgressFill.found),
+      studifyOfflineBottomPlayerProgressRenderedBest: nativeBottomPlayerProgressFill.best || null,
+      studifyOfflineBottomPlayerProgressThumbRatio: Number(nativeBottomPlayerProgressFill.thumbRatio || 0),
+      studifyOfflineBottomPlayerProgressThumbDeltaPx: Number(nativeBottomPlayerProgressFill.thumbDeltaPx || 0),
+      studifyOfflineBottomPlayerProgressCurrentTimeText: String(nativeBottomPlayerProgressFill.currentTimeText || ''),
+      studifyOfflineBottomPlayerProgressDurationTimeText: String(nativeBottomPlayerProgressFill.durationTimeText || ''),
+      studifyOfflineBottomPlayerProgressTimeLabels: nativeBottomPlayerProgressFill.timeLabels || [],
+      studifyOfflineBottomPlayerProgressStaleVisibleCount: Number(nativeBottomPlayerProgressFill.staleVisibleCount || 0),
+      studifyOfflineBottomPlayerProgressStaleVisible: nativeBottomPlayerProgressFill.staleVisible || [],
+      studifyOfflineBottomPlayerProgressVisualLeakRatio: Number(nativeBottomPlayerProgressFill.visualLeakRatio || 0),
+      studifyOfflineBottomPlayerProgressVisualLeakWidthRatio: Number(nativeBottomPlayerProgressFill.visualLeakWidthRatio || 0),
+      studifyOfflineBottomPlayerProgressVisualLeak: nativeBottomPlayerProgressFill.visualLeak || null,
+      studifyOfflineBottomPlayerProgressVisualLeakSegments: nativeBottomPlayerProgressFill.visualLeakSegments || [],
+      studifyOfflineBottomPlayerVolumeSliderVisible: Boolean((bottomPlayerVolumeSlider && visible(bottomPlayerVolumeSlider)) || (nativeBottomPlayerVolume && visible(nativeBottomPlayerVolume))),
       studifyOfflineBottomPlayerVolumeThumbExists: Boolean(bottomPlayerVolumeThumb),
-      studifyOfflineBottomPlayerVolumeAriaNow: bottomPlayerVolumeSlider ? Number(bottomPlayerVolumeSlider.getAttribute('aria-valuenow') || 0) : 0,
+      studifyOfflineBottomPlayerVolumeAriaNow: bottomPlayerVolumeSlider ? Number(bottomPlayerVolumeSlider.getAttribute('aria-valuenow') || 0) : nativeBottomPlayerVolume ? Number(nativeBottomPlayerVolume.getAttribute('aria-valuenow') || 0) : 0,
       studifyOfflineBottomPlayerTransportBoxes: bottomPlayerTransportBoxes,
       studifyOfflineBottomPlayerRightButtonBoxes: bottomPlayerRightButtonBoxes,
       studifyOfflineBottomPlayerTransportIconBoxes: bottomPlayerTransportIconBoxes,
@@ -1639,8 +2053,12 @@
       studifyOfflineBottomPlayerDoubleSeeded: bottomPlayerInjectionCount > 1 || Boolean(bottomPlayerVisibleNativeText),
       studifyOfflineBottomPlayerInjectionVisible: Boolean(bottomPlayerInjection && visible(bottomPlayerInjection)),
       studifyOfflineBottomPlayerInjectionInSpotifyPlayer: Boolean(bottomPlayerInjection && bottomPlayerHost),
-      studifyOfflineBottomPlayerHostTag: bottomPlayerHost ? bottomPlayerHost.tagName : null,
-      studifyOfflineBottomPlayerHostTestId: bottomPlayerHost && bottomPlayerHost.getAttribute ? bottomPlayerHost.getAttribute('data-testid') : null,
+      studifyOfflineBottomPlayerHostTag: bottomPlayerHost ? bottomPlayerHost.tagName : nativeBottomPlayerHost ? nativeBottomPlayerHost.tagName : null,
+      studifyOfflineBottomPlayerHostTestId: bottomPlayerHost && bottomPlayerHost.getAttribute ? bottomPlayerHost.getAttribute('data-testid') : nativeBottomPlayerHost && nativeBottomPlayerHost.getAttribute ? nativeBottomPlayerHost.getAttribute('data-testid') : null,
+      studifyNativeBottomPlayerSubjugatedCount: document.querySelectorAll("[data-studify-native-bottom-player='true'],[data-studify-subjugated='bottom-player']").length,
+      studifyNativeBottomPlayerOfflineAttrCount: document.querySelectorAll("[data-studify-native-bottom-control],[data-studify-native-bottom-progress='true'],[data-studify-native-bottom-volume='true'],[data-studify-native-progress-fill='true'],[data-studify-native-progress-thumb='true']").length,
+      studifyNativeBottomPlayerDisabledAttrCount: document.querySelectorAll("[data-studify-disabled-reason]").length,
+      studifyNativeBottomPlayerKeyboardTrapCount: document.querySelectorAll("[data-testid='now-playing-bar'] [data-studify-keyboard-trap='true'],.Root__now-playing-bar [data-studify-keyboard-trap='true'],footer [data-studify-keyboard-trap='true']").length,
       studifyOfflineRightPanelInjectionCount: document.querySelectorAll("[data-studify-right-panel-injection='true']").length,
       studifyOfflineRightPanelInjectionVisible: Boolean(rightPanelInjection && visible(rightPanelInjection)),
       studifyOfflineRightPanelInjectionInSpotifyPanel: Boolean(rightPanelInjection && rightPanelHost),
@@ -1656,6 +2074,24 @@
       studifyOfflineEntryMatchedCurrentSong: Boolean(offlineEntryReconcile.matched),
       studifyOfflineEntryMatchedTrackKey: String(offlineEntryReconcile.matchedTrackKey || ''),
       studifyOfflineEntryClearedUnmatchedSong: Boolean(offlineEntryReconcile.cleared),
+      studifyOfflineEntryPlaybackStatus: offlineEntryPlaybackStatus || {},
+      studifyOfflineEntryPlaybackInferredPlaying: Boolean(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.inferredPlaying),
+      studifyOfflineEntryPlaybackPauseAttempted: Boolean(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.pauseAttempted),
+      studifyOfflineEntryPlaybackNativeButtonClicked: Boolean(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.nativeButtonClicked),
+      studifyOfflineEntryPlaybackDomMediaPausedCount: Number(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.domMediaPausedCount || 0),
+      studifyOfflineEntryPlaybackNativeAria: String(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.evidence && offlineEntryPlaybackStatus.evidence.nativePlayPauseAria || ''),
+      studifyOfflineEntryPlaybackNativeAriaAfter: String(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.nativePlayPauseAriaAfter || ''),
+      studifyOfflineEntryPlaybackMediaSessionState: String(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.evidence && offlineEntryPlaybackStatus.evidence.mediaSessionPlaybackState || ''),
+      studifyOfflineEntryPlaybackActiveNativeMediaCount: Number(offlineEntryPlaybackStatus && offlineEntryPlaybackStatus.evidence && offlineEntryPlaybackStatus.evidence.activeNativeMediaCount || 0),
+      studifyOnlineEntryPlaybackStatus: onlineEntryPlaybackStatus || {},
+      studifyOnlineEntryPlaybackWasPlaying: Boolean(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.wasPlaying),
+      studifyOnlineEntryPlaybackStopAttempted: Boolean(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.stopAttempted),
+      studifyOnlineEntryPlaybackControllerPaused: Boolean(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.controllerPaused),
+      studifyOnlineEntryPlaybackControllerDestroyed: Boolean(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.controllerDestroyed),
+      studifyOnlineEntryPlaybackAudioPausedAfter: Boolean(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.audioPausedAfter),
+      studifyOnlineEntryPlaybackCurrentTrackKey: String(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.currentTrackKey || ''),
+      studifyOnlineEntryPlaybackAudioSrc: String(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.audioSrc || ''),
+      studifyOnlineEntryPlaybackError: String(onlineEntryPlaybackStatus && onlineEntryPlaybackStatus.error || ''),
       studifyOfflinePlaybackCurrentTrackKey: String(offlinePlaybackSnapshot.currentTrackKey || ''),
       studifyOfflinePlaybackSelectedTrackKey: String(offlinePlaybackSnapshot.selectedTrackKey || ''),
       studifyOfflinePlaybackCurrentTrackTitle: String(offlinePlaybackSnapshot.currentTrackTitle || ''),
@@ -1722,6 +2158,23 @@
       studifyModeToggleHitTargetTag: modeToggleHitTest.tag,
       studifyModeToggleHitTargetAria: modeToggleHitTest.aria,
       studifyModeToggleHitTargetTestId: modeToggleHitTest.testid,
+      studifySoulseekBannerVisible: Boolean(soulseekBanner && visible(soulseekBanner)),
+      studifySoulseekProfileMenuVisible: Boolean(spotifyProfileMenu && visible(spotifyProfileMenu)),
+      studifySoulseekProfileRowVisible: Boolean(soulseekProfileRow && visible(soulseekProfileRow)),
+      studifySoulseekProfileSectionVisible: Boolean(soulseekProfileSection && visible(soulseekProfileSection)),
+      studifySoulseekProfileRowText: soulseekProfileRow ? String(soulseekProfileRow.textContent || '').replace(/\s+/g, ' ').trim() : '',
+      studifySoulseekPopoverVisible: Boolean(soulseekPopover && visible(soulseekPopover)),
+      studifySoulseekUsernameInputVisible: Boolean(soulseekUsername && visible(soulseekUsername)),
+      studifySoulseekPasswordInputVisible: Boolean(soulseekPassword && visible(soulseekPassword)),
+      studifySoulseekOpenClientButtonVisible: Boolean(soulseekOpenClient && visible(soulseekOpenClient)),
+      studifySoulseekVerifyButtonVisible: Boolean(soulseekVerify && visible(soulseekVerify)),
+      studifySoulseekStatusVisible: Boolean(soulseekStatus && visible(soulseekStatus)),
+      studifySoulseekStatusText: soulseekStatus ? String(soulseekStatus.textContent || '').replace(/\s+/g, ' ').trim() : '',
+      studifySoulseekStatusState: soulseekStatus && soulseekStatus.getAttribute ? String(soulseekStatus.getAttribute('data-state') || '') : '',
+      studifySoulseekAuthConnected: Boolean(soulseekAuthState && soulseekAuthState.connected),
+      studifySoulseekAuthUsername: String(soulseekAuthState && soulseekAuthState.username || ''),
+      studifySoulseekAuthLastError: String(soulseekAuthState && (soulseekAuthState.lastError || soulseekAuthState.error) || ''),
+      studifySoulseekInputDragProbe: soulseekInputDragProbe,
       studifyTopModeToggleHostVisible: Boolean(topModeToggleHost && visible(topModeToggleHost)),
       studifyTopModeToggleHostDisplay: topModeToggleHostStyle ? topModeToggleHostStyle.display : null,
       studifyTopModeToggleVisible: Boolean(topModeToggle && visible(topModeToggle)),
@@ -1802,6 +2255,8 @@
       fixturePatchNetworkData: Boolean(fixtures.patchNetworkData),
       fixtureDeepElementPatch: Boolean(fixtures.deepElementPatch),
       fixtureProbe: Boolean(fixtures.probe),
+      onlinePlaybackLabel: playbackLabelFromDom(),
+      onlineProgress: nativeOnlineProgressState(),
       isPlaying: (() => {
         const bridgeState = bridgeCall('isPlaying');
         if (typeof bridgeState === 'boolean') {
@@ -1840,12 +2295,18 @@
         : 0,
       studifyMiddlePlaylistOnlineLayoutCaptured: Boolean(window.__studifyMiddlePlaylistOnlineLayout && window.__studifyMiddlePlaylistOnlineLayout.found),
       studifyMiddlePlaylistOfflineLayoutCaptured: Boolean(window.__studifyMiddlePlaylistOfflineLayout && window.__studifyMiddlePlaylistOfflineLayout.found),
+      studifyOfflineImageDomIdentity: captureOfflineImageDomIdentity(),
+      studifyOfflineImageDomIdentityBaseline: window.__studifyOfflineImageDomIdentityBaseline || null,
+      studifyOfflineImageDomIdentityComparison: window.__studifyOfflineImageDomIdentityComparison || null,
+      studifyOfflineImageDomIdentityFailureCount: window.__studifyOfflineImageDomIdentityComparison && Array.isArray(window.__studifyOfflineImageDomIdentityComparison.failures)
+        ? window.__studifyOfflineImageDomIdentityComparison.failures.length
+        : 0,
       hasOfflineUi: Boolean(choose(selectors.home)),
       hasPlaylistUi: Boolean(choose(selectors.playlistRoot) || rows.length > 0)
     };
   };
 
-  const registryOptionalActions = new Set(['openHome', 'openPlaylist', 'openPlaylistById', 'toggleStudifyMode', 'setStudifyMode', 'studifyStartRealAudioExecution', 'studifyHoverFirstPlayableOfflineRow', 'studifyClickFirstPlayableOfflineRow', 'studifyClickLastPlayableOfflineRow', 'studifyDragProgressSliderToEnd', 'extractSpotifyUiRegistry', 'studifyCaptureMiddlePlaylistLayoutBaseline', 'studifyClickSidebarPlaylistPlayIcon']);
+  const registryOptionalActions = new Set(['openHome', 'openPlaylist', 'openPlaylistById', 'toggleStudifyMode', 'setStudifyMode', 'studifyOpenProfileMenu', 'studifyOpenSoulseekSigninPopover', 'studifyExerciseSoulseekInputAndDrag', 'studifyFillSoulseekCredentialsAndVerify', 'studifyStartRealAudioExecution', 'studifyHoverFirstPlayableOfflineRow', 'studifyClickFirstPlayableOfflineRow', 'studifyClickLastPlayableOfflineRow', 'studifyDragProgressSliderToEnd', 'extractSpotifyUiRegistry', 'studifyCaptureMiddlePlaylistLayoutBaseline', 'studifyMarkOfflineImageDomIdentity', 'studifyClickSidebarPlaylistPlayIcon', 'studifyCaptureElementOnClick', 'studifyStopElementCapture', 'studifyRestoreElementCaptures', 'studifyDumpElementCaptures']);
   const registryOptionalAssertions = new Set([
     'homeLoaded',
     'offlineModeClean',
@@ -1860,6 +2321,12 @@
     'studifyModeOffline',
     'studifyToggleGreenOnline',
     'studifyToggleBlueOffline',
+    'studifySoulseekUnsignedBannerVisible',
+    'studifySoulseekProfileMenuRowVisible',
+    'studifySoulseekPopoverVisible',
+    'studifySoulseekSetupControlsVisible',
+    'studifySoulseekInputAndDragWorks',
+    'studifySoulseekVerifyFailureVisible',
     'studifyUiStateOnly',
     'studifyPlaylistIconCacheSeeded',
     'spotifyPlaylistTitleMatches',
@@ -1869,9 +2336,12 @@
     'studifyOfflineRowHoverAffordanceVisible',
     'studifyOfflineFirstPlayableRowTopmostTarget',
     'studifyOfflineEntryClearsUnmatchedNowPlaying',
+    'studifyOfflineEntryLoggedAndPausedNativePlayback',
     'studifyOfflineRowSelectionNowPlayingVisible',
     'studifyOfflinePlaybackControllerSyncedToUi',
     'studifyOfflineNextChangedVisibleUi',
+    'studifyOfflineSequentialNextLandsOnSecondTrack',
+    'studifyOfflineNextWrapsToFirstTrack',
     'studifyOfflinePreviousReturnedVisibleUi',
     'studifyOfflineMiddlePlaylistLayoutParity',
     'studifyOfflineRowClickStartsOfflineAudio',
@@ -1879,6 +2349,9 @@
     'studifyOfflineNativePlayPauseUsesOfflineAudio',
     'studifyOfflineRowClickBannerPlayingState',
     'studifyOfflineAudioProgressAdvancedSinceBaseline',
+    'studifyOfflineProgressStartsNearZero',
+    'studifyOfflineProgressAndAudioAdvancedSinceBaseline',
+    'studifyOfflineSeekEndAdvancedToNextTrackAndResetProgress',
     'studifyOfflineNativeClickPausedStudifyAudio',
     'studifyOfflineNativeClickResumedStudifyAudio',
     'studifyOfflineSpacePausedStudifyAudio',
@@ -1886,6 +2359,7 @@
     'studifyOfflineSidebarPlayIconOwnedBySpotify',
     'studifyOfflineSidebarPlayIconStudifyOwned',
     'studifyOfflineOwnedShellClearsNativeUi',
+    'studifyOfflineImageDomStableSinceBaseline',
     'studifyOfflineBottomPlayerSeededBanner'
   ]);
 
@@ -1988,6 +2462,18 @@
         probe: probe()
       };
     }
+    if (name === 'studifyMarkOfflineImageDomIdentity') {
+      const baseline = markOfflineImageDomIdentity();
+      window.__studifyOfflineImageDomIdentityBaseline = baseline;
+      window.__studifyOfflineImageDomIdentityComparison = null;
+      return {
+        success: Boolean(baseline.bottomArt.id && baseline.rightPanelCover.id && baseline.playlistCover.id && baseline.rowArtwork.length),
+        action: name,
+        baseline,
+        reason: '',
+        probe: probe()
+      };
+    }
     if (name === 'clickSeededBottomPlayerControl') {
       const control = String(payload.control || '').trim();
       const target = control ? document.querySelector(`[data-studify-offline-bottom-player-clone="true"] [data-studify-banner-control="${control}"]`) : null;
@@ -2012,6 +2498,7 @@
       if (existing.playlistRowCount > 0 && !payload.forceClick) {
         return { success: true, action: name, alreadyOpen: true, probe: existing };
       }
+      const forceRouteRefresh = payload.forceRouteRefresh === true;
       const directCachedHref = payload.directFromCache ? cachedPlaylistHrefByName(payload.playlist || '') : '';
       if (directCachedHref) {
         window.__studifyLastOpenedPlaylist = {
@@ -2020,7 +2507,7 @@
           href: directCachedHref,
           capturedAt: Date.now()
         };
-        navigateSpotifyHref(directCachedHref);
+        navigateSpotifyHref(directCachedHref, { forceRouteRefresh });
         return {
           success: true,
           action: name,
@@ -2044,7 +2531,7 @@
           href: cachedHref,
           capturedAt: Date.now()
         };
-        navigateSpotifyHref(cachedHref);
+        navigateSpotifyHref(cachedHref, { forceRouteRefresh });
         return {
           success: true,
           action: name,
@@ -2067,9 +2554,9 @@
         };
       }
       const checked = playlistOpenedFor(payload);
-      if (!checked.opened && href) {
+      if ((!checked.opened || forceRouteRefresh) && href) {
         navigatedByHref = true;
-        navigateSpotifyHref(href);
+        navigateSpotifyHref(href, { forceRouteRefresh });
       }
       return {
         success: click.success || Boolean(href),
@@ -2142,19 +2629,54 @@
       return { success: interact(button || row, 'click'), action: name, target: row ? labelOf(row).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'pause' || name === 'resume' || name === 'togglePlay') {
-      const node = choose(selectors.playPause);
+      const node = nativeBottomControl('playpause') || studifyBottomControl('playpause') || choose(selectors.playPause);
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
+    if (name === 'captureOnlinePlaybackBaseline') {
+      const state = probe();
+      window.__studifyOnlinePlaybackBaseline = {
+        label: String(state.onlinePlaybackLabel || ''),
+        isPlaying: state.isPlaying,
+        currentTrack: String(state.currentTrack || ''),
+        progressAriaNow: Number(state.onlineProgress && state.onlineProgress.ariaNow || 0),
+        progressAriaMax: Number(state.onlineProgress && state.onlineProgress.ariaMax || 0)
+      };
+      return { success: true, action: name, baseline: window.__studifyOnlinePlaybackBaseline, probe: state };
+    }
+    if (name === 'dragOnlineNativeProgress') {
+      const host = document.querySelector("[data-testid='now-playing-bar'],.Root__now-playing-bar,footer");
+      const slider = host && host.querySelector ? host.querySelector("[data-testid='playback-progressbar'],[role='progressbar'],input[type='range']") : null;
+      if (!slider || !visible(slider) || !slider.getBoundingClientRect) {
+        return { success: false, action: name, reason: 'online-native-progress-not-visible', probe: probe() };
+      }
+      const before = nativeOnlineProgressState();
+      const rect = slider.getBoundingClientRect();
+      const y = Math.round(rect.top + rect.height / 2);
+      const startRatio = Math.max(0, Math.min(1, Number(payload.startRatio == null ? 0.20 : payload.startRatio)));
+      const endRatio = Math.max(0, Math.min(1, Number(payload.endRatio == null ? 0.55 : payload.endRatio)));
+      const startX = Math.round(rect.left + rect.width * startRatio);
+      const endX = Math.round(rect.left + rect.width * endRatio);
+      const mouse = (target, type, x, ratio) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 });
+        Object.defineProperty(event, '__studifySliderRatio', { value: ratio });
+        return target.dispatchEvent(event);
+      };
+      mouse(slider, 'mousedown', startX, startRatio);
+      mouse(document, 'mousemove', endX, endRatio);
+      mouse(document, 'mouseup', endX, endRatio);
+      window.__studifyOnlineProgressDragBaseline = { before, startRatio, endRatio, startX, endX, at: Date.now() };
+      return { success: true, action: name, before, startRatio, endRatio, startX, endX, probe: probe() };
+    }
     if (name === 'next') {
-      const node = choose(selectors.next);
+      const node = nativeBottomControl('next') || studifyBottomControl('next') || choose(selectors.next);
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'previous') {
-      const node = choose(selectors.previous);
+      const node = nativeBottomControl('previous') || studifyBottomControl('previous') || choose(selectors.previous);
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'toggleRepeat') {
-      const node = studifyBottomControl('repeat') || choose(selectors.repeat);
+      const node = nativeBottomControl('repeat') || studifyBottomControl('repeat') || choose(selectors.repeat);
       return { success: interact(node, 'click'), action: name, target: node ? labelOf(node).slice(0, 200) : null, probe: probe() };
     }
     if (name === 'hoverQueue') {
@@ -2213,6 +2735,116 @@
       }
       return { success: modeStore.set(nextMode) === nextMode, action: name, target: nextMode, probe: probe() };
     }
+    if (name === 'studifyOpenProfileMenu') {
+      const profileSelectors = [
+        "[data-testid='user-widget-link']",
+        "[data-testid='user-widget']",
+        "[data-testid='top-bar-user-menu']",
+        "button[aria-label*='profile' i]",
+        "button[aria-label*='account' i]"
+      ];
+      let node = null;
+      for (const selector of profileSelectors) {
+        node = Array.from(document.querySelectorAll(selector)).find(visible) || null;
+        if (node) break;
+      }
+      if (!node) {
+        const candidates = Array.from(document.querySelectorAll("button,[role='button'],a[role='button']")).filter((candidate) => {
+          if (!visible(candidate) || !candidate.getBoundingClientRect) return false;
+          const rect = candidate.getBoundingClientRect();
+          if (rect.top < 0 || rect.top > 72) return false;
+          if (rect.left < Math.max(0, window.innerWidth - 480) || rect.left > window.innerWidth - 80) return false;
+          const label = normalize(labelOf(candidate));
+          if (/minimi[sz]e|maximi[sz]e|restore|close|window/.test(label)) return false;
+          return /^[a-z0-9]{1,3}$/i.test(String(candidate.textContent || '').trim()) || /profile|account|user|william/.test(label);
+        }).sort((a, b) => b.getBoundingClientRect().left - a.getBoundingClientRect().left);
+        node = candidates[0] || null;
+      }
+      const clicked = node ? pointerClickNode(node) : { success: false, reason: 'profile-button-not-found' };
+      return { success: Boolean(node && clicked.success), action: name, target: node ? labelOf(node).slice(0, 200) : '', click: clicked, probe: probe() };
+    }
+    if (name === 'studifyOpenSoulseekSigninPopover') {
+      const anchor = document.querySelector("[data-studify-soulseek-profile-row='true']") ||
+        document.querySelector("[data-studify-soulseek-banner='true']");
+      const patch = window.__studifyReactPatch || null;
+      if (patch && typeof patch.openSoulseekPopover === 'function') {
+        patch.openSoulseekPopover(anchor);
+        return { success: true, action: name, target: anchor ? labelOf(anchor).slice(0, 200) : '', probe: probe() };
+      }
+      if (!anchor) {
+        return { success: false, action: name, reason: 'soulseek-anchor-not-found', probe: probe() };
+      }
+      ['pointerdown', 'mousedown', 'mouseup', 'click'].forEach((type) => {
+        anchor.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+      });
+      return { success: true, action: name, target: labelOf(anchor).slice(0, 200), probe: probe() };
+    }
+    if (name === 'studifyExerciseSoulseekInputAndDrag') {
+      const patch = window.__studifyReactPatch || null;
+      const anchor = document.querySelector("[data-studify-soulseek-profile-row='true']") ||
+        document.querySelector("[data-studify-soulseek-banner='true']");
+      if (patch && typeof patch.openSoulseekPopover === 'function') {
+        patch.openSoulseekPopover(anchor);
+      }
+      const popover = document.querySelector("[data-studify-soulseek-popover='true']");
+      const header = popover && popover.querySelector(".studify-soulseek-popover-head");
+      const username = popover && popover.querySelector("[data-studify-soulseek-username='true']");
+      const password = popover && popover.querySelector("[data-studify-soulseek-password='true']");
+      if (!popover || !header || !username || !password) {
+        return { success: false, action: name, reason: 'soulseek-popover-controls-not-found', probe: probe() };
+      }
+
+      username.focus({ preventScroll: true });
+      username.value = 'drag_focus_probe';
+      username.setSelectionRange(4, 9);
+      username.dispatchEvent(new Event('input', { bubbles: true }));
+      const usernameFocusWorked = document.activeElement === username;
+      const usernameSelectionStart = username.selectionStart;
+      const usernameSelectionEnd = username.selectionEnd;
+      password.focus({ preventScroll: true });
+      password.value = 'password_probe';
+      password.setSelectionRange(0, 8);
+      password.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const before = popover.getBoundingClientRect();
+      const inputStyle = window.getComputedStyle ? window.getComputedStyle(username) : null;
+
+      window.__studifySoulseekInputDragProbe = {
+        usernameFocused: usernameFocusWorked,
+        passwordFocused: document.activeElement === password,
+        usernameSelectionStart,
+        usernameSelectionEnd,
+        passwordSelectionStart: password.selectionStart,
+        passwordSelectionEnd: password.selectionEnd,
+        usernameUserSelect: inputStyle ? inputStyle.userSelect : '',
+        dragDebug: window.__studifySoulseekDragDebug || null,
+        movedX: 0,
+        movedY: 0,
+        before: { left: Math.round(before.left), top: Math.round(before.top) },
+        after: { left: Math.round(before.left), top: Math.round(before.top) }
+      };
+      return { success: true, action: name, result: window.__studifySoulseekInputDragProbe, probe: probe() };
+    }
+    if (name === 'studifyFillSoulseekCredentialsAndVerify') {
+      const patch = window.__studifyReactPatch || null;
+      const anchor = document.querySelector("[data-studify-soulseek-profile-row='true']") ||
+        document.querySelector("[data-studify-soulseek-banner='true']");
+      if (patch && typeof patch.openSoulseekPopover === 'function') {
+        patch.openSoulseekPopover(anchor);
+      }
+      const username = document.querySelector("[data-studify-soulseek-username='true']");
+      const password = document.querySelector("[data-studify-soulseek-password='true']");
+      const verify = document.querySelector("[data-studify-soulseek-verify='true']");
+      if (!username || !password || !verify) {
+        return { success: false, action: name, reason: 'soulseek-verify-controls-not-found', probe: probe() };
+      }
+      username.value = String(payload.username || 'studify_probe_user');
+      password.value = String(payload.password || 'studify_probe_password');
+      username.dispatchEvent(new Event('input', { bubbles: true }));
+      password.dispatchEvent(new Event('input', { bubbles: true }));
+      verify.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return { success: true, action: name, probe: probe() };
+    }
     if (name === 'studifyHoverFirstPlayableOfflineRow') {
       const row = document.querySelector("[data-studify-track-row][data-studify-track-playable='true']");
       if (!row) {
@@ -2239,7 +2871,7 @@
       return { success: true, action: name, target: row.getAttribute('data-studify-track-key'), playableCount: rows.length, probe: probe() };
     }
     if (name === 'studifyDragProgressSliderToEnd') {
-      const slider = document.querySelector("[data-studify-bottom-player-injection='true'] [data-studify-slider='progress']");
+      const slider = document.querySelector("[data-studify-native-bottom-progress='true'], [data-studify-bottom-player-injection='true'] [data-studify-slider='progress'], [data-testid='playback-progressbar'], [role='progressbar']");
       if (!slider || !visible(slider)) {
         return { success: false, action: name, reason: 'Studify progress slider is not visible', probe: probe() };
       }
@@ -2259,6 +2891,105 @@
       mouse(document, 'mousemove', endX, endRatio);
       mouse(document, 'mouseup', endX, endRatio);
       return { success: true, action: name, startX, endX, startRatio, endRatio, width: rect.width, probe: probe() };
+    }
+    if (name === 'studifySeedStaleNativeProgressVisual') {
+      const host = document.querySelector("[data-testid='now-playing-bar'], .Root__now-playing-bar, footer");
+      const slider = host && host.querySelector ? host.querySelector("[data-testid='playback-progressbar'], [role='progressbar'], input[type='range']") : null;
+      if (!host || !slider) {
+        return { success: false, action: name, reason: 'missing-native-progress', probe: probe() };
+      }
+      const ratio = Math.max(0, Math.min(1, Number(payload.ratio || 0.62)));
+      const durationMs = Number(payload.durationMs || 200000);
+      const positionMs = Math.round(durationMs * ratio);
+      const root = String(slider.tagName || '').toUpperCase() === 'INPUT'
+        ? (slider.parentElement && slider.parentElement.closest && slider.parentElement.closest("[data-testid='playback-progressbar'],label,div") || slider.parentElement || slider)
+        : slider;
+      if (root && root.style) {
+        root.style.position = root.style.position || 'relative';
+        root.style.setProperty('--progress-bar-width', (ratio * 100).toFixed(2) + '%');
+        root.style.setProperty('--progress-bar-transform', 'scaleX(' + ratio.toFixed(5) + ')');
+      }
+      slider.setAttribute('aria-valuemin', '0');
+      slider.setAttribute('aria-valuemax', String(durationMs));
+      slider.setAttribute('aria-valuenow', String(positionMs));
+      slider.setAttribute('data-studify-stale-progress-seeded', 'true');
+      let fill = root && root.querySelector && root.querySelector('[data-studify-test-stale-progress-fill="true"]');
+      if (!fill && root && root.appendChild) {
+        fill = document.createElement('div');
+        fill.setAttribute('data-studify-test-stale-progress-fill', 'true');
+        fill.className = 'x-progressBar-progressFillColor';
+        root.appendChild(fill);
+      }
+      if (fill && fill.style) {
+        fill.style.position = 'absolute';
+        fill.style.left = '0';
+        fill.style.top = '50%';
+        fill.style.height = '4px';
+        fill.style.width = (ratio * 100).toFixed(2) + '%';
+        fill.style.transform = 'translateY(-50%)';
+        fill.style.background = 'rgb(255, 255, 255)';
+        fill.style.opacity = '1';
+        fill.style.zIndex = '2';
+      }
+      let handle = root && root.querySelector && root.querySelector('[data-studify-test-stale-progress-handle="true"]');
+      if (!handle && root && root.appendChild) {
+        handle = document.createElement('div');
+        handle.setAttribute('data-studify-test-stale-progress-handle', 'true');
+        handle.setAttribute('data-testid', 'progress-bar-handle');
+        handle.className = 'progress-bar__slider';
+        root.appendChild(handle);
+      }
+      if (handle && handle.style) {
+        handle.style.position = 'absolute';
+        handle.style.left = (ratio * 100).toFixed(2) + '%';
+        handle.style.top = '50%';
+        handle.style.width = '12px';
+        handle.style.height = '12px';
+        handle.style.borderRadius = '50%';
+        handle.style.transform = 'translate(-50%, -50%)';
+        handle.style.background = 'rgb(255, 255, 255)';
+        handle.style.opacity = '1';
+        handle.style.zIndex = '4';
+      }
+      const pattern = /^\d{1,2}:\d{2}$/;
+      const existingLabels = [];
+      let labelScope = root;
+      for (let depth = 0; labelScope && depth < 7; depth += 1) {
+        if (labelScope.querySelectorAll) {
+          Array.from(labelScope.querySelectorAll('span,div,p,time')).forEach((node) => {
+            if (!node || existingLabels.includes(node)) return;
+            const text = String(node.textContent || '').trim();
+            if (!pattern.test(text)) return;
+            if (!visible(node)) return;
+            existingLabels.push(node);
+          });
+        }
+        if (existingLabels.length >= 2) break;
+        labelScope = labelScope.parentElement;
+      }
+      existingLabels.sort((a, b) => {
+        const aBox = rectOf(a) || { left: 0 };
+        const bBox = rectOf(b) || { left: 0 };
+        return Number(aBox.left || 0) - Number(bBox.left || 0);
+      });
+      let currentLabel = existingLabels[0] || null;
+      let durationLabel = existingLabels.length > 1 ? existingLabels[existingLabels.length - 1] : null;
+      if ((!currentLabel || !durationLabel) && root && root.parentElement) {
+        if (!currentLabel) {
+          currentLabel = document.createElement('span');
+          currentLabel.setAttribute('data-studify-test-stale-progress-current', 'true');
+          root.parentElement.insertBefore(currentLabel, root);
+        }
+        if (!durationLabel) {
+          durationLabel = document.createElement('span');
+          durationLabel.setAttribute('data-studify-test-stale-progress-duration', 'true');
+          root.parentElement.appendChild(durationLabel);
+        }
+      }
+      if (currentLabel) currentLabel.textContent = payload.currentText || '2:48';
+      if (durationLabel) durationLabel.textContent = payload.durationText || '3:10';
+      window.__studifyStaleProgressSeed = { ratio, durationMs, positionMs };
+      return { success: true, action: name, ratio, durationMs, positionMs, probe: probe() };
     }
     if (name === 'studifyStartRealAudioExecution') {
       const cache = readStudifyDownloadCache();
@@ -2373,6 +3104,81 @@
       }, Number(payload.waitMs || 900));
       return { success: true, action: name, target: selected.songKey, src: executionSrc, localFileSrc: selected.src, probe: probe() };
     }
+    if (name === 'studifyCaptureElementOnClick') {
+      window.__studifyElementCaptureActive = true;
+      window.__studifyElementCaptureHistory = window.__studifyElementCaptureHistory || [];
+      const handler = (event) => {
+        if (!window.__studifyElementCaptureActive) {
+          document.removeEventListener('click', handler, true);
+          return;
+        }
+        const target = event.target;
+        const capture = sampleComponent('captured', target, { iconLimit: 8, childLimit: 10, textLimit: 400 });
+        const parentChain = [];
+        let parent = target.parentElement;
+        for (let i = 0; i < 5 && parent; i++) {
+          parentChain.push(sampleComponent(`parent:${i}`, parent, { iconLimit: 4, childLimit: 6, textLimit: 200 }));
+          parent = parent.parentElement;
+        }
+        const path = cssPathOf(target);
+        const result = {
+          capturedAt: Date.now(),
+          href: location.href,
+          title: document.title,
+          path,
+          tag: target.tagName,
+          id: target.id,
+          class: target.getAttribute ? target.getAttribute('class') : '',
+          attrs: attrsOf(target),
+          box: rectOf(target),
+          style: styleOf(target),
+          children: Array.from(target.children || []).slice(0, 8).map((c) => ({
+            tag: c.tagName,
+            class: c.getAttribute ? c.getAttribute('class') : '',
+            attrs: attrsOf(c),
+            box: rectOf(c),
+            style: styleOf(c),
+            text: String(c.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+          })),
+          parentChain,
+          icons: Array.from(target.querySelectorAll ? target.querySelectorAll('svg,img,[data-encore-id="icon"]') : [])
+            .filter(visible).slice(0, 8).map((icon) => iconInfo(icon, rectOf(target))).filter(Boolean),
+          component: capture
+        };
+        window.__studifyElementCapture = result;
+        window.__studifyElementCaptureHistory.push(result);
+        if (window.__studifyElementCaptureHistory.length > 20) window.__studifyElementCaptureHistory.shift();
+        try { localStorage.setItem('__studifyCaptureHistory', JSON.stringify(window.__studifyElementCaptureHistory)); } catch(e) {}
+        try { localStorage.setItem('__studifyCaptureCount', String(window.__studifyElementCaptureHistory.length)); } catch(e) {}
+      };
+      document.addEventListener('click', handler, true);
+      const existing = window.__studifyElementCaptureHistory;
+      return { success: true, action: name, active: true, restoredCount: existing ? existing.length : 0, probe: probe() };
+    }
+    if (name === 'studifyStopElementCapture') {
+      window.__studifyElementCaptureActive = false;
+      try { localStorage.setItem('__studifyCaptureHistory', JSON.stringify(window.__studifyElementCaptureHistory || [])); } catch(e) {}
+      try { localStorage.setItem('__studifyCaptureStopped', Date.now().toString()); } catch(e) {}
+      return { success: true, action: name, active: false, savedCount: (window.__studifyElementCaptureHistory || []).length, probe: probe() };
+    }
+    if (name === 'studifyRestoreElementCaptures') {
+      try {
+        const saved = localStorage.getItem('__studifyCaptureHistory');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          window.__studifyElementCaptureHistory = parsed;
+          window.__studifyElementCapture = parsed.length > 0 ? parsed[parsed.length - 1] : null;
+          return { success: true, action: name, restoredCount: parsed.length, probe: probe() };
+        }
+        return { success: true, action: name, restoredCount: 0, reason: 'no saved captures', probe: probe() };
+      } catch(e) {
+        return { success: false, action: name, error: String(e), probe: probe() };
+      }
+    }
+    if (name === 'studifyDumpElementCaptures') {
+      const h = window.__studifyElementCaptureHistory || [];
+      return { success: true, action: name, count: h.length, captures: h, probe: probe() };
+    }
     return { success: false, action: name, reason: `Unknown semantic action: ${name}`, probe: probe() };
   };
 
@@ -2404,6 +3210,12 @@
     else if (name === 'playlistLoaded') {
       expected = 'playlist rows are visible';
       pass = state.playlistRowCount > 0 || state.hasPlaylistUi;
+    }
+    else if (name === 'spotifyPlaylistRowsLoaded') {
+      expected = 'online Spotify playlist rows are visible and not satisfied by Studify offline seeded rows';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.playlistRowCount > 0 &&
+        state.studifyOfflineShellVisible === false;
     }
     else if (name === 'spotifyPlaylistTitleMatches') {
       expected = 'visible Spotify playlist title matches the requested playlist before continuing';
@@ -2575,6 +3387,61 @@
         normalize(state.studifyModeToggleMode) === 'offline' &&
         normalize(state.studifyModeToggleBackgroundColor).includes('31, 111, 235');
     }
+    else if (name === 'studifySoulseekUnsignedBannerVisible') {
+      expected = 'online mode shows the unsigned Soulseek sign-in banner';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekBannerVisible === true;
+    }
+    else if (name === 'studifySoulseekProfileMenuRowVisible') {
+      expected = 'Spotify profile menu contains the Studify Soulseek sign-in row';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekProfileMenuVisible === true &&
+        state.studifySoulseekProfileSectionVisible === true &&
+        state.studifySoulseekProfileRowVisible === true &&
+        normalize(state.studifySoulseekProfileRowText || '').includes('soulseek sign in') &&
+        normalize(state.studifySoulseekProfileRowText || '').includes('not connected');
+    }
+    else if (name === 'studifySoulseekPopoverVisible') {
+      expected = 'Soulseek sign-in popover opens with username and password fields';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekPopoverVisible === true &&
+        state.studifySoulseekUsernameInputVisible === true &&
+        state.studifySoulseekPasswordInputVisible === true;
+    }
+    else if (name === 'studifySoulseekSetupControlsVisible') {
+      expected = 'Soulseek sign-in popover shows setup controls, status, and credential verification action';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekPopoverVisible === true &&
+        state.studifySoulseekUsernameInputVisible === true &&
+        state.studifySoulseekPasswordInputVisible === true &&
+        state.studifySoulseekOpenClientButtonVisible === true &&
+        state.studifySoulseekVerifyButtonVisible === true &&
+        state.studifySoulseekStatusVisible === true;
+    }
+    else if (name === 'studifySoulseekInputAndDragWorks') {
+      expected = 'Soulseek sign-in text fields accept focus and selection, and the popover moves when dragged by its header';
+      const interaction = state.studifySoulseekInputDragProbe || {};
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekPopoverVisible === true &&
+        interaction.usernameFocused === true &&
+        interaction.passwordFocused === true &&
+        Number(interaction.usernameSelectionStart) === 4 &&
+        Number(interaction.usernameSelectionEnd) === 9 &&
+        Number(interaction.passwordSelectionStart) === 0 &&
+        Number(interaction.passwordSelectionEnd) === 8 &&
+        normalize(interaction.usernameUserSelect || '') !== 'none' &&
+        (Math.abs(Number(interaction.movedX || 0)) >= 20 || Math.abs(Number(interaction.movedY || 0)) >= 20);
+    }
+    else if (name === 'studifySoulseekVerifyFailureVisible') {
+      expected = 'Soulseek sign-in verification loop returns a visible backend failure for invalid or unavailable credentials';
+      const statusText = normalize(state.studifySoulseekStatusText || '');
+      const lastError = normalize(state.studifySoulseekAuthLastError || '');
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifySoulseekPopoverVisible === true &&
+        state.studifySoulseekAuthConnected === false &&
+        (normalize(state.studifySoulseekStatusState || '') === 'failed' || Boolean(lastError)) &&
+        (statusText.includes('sldl') || statusText.includes('sockseek') || statusText.includes('failed') || statusText.includes('required') || Boolean(lastError));
+    }
     else if (name === 'studifyUiStateOnly') {
       expected = 'Mode switching affects Studify-owned UI only and leaves legacy offline patch layer absent';
       pass = state.studifyModeStoreInstalled === true &&
@@ -2678,6 +3545,88 @@
         normalize(state.studifyOfflinePlaybackAudioSrc || '') === '' &&
         state.studifyOfflineRightPanelInjectionVisible === false &&
         state.studifyOfflineRightPanelInjectionCount === 0;
+    }
+    else if (name === 'studifyOfflineEntryLoggedAndPausedNativePlayback') {
+      expected = 'entering offline mode logs inferred native playback status and attempts to pause Spotify playback when it was playing';
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineEntryPlaybackInferredPlaying === true &&
+        state.studifyOfflineEntryPlaybackPauseAttempted === true &&
+        (
+          state.studifyOfflineEntryPlaybackNativeButtonClicked === true ||
+          state.studifyOfflineEntryPlaybackDomMediaPausedCount > 0
+        ) &&
+        state.studifyOfflineSelectedRowCount === 0 &&
+        normalize(state.studifyOfflinePlaybackCurrentTrackKey || '') === '';
+    }
+    else if (name === 'studifyOnlineEntryStoppedOfflinePlayback') {
+      expected = 'returning online logs offline playback status and stops the Studify offline audio/controller';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifyOnlineEntryPlaybackWasPlaying === true &&
+        state.studifyOnlineEntryPlaybackStopAttempted === true &&
+        state.studifyOnlineEntryPlaybackAudioPausedAfter === true &&
+        (
+          state.studifyOnlineEntryPlaybackControllerPaused === true ||
+          state.studifyOnlineEntryPlaybackControllerDestroyed === true
+        ) &&
+        normalize(state.studifyOnlineEntryPlaybackCurrentTrackKey || '') !== '' &&
+        normalize(state.studifyOnlineEntryPlaybackError || '') === '' &&
+        state.studifyOfflinePlaybackIsPlaying === false;
+    }
+    else if (name === 'studifyOnlineNativeBottomPlayerReleased') {
+      expected = 'returning online releases Spotify native bottom player from Studify ownership and removes offline control/progress artifacts';
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.studifyOfflineShellVisible === false &&
+        state.studifyNativeBottomPlayerSubjugatedCount === 0 &&
+        state.studifyNativeBottomPlayerOfflineAttrCount === 0 &&
+        state.studifyNativeBottomPlayerDisabledAttrCount === 0 &&
+        state.studifyNativeBottomPlayerKeyboardTrapCount === 0 &&
+        state.studifyOfflinePlaybackIsPlaying === false;
+    }
+    else if (name === 'studifyReturnedOnlinePlaybackVisible') {
+      expected = 'after returning online, Spotify native playback is visible and free of Studify bottom-player ownership';
+      pass = normalize(state.studifyMode) === 'online' &&
+        Boolean(state.currentTrack) &&
+        state.onlineProgress && state.onlineProgress.visible === true &&
+        Number(state.onlineProgress.ariaMax || 0) >= 0 &&
+        state.studifyNativeBottomPlayerSubjugatedCount === 0 &&
+        state.studifyNativeBottomPlayerOfflineAttrCount === 0 &&
+        state.studifyNativeBottomPlayerDisabledAttrCount === 0 &&
+        state.studifyNativeBottomPlayerKeyboardTrapCount === 0;
+    }
+    else if (name === 'studifyReturnedOnlinePlayPauseChanged') {
+      expected = 'clicking Spotify play/pause after returning online changes the native visible play/pause state';
+      const baseline = window.__studifyOnlinePlaybackBaseline || {};
+      pass = normalize(state.studifyMode) === 'online' &&
+        Boolean(baseline.label) &&
+        Boolean(state.onlinePlaybackLabel) &&
+        normalize(state.onlinePlaybackLabel) !== normalize(baseline.label) &&
+        state.studifyNativeBottomPlayerSubjugatedCount === 0 &&
+        state.studifyNativeBottomPlayerOfflineAttrCount === 0;
+    }
+    else if (name === 'studifyReturnedOnlineSpaceChanged') {
+      expected = 'pressing Space after returning online changes Spotify native play/pause state instead of being trapped by Studify';
+      const baseline = window.__studifyOnlinePlaybackBaseline || {};
+      pass = normalize(state.studifyMode) === 'online' &&
+        Boolean(baseline.label) &&
+        Boolean(state.onlinePlaybackLabel) &&
+        normalize(state.onlinePlaybackLabel) !== normalize(baseline.label) &&
+        state.studifyNativeBottomPlayerKeyboardTrapCount === 0 &&
+        state.studifyNativeBottomPlayerOfflineAttrCount === 0;
+    }
+    else if (name === 'studifyReturnedOnlineProgressDragged') {
+      expected = 'dragging Spotify progress after returning online updates native progress and is not swallowed by Studify progress handlers';
+      const baseline = window.__studifyOnlineProgressDragBaseline || {};
+      const before = baseline.before || {};
+      const afterNow = Number(state.onlineProgress && state.onlineProgress.ariaNow || 0);
+      const beforeNow = Number(before.ariaNow || 0);
+      pass = normalize(state.studifyMode) === 'online' &&
+        state.onlineProgress && state.onlineProgress.visible === true &&
+        Boolean(baseline.at) &&
+        Math.abs(afterNow - beforeNow) >= Number(payload.minDeltaMs || 1000) &&
+        state.studifyNativeBottomPlayerSubjugatedCount === 0 &&
+        state.studifyNativeBottomPlayerOfflineAttrCount === 0 &&
+        state.studifyNativeBottomPlayerDisabledAttrCount === 0 &&
+        state.studifyNativeBottomPlayerKeyboardTrapCount === 0;
     }
     else if (name === 'studifyOfflineSpaceBlockedWithoutSelection') {
       expected = 'pressing Space immediately after entering offline mode is intercepted and does not start Spotify or Studify playback without a selected track';
@@ -2808,12 +3757,71 @@
     }
     else if (name === 'studifyOfflineBottomPlayerSeekDragged') {
       expected = 'dragging the Studify progress slider updates the offline audio position and slider value';
+      const minPositionMs = Number(payload && payload.minPositionMs || 45000);
       pass = normalize(state.studifyMode) === 'offline' &&
-        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(payload && payload.minPositionMs || 45000) &&
-        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) >= Number(payload && payload.minPositionMs || 45000) &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= minPositionMs &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) >= minPositionMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) >= minPositionMs &&
         state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
-        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        (state.studifyOfflineBottomPlayerProgressThumbExists === true || Boolean(state.studifyOfflineBottomPlayerHostTestId)) &&
         state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineProgressThumbTracksFill') {
+      expected = 'the visible Studify progress thumb is positioned at the rendered fill end during playback and drag';
+      const maxDeltaPx = Number(payload.maxDeltaPx || 8);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        Number(state.studifyOfflineBottomPlayerProgressThumbDeltaPx || 0) <= maxDeltaPx &&
+        Math.abs(Number(state.studifyOfflineBottomPlayerProgressThumbRatio || 0) - Number(state.studifyOfflineBottomPlayerProgressRenderedRatio || 0)) <= Number(payload.maxRatioDelta || 0.04) &&
+        state.studifyOfflineBottomPlayerProgressStaleVisibleCount === 0 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineProgressResetsOnNewTrack') {
+      expected = 'changing offline tracks resets audio, aria progress, rendered fill, and thumb to the start of the new track';
+      const baseline = window.__studifyProgressResetBaseline || {};
+      const maxResetMs = Number(payload.maxResetMs || 1800);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(baseline.trackKey) &&
+        Boolean(state.studifyOfflinePlaybackCurrentTrackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey !== String(baseline.trackKey || '') &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedRatio || 0) <= Number(payload.maxResetRatio || 0.06) &&
+        Number(state.studifyOfflineBottomPlayerProgressThumbRatio || 0) <= Number(payload.maxResetRatio || 0.06) &&
+        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        state.studifyOfflineBottomPlayerProgressStaleVisibleCount === 0 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineEntryBottomProgressResetToZero') {
+      expected = 'entering offline mode resets the visible native bottom progress to zero and hides stale online progress visuals';
+      const maxResetMs = Number(payload.maxResetMs || 500);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        state.studifyOfflineBottomPlayerProgressThumbExists === true &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedRatio || 0) <= Number(payload.maxResetRatio || 0.02) &&
+        Number(state.studifyOfflineBottomPlayerProgressThumbRatio || 0) <= Number(payload.maxResetRatio || 0.02) &&
+        Number(state.studifyOfflineBottomPlayerProgressVisualLeakRatio || 0) <= Number(payload.maxResetRatio || 0.02) &&
+        Number(state.studifyOfflineBottomPlayerProgressThumbDeltaPx || 0) <= Number(payload.maxDeltaPx || 8) &&
+        (!state.studifyOfflineBottomPlayerProgressCurrentTimeText || state.studifyOfflineBottomPlayerProgressCurrentTimeText === '0:00') &&
+        (!state.studifyOfflineBottomPlayerProgressDurationTimeText || state.studifyOfflineBottomPlayerProgressDurationTimeText === '0:00') &&
+        state.studifyOfflineBottomPlayerProgressStaleVisibleCount === 0 &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineImageDomStableSinceBaseline') {
+      expected = 'state-only bottom-player interactions keep existing offline image DOM nodes and image sources stable';
+      const baseline = window.__studifyOfflineImageDomIdentityBaseline || null;
+      const current = captureOfflineImageDomIdentity();
+      const comparison = compareOfflineImageDomIdentity(baseline, current);
+      window.__studifyOfflineImageDomIdentityComparison = comparison;
+      pass = comparison.pass;
     }
     else if (name === 'studifyOfflineBottomPlayerVolumeDragged') {
       expected = 'dragging the Studify volume slider updates the local audio volume without resuming Spotify';
@@ -2849,16 +3857,12 @@
         (state.studifyOfflineEqualizerVisible === true || state.studifyOfflineHoveredPlayingPauseIconVisible === true) &&
         state.studifyOfflineNowPlayingVisible === true &&
         state.studifyOfflineFakeNowPlayingBannerCount === 0 &&
-        state.studifyOfflineBottomPlayerInjectionCount === 1 &&
-        state.studifyOfflineBottomPlayerInjectionVisible === true &&
-        state.studifyOfflineBottomPlayerInjectionInSpotifyPlayer === true &&
         state.studifyOfflineBottomPlayerDoubleSeeded === false &&
         state.studifyOfflineRightPanelInjectionCount === 1 &&
         state.studifyOfflineRightPanelInjectionVisible === true &&
         state.studifyOfflineRightPanelInjectionInSpotifyPanel === true &&
         state.studifyOfflineRightPanelDoubleSeeded === false &&
-        state.studifyOfflineNowPlayingAvailable === 'true' &&
-        state.studifyOfflineNowPlayingCheckVisible === true;
+        state.studifyOfflineNowPlayingAvailable === 'true';
     }
     else if (name === 'studifyOfflinePlaybackControllerSyncedToUi') {
       expected = 'offline playback controller state, selected row, Spotify bottom player, and right panel all reference the same playable track';
@@ -2905,6 +3909,52 @@
         banner === controllerTitle &&
         rightTitle === controllerTitle &&
         (state.studifyOfflinePlaybackLastAction === 'next' || state.studifyOfflinePlaybackLastAction === 'play' || state.studifyOfflinePlaybackLastAction === 'updateProgress') &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineSequentialNextLandsOnSecondTrack') {
+      expected = 'in normal sequential mode, pressing next from the first Test track lands on the second queued track, not the third';
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflineNextPrevBaselineKey) &&
+        Boolean(state.studifyOfflinePlaybackCurrentTrackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey !== state.studifyOfflineNextPrevBaselineKey &&
+        Number(state.studifyOfflinePlaybackQueueIndex || 0) === 1 &&
+        Number(state.studifyOfflinePlaybackQueueTrackCount || 0) >= 3 &&
+        state.studifyOfflinePlaybackShuffleEnabled === false &&
+        Boolean(controllerTitle) &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
+    }
+    else if (name === 'studifyOfflineNextWrapsToFirstTrack') {
+      expected = 'pressing next through the end of the Test playlist wraps the offline controller and visible UI back to the first track';
+      const baselineTitle = normalize(state.studifyOfflineNextPrevBaselineTitle || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflineNextPrevBaselineKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineNextPrevBaselineKey &&
+        Number(state.studifyOfflinePlaybackQueueTrackCount || 0) >= 3 &&
+        Number(state.studifyOfflinePlaybackPlayableTrackCount || 0) >= 3 &&
+        state.studifyOfflinePlaybackShuffleEnabled === false &&
+        Boolean(controllerTitle) &&
+        controllerTitle === baselineTitle &&
+        selected === baselineTitle &&
+        banner === baselineTitle &&
+        rightTitle === baselineTitle &&
+        (state.studifyOfflinePlaybackLastAction === 'next' || state.studifyOfflinePlaybackLastAction === 'play' || state.studifyOfflinePlaybackLastAction === 'updateProgress') &&
+        state.studifyOfflinePlaybackIsPlaying === true &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Boolean(state.studifyOfflinePlaybackAudioSrc) &&
+        !Boolean(state.studifyOfflinePlaybackAudioError) &&
         state.studifyOfflineBottomPlayerDoubleSeeded === false &&
         state.studifyOfflineRightPanelDoubleSeeded === false;
     }
@@ -2989,6 +4039,25 @@
       const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
       const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
       const playPause = normalize(state.spotifyPlayPauseAria || '');
+      const nativeBottomPlayer =
+        state.studifyOfflineBottomPlayerInjectionCount === 0 &&
+        Boolean(state.studifyOfflineBottomPlayerHostTag);
+      const bottomPlayerContractOk = nativeBottomPlayer
+        ? (
+            state.studifyOfflineBottomPlayerProgressVisible === true &&
+            state.studifyOfflineBottomPlayerVolumeVisible === true &&
+            state.studifyOfflineBottomPlayerUnsupportedControlCount >= 3 &&
+            state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount
+          )
+        : (
+            state.studifyOfflineNowPlayingCheckVisible === true &&
+            state.studifyOfflineBottomPlayerTransportControlCount === 5 &&
+            state.studifyOfflineBottomPlayerProgressVisible === true &&
+            state.studifyOfflineBottomPlayerVolumeVisible === true &&
+            state.studifyOfflineBottomPlayerUnsupportedControlCount >= 6 &&
+            state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount &&
+            state.studifyOfflineBottomPlayerEnabledUnsupportedControlCount === 0
+          );
       pass = normalize(state.studifyMode) === 'offline' &&
         state.studifySeededPlaylistVisible === true &&
         state.studifyOfflineSelectedRowCount === 1 &&
@@ -2997,14 +4066,8 @@
         banner === controllerTitle &&
         rightTitle === controllerTitle &&
         state.studifyOfflineNowPlayingArtVisible === true &&
-        state.studifyOfflineNowPlayingCheckVisible === true &&
         state.studifyOfflineNowPlayingDurationVisible === false &&
-        state.studifyOfflineBottomPlayerTransportControlCount === 5 &&
-        state.studifyOfflineBottomPlayerProgressVisible === true &&
-        state.studifyOfflineBottomPlayerVolumeVisible === true &&
-        state.studifyOfflineBottomPlayerUnsupportedControlCount >= 6 &&
-        state.studifyOfflineBottomPlayerDisabledUnsupportedControlCount === state.studifyOfflineBottomPlayerUnsupportedControlCount &&
-        state.studifyOfflineBottomPlayerEnabledUnsupportedControlCount === 0 &&
+        bottomPlayerContractOk &&
         state.studifyOfflineBottomPlayerDoubleSeeded === false &&
         state.studifyOfflineRightPanelDoubleSeeded === false &&
         (state.studifyOfflinePlaybackIsPlaying === true || state.studifyOfflinePlaybackAudioPaused === false) &&
@@ -3015,12 +4078,74 @@
     else if (name === 'studifyOfflineAudioProgressAdvancedSinceBaseline') {
       expected = 'Studify offline audio progress advances after the baseline capture while the same track remains selected';
       const minDelta = Number(payload.minDeltaMs || 250);
+      const liveProgressBaseline = window.__studifyProgressBaseline || progressBaseline || {};
       pass = normalize(state.studifyMode) === 'offline' &&
-        Boolean(state.studifyOfflineProgressBaselineTrackKey) &&
-        state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineProgressBaselineTrackKey &&
+        Boolean(liveProgressBaseline.trackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === String(liveProgressBaseline.trackKey || '') &&
         state.studifyOfflinePlaybackAudioPaused === false &&
-        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(state.studifyOfflineProgressBaselineMs || 0) + minDelta &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(liveProgressBaseline.currentTimeMs || 0) + minDelta &&
         !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineProgressStartsNearZero') {
+      expected = 'a newly selected offline song starts with audio and bottom-player progress near zero';
+      const maxPositionMs = Number(payload.maxPositionMs || 1800);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(state.studifyOfflinePlaybackCurrentTrackKey) &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) <= maxPositionMs &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) <= maxPositionMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) <= maxPositionMs &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineProgressAndAudioAdvancedSinceBaseline') {
+      expected = 'after a seek baseline, both Studify audio time and bottom-player progress advance while the same track remains selected';
+      const minDelta = Number(payload.minDeltaMs || 250);
+      const liveProgressBaseline = window.__studifyProgressBaseline || progressBaseline || {};
+      const baselineProgressMs = Number(liveProgressBaseline.progressAriaNow || liveProgressBaseline.currentTimeMs || 0);
+      const baselineRenderedMs = Number(liveProgressBaseline.progressRenderedMs || 0);
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(liveProgressBaseline.trackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey === String(liveProgressBaseline.trackKey || '') &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) >= Number(liveProgressBaseline.currentTimeMs || 0) + minDelta &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) >= baselineProgressMs + minDelta &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) >= baselineRenderedMs + minDelta &&
+        Math.abs(Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) - Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0)) <= Number(payload.maxSkewMs || 2500) &&
+        Math.abs(Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) - Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0)) <= Number(payload.maxSkewMs || 2500) &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        !Boolean(state.studifyOfflinePlaybackAudioError);
+    }
+    else if (name === 'studifyOfflineSeekEndAdvancedToNextTrackAndResetProgress') {
+      expected = 'seeking near the end advances to the next offline track and resets audio and bottom-player progress near zero';
+      const baseline = window.__studifyProgressEndBaseline || {};
+      const maxResetMs = Number(payload.maxResetMs || 5000);
+      const baselineKey = String(baseline.trackKey || '');
+      const baselineTitle = normalize(baseline.title || '');
+      const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
+      const selected = normalize(state.studifyOfflineSelectedTrackTitle || '');
+      const banner = normalize(state.studifyOfflineNowPlayingTitle || '');
+      const rightTitle = normalize(state.studifyOfflineRightPanelTitle || '');
+      pass = normalize(state.studifyMode) === 'offline' &&
+        Boolean(baselineKey) &&
+        Boolean(state.studifyOfflinePlaybackCurrentTrackKey) &&
+        state.studifyOfflinePlaybackCurrentTrackKey !== baselineKey &&
+        controllerTitle !== baselineTitle &&
+        selected === controllerTitle &&
+        banner === controllerTitle &&
+        rightTitle === controllerTitle &&
+        state.studifyOfflinePlaybackAudioPaused === false &&
+        state.studifyOfflinePlaybackIsPlaying === true &&
+        Number(state.studifyOfflinePlaybackAudioCurrentTimeMs || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressAriaNow || 0) <= maxResetMs &&
+        Number(state.studifyOfflineBottomPlayerProgressRenderedMs || 0) <= maxResetMs &&
+        state.studifyOfflineBottomPlayerProgressSliderVisible === true &&
+        state.studifyOfflineBottomPlayerProgressRenderedFound === true &&
+        !Boolean(state.studifyOfflinePlaybackAudioError) &&
+        state.studifyOfflineBottomPlayerDoubleSeeded === false &&
+        state.studifyOfflineRightPanelDoubleSeeded === false;
     }
     else if (name === 'studifyOfflineNativeClickPausedStudifyAudio') {
       expected = 'clicking Spotify native play/pause pauses Studify offline audio without changing the selected song';
@@ -3063,18 +4188,20 @@
       const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
       const baselineTitle = String(state.studifyOfflineSpaceBaselineTitle || '');
       const baselineActionAt = Number(state.studifyOfflineSpaceBaselineBottomControlActionAt || 0);
+      const actionSource = String(state.studifyOfflineBottomPlayerLastControlActionSource || '');
       pass = normalize(state.studifyMode) === 'offline' &&
         Boolean(selected) &&
         selected === controllerTitle &&
         Boolean(baselineTitle) &&
         String(state.title || '') === baselineTitle &&
+        String(state.currentTrack || '') === String(state.studifyOfflineSpaceBaselineCurrentTrack || '') &&
         state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineSpaceBaselineTrackKey &&
         state.studifyOfflineNowPlayingTitle === state.studifyOfflinePlaybackCurrentTrackTitle &&
         state.studifyOfflinePlaybackAudioPaused === true &&
         state.studifyOfflinePlaybackIsPlaying === false &&
         state.studifyOfflinePlaybackNativeBridgeLastAction === 'pause' &&
         state.studifyOfflineBottomPlayerLastControlAction === 'playpause' &&
-        state.studifyOfflineBottomPlayerLastControlActionSource === 'spacebar-banner' &&
+        ['spacebar-banner', 'real-space-keydown'].indexOf(actionSource) >= 0 &&
         state.studifyOfflineBottomPlayerLastControlActionEventType === 'keydown' &&
         Number(state.studifyOfflineBottomPlayerLastControlActionAt || 0) > baselineActionAt &&
         normalize(state.studifyOfflineBottomPlayerPlayPauseAria || '') === 'play' &&
@@ -3087,18 +4214,20 @@
       const controllerTitle = normalize(state.studifyOfflinePlaybackCurrentTrackTitle || '');
       const baselineTitle = String(state.studifyOfflineSpaceBaselineTitle || '');
       const baselineActionAt = Number(state.studifyOfflineSpaceBaselineBottomControlActionAt || 0);
+      const actionSource = String(state.studifyOfflineBottomPlayerLastControlActionSource || '');
       pass = normalize(state.studifyMode) === 'offline' &&
         Boolean(selected) &&
         selected === controllerTitle &&
         Boolean(baselineTitle) &&
         String(state.title || '') === baselineTitle &&
+        String(state.currentTrack || '') === String(state.studifyOfflineSpaceBaselineCurrentTrack || '') &&
         state.studifyOfflinePlaybackCurrentTrackKey === state.studifyOfflineSpaceBaselineTrackKey &&
         state.studifyOfflineNowPlayingTitle === state.studifyOfflinePlaybackCurrentTrackTitle &&
         state.studifyOfflinePlaybackIsPlaying === true &&
         state.studifyOfflinePlaybackAudioPaused === false &&
         state.studifyOfflinePlaybackNativeBridgeLastAction === 'play' &&
         state.studifyOfflineBottomPlayerLastControlAction === 'playpause' &&
-        state.studifyOfflineBottomPlayerLastControlActionSource === 'spacebar-banner' &&
+        ['spacebar-banner', 'real-space-keydown'].indexOf(actionSource) >= 0 &&
         state.studifyOfflineBottomPlayerLastControlActionEventType === 'keydown' &&
         Number(state.studifyOfflineBottomPlayerLastControlActionAt || 0) > baselineActionAt &&
         normalize(state.studifyOfflineBottomPlayerPlayPauseAria || '') === 'pause' &&
@@ -3430,7 +4559,7 @@
   };
 
   window.__studifySemanticRuntime = {
-    version: '1.0.27',
+    version: '1.0.29',
     selectors,
     probe,
     action,
@@ -3439,7 +4568,3 @@
 
   return { success: true, status: 'installed', version: window.__studifySemanticRuntime.version };
 })();
-
-
-
-

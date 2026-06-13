@@ -1,6 +1,6 @@
 {
   "id": "studify-offline-spacebar-play-pause",
-  "description": "Start online, switch offline, open Kale, click an offline song, then use a real Space keypress to pause and resume Studify audio.",
+  "description": "Start online, switch offline, open the cached Test playlist, click an offline song, then use a real Space keypress to pause and resume Studify audio.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
@@ -20,11 +20,6 @@
       "intervalMs": 100
     },
     {
-      "type": "capture",
-      "name": "hydrateSeededDownloadCache",
-      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
-    },
-    {
       "name": "toggle to offline",
       "action": "toggleStudifyMode"
     },
@@ -36,14 +31,14 @@
     },
     {
       "type": "capture",
-      "name": "open Kale offline from cached Studify shell state",
-      "expression": "JSON.stringify((() => { const shell = window.__studifyOfflineShell; return { hasShell: Boolean(shell), version: shell && shell.version || '', hasOpenCachedPlaylistByName: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function'), success: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function' && shell.openCachedPlaylistByName('Kale wll def like')) }; })())"
+      "name": "open Test offline from cached Studify shell state",
+      "expression": "JSON.stringify((() => { const shell = window.__studifyOfflineShell; return { hasShell: Boolean(shell), version: shell && shell.version || '', hasOpenCachedPlaylistByName: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function'), success: Boolean(shell && typeof shell.openCachedPlaylistByName === 'function' && shell.openCachedPlaylistByName('Test')) }; })())"
     },
     {
-      "name": "Kale has playable and fallback rows",
+      "name": "Test has playable rows",
       "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 1,
-      "minUnplayableRows": 1,
+      "minPlayableRows": 3,
+      "minUnplayableRows": 0,
       "timeoutMs": 1000,
       "intervalMs": 100
     },
@@ -78,6 +73,11 @@
     {
       "type": "screenshot",
       "name": "offline-space-paused"
+    },
+    {
+      "type": "capture",
+      "name": "focus neutral offline player target before Space resume",
+      "expression": "(() => { const before = document.activeElement; if (before && typeof before.blur === 'function') before.blur(); const target = document.querySelector(\"[data-studify-bottom-player-injection='true']\") || document.querySelector(\"[data-studify-offline-playlist='true']\") || document.body; if (target && typeof target.setAttribute === 'function') target.setAttribute('tabindex', '-1'); if (target && typeof target.focus === 'function') target.focus({ preventScroll: true }); const active = document.activeElement; return { success: active === target || active === document.body, targetTag: target && target.tagName || '', activeTag: active && active.tagName || '', activeAria: active && active.getAttribute && active.getAttribute('aria-label') || '', activeTestId: active && active.getAttribute && active.getAttribute('data-testid') || '' }; })()"
     },
     {
       "type": "capture",

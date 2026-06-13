@@ -7,7 +7,7 @@
     "runtimeMode": "offline"
   },
   "actions": [
-    { "action": "playPlaylist", "name": "playlist.play", "playlist": "Kale wll def like" },
+    { "action": "playPlaylist", "name": "playlist.play", "playlist": "Test" },
     { "assert": "playbackStarted", "name": "playlist.playbackStarted", "timeoutMs": 15000 },
     { "type": "snapshot", "name": "playlist.play" },
     { "type": "screenshot", "name": "playlist.play" }

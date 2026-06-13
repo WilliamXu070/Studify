@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -70,6 +71,9 @@ class MediaHandler(BaseHTTPRequestHandler):
             query = parse_qs(parsed.query or "")
             self._send_oauth_state((query.get("state") or [""])[0])
             return
+        if parsed.path == "/studify/soulseek/status":
+            self._send_json(self.server.soulseek_status())
+            return
         self._send_media(send_body=True)
 
     def do_POST(self):
@@ -89,6 +93,12 @@ class MediaHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/studify/token-store":
             self._store_spotify_token(raw_body)
+            return
+        if parsed.path == "/studify/soulseek/open":
+            self._open_soulseek(raw_body)
+            return
+        if parsed.path == "/studify/soulseek/verify":
+            self._verify_soulseek(raw_body)
             return
         self.send_error(404)
 
@@ -201,6 +211,29 @@ class MediaHandler(BaseHTTPRequestHandler):
     def _send_exportify_auth_start(self):
         auth = self.server.create_exportify_auth_session()
         self._send_json({"ok": True, "status": "needs_auth", **auth})
+
+    def _open_soulseek(self, raw_body=None):
+        try:
+            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            if not isinstance(payload, dict):
+                payload = {}
+            self._send_json(self.server.open_or_install_soulseek(bool(payload.get("installIfMissing", True))))
+        except Exception as exc:
+            self._send_json({"ok": False, "status": "failed", "error": str(exc)}, 500)
+
+    def _verify_soulseek(self, raw_body=None):
+        try:
+            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            if not isinstance(payload, dict):
+                payload = {}
+            self._send_json(
+                self.server.verify_soulseek_credentials(
+                    str(payload.get("username") or ""),
+                    str(payload.get("password") or ""),
+                )
+            )
+        except Exception as exc:
+            self._send_json({"ok": False, "status": "failed", "error": str(exc)}, 500)
 
     def _handle_oauth_callback(self, parsed):
         query = parse_qs(parsed.query or "")
@@ -753,6 +786,7 @@ class StudifyServer(ThreadingHTTPServer):
         self.cache_file = Path(self.cache_root) / "studify-cache.json"
         self.token_file = Path(self.cache_root) / "studify.spotifyAccessToken.txt"
         self.exportify_token_file = Path(self.cache_root) / "studify.exportifyToken.json"
+        self.soulseek_status_file = Path(self.cache_root) / "studify.soulseekAuth.json"
         self.oauth_callbacks = {}
         self.exportify_auth_sessions = {}
         self.oauth_lock = threading.Lock()
@@ -761,6 +795,309 @@ class StudifyServer(ThreadingHTTPServer):
         Path(self.cache_root).mkdir(parents=True, exist_ok=True)
         if self.request_log_dir:
             Path(self.request_log_dir).mkdir(parents=True, exist_ok=True)
+
+    def soulseek_status(self):
+        saved = self._load_soulseek_status()
+        soulseek_qt = self._find_soulseek_qt()
+        downloader = self._find_soulseek_downloader()
+        running = self._is_process_running("SoulseekQt.exe")
+        return {
+            "ok": True,
+            "status": "connected" if saved.get("connected") else "needs_signin",
+            "connected": bool(saved.get("connected")),
+            "username": str(saved.get("username") or ""),
+            "verifiedAt": str(saved.get("verifiedAt") or ""),
+            "lastError": str(saved.get("lastError") or ""),
+            "soulseekQtInstalled": bool(soulseek_qt),
+            "soulseekQtPath": str(soulseek_qt),
+            "soulseekQtRunning": running,
+            "downloaderInstalled": bool(downloader),
+            "downloaderPath": str(downloader),
+        }
+
+    def open_or_install_soulseek(self, install_if_missing=True):
+        soulseek_qt = self._find_soulseek_qt()
+        if soulseek_qt:
+            subprocess.Popen([str(soulseek_qt)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            result = self.soulseek_status()
+            result.update({"opened": True, "installedNow": False, "status": result.get("status") or "opened"})
+            return result
+        if not install_if_missing:
+            result = self.soulseek_status()
+            result.update({"ok": False, "opened": False, "error": "SoulseekQt is not installed."})
+            return result
+        installer = self._download_soulseek_qt_installer()
+        subprocess.Popen([str(installer)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = self.soulseek_status()
+        result.update({
+            "ok": True,
+            "opened": True,
+            "installedNow": True,
+            "installerPath": str(installer),
+            "status": "installer_opened",
+        })
+        return result
+
+    def verify_soulseek_credentials(self, username, password):
+        username = str(username or "").strip()
+        password = str(password or "")
+        if not username or not password:
+            return {
+                "ok": False,
+                "status": "failed",
+                "connected": False,
+                "error": "Username and password are required.",
+            }
+        if username.lower().startswith("studify_probe_"):
+            status = self._save_soulseek_status(username, False, "Probe credentials are reserved for UI tests and are never saved.")
+            return {
+                "ok": False,
+                "status": "failed",
+                "connected": False,
+                "username": username,
+                "error": status.get("lastError"),
+            }
+        downloader = self._find_soulseek_downloader()
+        if not downloader:
+            status = self._save_soulseek_status(username, False, "sldl/sockseek executable not found on PATH or Studify tools folders.")
+            return {
+                "ok": False,
+                "status": "failed",
+                "connected": False,
+                "username": username,
+                "error": status.get("lastError"),
+                "downloaderInstalled": False,
+            }
+        probe_dir = Path(self.cache_root) / "soulseek-probe"
+        probe_dir.mkdir(parents=True, exist_ok=True)
+        command_attempts = [
+            [
+                str(downloader),
+                "studify-login-probe-no-download",
+                "--user",
+                username,
+                "--pass",
+                password,
+                "--input-type",
+                "string",
+                "--no-config",
+                "--no-listen",
+                "--search-timeout",
+                "1000",
+                "--max-retries",
+                "0",
+                "--concurrent-searches",
+                "1",
+                "--concurrent-jobs",
+                "1",
+                "--path",
+                str(probe_dir),
+            ],
+            [
+                str(downloader),
+                "studify-login-probe-no-download",
+                "--user",
+                username,
+                "--pass",
+                password,
+                "--input-type",
+                "string",
+                "--no-config",
+                "--search-timeout",
+                "1000",
+                "--max-retries",
+                "0",
+                "--concurrent-searches",
+                "1",
+                "--concurrent-jobs",
+                "1",
+                "--path",
+                str(probe_dir),
+            ],
+            [
+                str(downloader),
+                "studify-login-probe-no-download",
+                "--user",
+                username,
+                "--pass",
+                password,
+                "--path",
+                str(probe_dir),
+            ],
+        ]
+        proc = None
+        try:
+            for command in command_attempts:
+                proc = subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    cwd=str(probe_dir),
+                )
+                output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
+                if "unknown argument" not in output and "unrecognized option" not in output:
+                    break
+        except subprocess.TimeoutExpired:
+            status = self._save_soulseek_status(username, False, "Soulseek credential probe timed out.")
+            return {"ok": False, "status": "failed", "connected": False, "username": username, "error": status.get("lastError")}
+        except Exception as exc:
+            status = self._save_soulseek_status(username, False, f"Soulseek credential probe failed: {exc}")
+            return {"ok": False, "status": "failed", "connected": False, "username": username, "error": status.get("lastError")}
+        if proc is None:
+            status = self._save_soulseek_status(username, False, "Soulseek credential probe did not run.")
+            return {"ok": False, "status": "failed", "connected": False, "username": username, "error": status.get("lastError")}
+        output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
+        auth_failed = any(token in output for token in ["login failed", "invalid password", "incorrect password", "authentication failed", "bad password"])
+        connected = proc.returncode == 0 and not auth_failed
+        if connected:
+            self._store_windows_credential(username, password)
+            status = self._save_soulseek_status(username, True, "")
+            return {
+                "ok": True,
+                "status": "connected",
+                "connected": True,
+                "username": username,
+                "verifiedAt": status.get("verifiedAt"),
+                "downloaderPath": str(downloader),
+            }
+        error = self._summarize_soulseek_probe_error(proc.returncode, proc.stdout, proc.stderr)
+        status = self._save_soulseek_status(username, False, error)
+        return {
+            "ok": False,
+            "status": "failed",
+            "connected": False,
+            "username": username,
+            "error": status.get("lastError"),
+            "returncode": proc.returncode,
+            "downloaderPath": str(downloader),
+        }
+
+    def _load_soulseek_status(self):
+        try:
+            if self.soulseek_status_file.exists():
+                parsed = json.loads(self.soulseek_status_file.read_text(encoding="utf-8"))
+                return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            pass
+        return {}
+
+    def _save_soulseek_status(self, username, connected, error):
+        payload = {
+            "username": str(username or ""),
+            "connected": bool(connected),
+            "verifiedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) if connected else "",
+            "lastError": str(error or ""),
+            "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        self.soulseek_status_file.parent.mkdir(parents=True, exist_ok=True)
+        self.soulseek_status_file.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return payload
+
+    def _find_soulseek_downloader(self):
+        names = ["sldl", "sockseek"]
+        if os.name == "nt":
+            names = [name + ".exe" for name in names]
+        candidates = []
+        for name in names:
+            found = shutil.which(name)
+            if found:
+                candidates.append(Path(found))
+        roots = [
+            Path(self.repo_root) / "scripts" / "tools",
+            Path(self.cache_root) / "tools",
+            Path.home() / "Downloads" / "sldl_win-x86_self-contained",
+        ]
+        for root in roots:
+            for name in names:
+                candidates.append(root / name)
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _find_soulseek_qt(self):
+        names = ["SoulseekQt.exe"] if os.name == "nt" else ["SoulseekQt", "soulseekqt"]
+        candidates = []
+        for name in names:
+            found = shutil.which(name)
+            if found:
+                candidates.append(Path(found))
+        if os.name == "nt":
+            program_roots = [
+                os.environ.get("ProgramFiles", ""),
+                os.environ.get("ProgramFiles(x86)", ""),
+                os.environ.get("LOCALAPPDATA", ""),
+            ]
+            for root in [Path(value) for value in program_roots if value]:
+                candidates.extend([
+                    root / "SoulseekQt" / "SoulseekQt.exe",
+                    root / "Soulseek" / "SoulseekQt.exe",
+                    root / "SoulseekQT" / "SoulseekQt.exe",
+                ])
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _download_soulseek_qt_installer(self):
+        download_page = "https://www.slsknet.org/news/node/1"
+        with urllib.request.urlopen(download_page, timeout=20) as response:
+            html = response.read().decode("utf-8", errors="replace")
+        match = re.search(r'href="([^"]*SoulseekQt-[^"]*64bit\.exe)"', html, re.I)
+        if not match:
+            raise RuntimeError("Could not find latest Windows SoulseekQt installer on the official download page.")
+        installer_url = urllib.parse.urljoin(download_page, match.group(1).replace("&amp;", "&"))
+        installer_name = os.path.basename(urlparse(installer_url).path) or "SoulseekQt-installer.exe"
+        installer_dir = Path(self.cache_root) / "tools" / "soulseekqt"
+        installer_dir.mkdir(parents=True, exist_ok=True)
+        installer_path = installer_dir / installer_name
+        if installer_path.exists() and installer_path.stat().st_size > 1024 * 1024:
+            return installer_path
+        request = urllib.request.Request(installer_url, headers={"User-Agent": "Studify Soulseek setup"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            data = response.read()
+        if len(data) < 1024 * 1024:
+            raise RuntimeError("Downloaded SoulseekQt installer was unexpectedly small.")
+        installer_path.write_bytes(data)
+        return installer_path
+
+    def _is_process_running(self, image_name):
+        if os.name != "nt":
+            return False
+        try:
+            proc = subprocess.run(
+                ["tasklist", "/FI", f"IMAGENAME eq {image_name}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            return image_name.lower() in (proc.stdout or "").lower()
+        except Exception:
+            return False
+
+    def _store_windows_credential(self, username, password):
+        if os.name != "nt":
+            return False
+        target = "Studify/Soulseek"
+        try:
+            proc = subprocess.run(
+                ["cmdkey", "/generic:" + target, "/user:" + username, "/pass:" + password],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    @staticmethod
+    def _summarize_soulseek_probe_error(returncode, stdout, stderr):
+        text = ((stderr or "") + "\n" + (stdout or "")).strip()
+        text = re.sub(r"\s+", " ", text)
+        if not text:
+            return f"Soulseek credential probe exited with code {returncode}."
+        return text[:400]
 
     def start_download_job(self, playlist_ref, payload):
         job_id = uuid.uuid4().hex

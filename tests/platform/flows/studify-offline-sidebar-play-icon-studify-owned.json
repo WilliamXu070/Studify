@@ -33,9 +33,9 @@
       "name": "before-sidebar-play-icon-click"
     },
     {
-      "name": "click Kale sidebar play icon",
+      "name": "click Test sidebar play icon",
       "action": "studifyClickSidebarPlaylistPlayIcon",
-      "playlist": "Kale wll def like"
+      "playlist": "Test"
     },
     {
       "name": "sidebar play icon is Studify-owned",

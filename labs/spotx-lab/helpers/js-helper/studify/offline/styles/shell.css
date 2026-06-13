@@ -1,0 +1,23 @@
+#studify-offline-root{position:fixed;inset:0;z-index:2147483500;background:#101010;color:#fff;font-family:SpotifyMixUI,CircularSp-Arab,CircularSp-Hebr,CircularSp-Cyrl,CircularSp-Grek,CircularSp-Deva,"Helvetica Neue",helvetica,arial,"Hiragino Sans","Hiragino Kaku Gothic ProN",Meiryo,"MS Gothic",sans-serif;overflow:auto;}
+#studify-offline-root[data-studify-shell-surface='home']{position:relative;inset:auto;z-index:auto;min-height:100%;background:transparent;overflow:visible;}
+#studify-offline-root[data-studify-shell-surface='playlist']{position:relative;inset:auto;z-index:auto;min-height:100%;background:#121212;overflow:visible;font-family:var(--font-family,SpotifyMixUI,CircularSp-Arab,CircularSp-Hebr,CircularSp-Cyrl,CircularSp-Grek,CircularSp-Deva,"Helvetica Neue",helvetica,arial,"Hiragino Sans","Hiragino Kaku Gothic ProN",Meiryo,"MS Gothic",sans-serif);}
+#studify-offline-root[hidden]{display:none!important;}
+#studify-offline-root *{box-sizing:border-box;}
+[data-studify-hidden-by-offline-home='true']{display:none!important;}
+[data-studify-offline-playlist='true']{position:relative;}
+[data-studify-offline-playlist='true']::after{content:'';position:absolute;right:10px;top:50%;width:7px;height:7px;border-radius:50%;background:#1ed760;transform:translateY(-50%);box-shadow:0 0 0 2px rgba(30,215,96,.18);}
+.studify-shell{min-height:100%;padding:36px;background:radial-gradient(circle at top left,rgba(30,215,96,.18),transparent 34%),#101010;}
+.studify-shell-topbar{position:absolute;right:24px;top:16px;display:flex;align-items:center;justify-content:flex-end;min-height:36px;z-index:2147483600;}
+.studify-shell h1{margin:0 0 8px;font-size:34px;letter-spacing:-.03em;}
+.studify-shell p{margin:0 0 24px;color:#b3b3b3;}
+.studify-track{display:grid;grid-template-columns:44px 1fr 110px;gap:14px;align-items:center;min-height:54px;border-radius:10px;padding:8px 12px;color:#fff;background:rgba(255,255,255,.035);margin-bottom:8px;}
+.studify-track button{width:34px;height:34px;border:0;border-radius:50%;background:#1ed760;color:#000;font-weight:900;cursor:pointer;}
+.studify-track button[disabled]{background:#535353;color:#b3b3b3;cursor:not-allowed;}
+.studify-track[data-studify-track-available='false']{opacity:.58;}
+.studify-track-title{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.studify-track-meta{font-size:12px;color:#b3b3b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.studify-track-state{font-size:12px;color:#1ed760;text-align:right;}
+.studify-track[data-studify-track-available='false'] .studify-track-state{color:#b3b3b3;}
+.studify-player{position:sticky;bottom:0;margin-top:28px;padding:16px;border-radius:16px;background:rgba(0,0,0,.72);display:flex;align-items:center;gap:12px;backdrop-filter:blur(12px);}
+.studify-player button{border:0;border-radius:999px;padding:9px 13px;background:#fff;color:#000;font-weight:800;cursor:pointer;}
+.studify-player [data-studify-now-playing]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#fff;}
