@@ -783,6 +783,55 @@ function Update-SpotXLabOfflineHelper {
     Set-Content -LiteralPath $offlineHelperFingerprintPath -Value $fingerprint -Encoding UTF8
 }
 
+function Repair-SpotXLabArchivePathSeparators {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SpotifyPath
+    )
+
+    $archivePath = Join-Path (Join-Path $SpotifyPath 'Apps') 'xpui.spa'
+    if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
+        throw "Patched xpui.spa not found: $archivePath"
+    }
+
+    $archive = $null
+    $createdCount = 0
+    try {
+        $archive = [System.IO.Compression.ZipFile]::Open($archivePath, 'Update')
+        $backslashEntries = @($archive.Entries | Where-Object { $_.FullName.Contains('\') })
+        foreach ($entry in $backslashEntries) {
+            $slashName = $entry.FullName -replace '\\', '/'
+            if ($archive.GetEntry($slashName)) {
+                continue
+            }
+
+            $newEntry = $archive.CreateEntry($slashName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $sourceStream = $entry.Open()
+            try {
+                $targetStream = $newEntry.Open()
+                try {
+                    $sourceStream.CopyTo($targetStream)
+                }
+                finally {
+                    $targetStream.Dispose()
+                }
+            }
+            finally {
+                $sourceStream.Dispose()
+            }
+            $createdCount++
+        }
+    }
+    finally {
+        if ($archive) {
+            $archive.Dispose()
+        }
+    }
+
+    if ($createdCount -gt 0) {
+        Write-Host "Normalized $createdCount xpui.spa archive entries to forward-slash paths."
+    }
+}
 function Start-SpotXLabSpotify {
     param(
         [Parameter(Mandatory = $true)]
@@ -972,6 +1021,7 @@ if ($disableStudifyHelper) {
 else {
     Write-Host "Studify offline helper refreshed in patched Spotify archive."
 }
+Repair-SpotXLabArchivePathSeparators -SpotifyPath $spotifyExe.DirectoryName
 
 Write-Host ('Launching: ' + $spotifyExe.FullName)
 
