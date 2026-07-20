@@ -7,8 +7,14 @@
     const opts = options || {};
     const store = opts.store || storeApi.createPlaybackStore(opts);
     const selectors = opts.selectors || selectorApi;
-    const audio = opts.audio || createAudio(opts.AudioCtor || (global && global.Audio));
+    const webAudioFactory = global && global.__studifyWebAudioTransport;
+    const audio = opts.audio || webAudioFactory && webAudioFactory.createTransport({
+      AudioContextCtor: global && (global.AudioContext || global.webkitAudioContext),
+      fetch: global && global.fetch
+    }) || createAudio(opts.AudioCtor || (global && global.Audio));
     const listeners = [];
+    const sourcePromises = {};
+    const objectUrls = [];
     let destroyed = false;
     let lastSrc = "";
 
@@ -29,12 +35,41 @@
       return selectors.currentTrack(store.snapshot());
     }
 
-    function syncAudioSource(track) {
-      const src = normalizeAudioSource(String(track && (track.localDownloadUrl || track.localMediaUrl || track.audioUrl || track.src) || ""));
+    function trackAudioSource(track) {
+      return normalizeAudioSource(String(track && (track.localDownloadUrl || track.localMediaUrl || track.audioUrl || track.src) || ""));
+    }
+
+    function prepareAudioSource(track) {
+      const src = trackAudioSource(track);
+      if (audio && audio.__studifyWebAudioTransport) return src;
+      const fetchImpl = opts.fetch || global && global.document && global.fetch;
+      const urlApi = global && global.URL;
+      if (!src || !/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(src) ||
+          typeof fetchImpl !== "function" || !urlApi || typeof urlApi.createObjectURL !== "function") {
+        return src;
+      }
+      if (!sourcePromises[src]) {
+        sourcePromises[src] = Promise.resolve(fetchImpl.call(global, src, { cache: "no-store", mode: "cors" }))
+          .then(function read(response) {
+            if (!response || response.ok === false || typeof response.blob !== "function") {
+              throw new Error("Local audio request failed.");
+            }
+            return response.blob();
+          }).then(function createUrl(blob) {
+            const objectUrl = urlApi.createObjectURL(blob);
+            objectUrls.push(objectUrl);
+            return objectUrl;
+          });
+      }
+      return sourcePromises[src];
+    }
+
+    function syncAudioSource(src) {
       if (!src) return "";
       if (audio.src !== src) {
         audio.src = src;
         try { audio.currentTime = 0; } catch (_) {}
+        try { if (typeof audio.load === "function") audio.load(); } catch (_) {}
       }
       lastSrc = src;
       return src;
@@ -52,16 +87,26 @@
     function playCurrent() {
       if (destroyed) return Promise.resolve(store.snapshot());
       const track = currentTrack();
-      const src = syncAudioSource(track);
-      if (!track || !track.playable || !src) {
+      const requestedKey = String(track && track.key || "");
+      if (!track || !track.playable || !trackAudioSource(track)) {
         store.pause();
         return Promise.resolve(store.snapshot());
       }
-      const playResult = typeof audio.play === "function" ? audio.play() : Promise.resolve();
-      store.play();
-      return Promise.resolve(playResult).then(function played() {
-        return store.snapshot();
-      }).catch(function failed() {
+      function playPrepared(src) {
+        if (requestedKey !== String(currentTrack() && currentTrack().key || "")) return store.snapshot();
+        syncAudioSource(src);
+        const playResult = typeof audio.play === "function" ? audio.play() : Promise.resolve();
+        store.play();
+        return Promise.resolve(playResult).then(function played() {
+          return store.snapshot();
+        }).catch(function failed() {
+          if (!audio || audio.paused !== false) store.pause();
+          return store.snapshot();
+        });
+      }
+      const prepared = prepareAudioSource(track);
+      if (!prepared || typeof prepared.then !== "function") return playPrepared(prepared);
+      return prepared.then(playPrepared).catch(function sourceFailed() {
         store.pause();
         return store.snapshot();
       });
@@ -96,7 +141,11 @@
     }
 
     function next() {
-      store.next();
+      const snapshot = store.next();
+      if (!snapshot.isPlaying && snapshot.lastAction === "nextBlocked") {
+        if (audio && typeof audio.pause === "function") audio.pause();
+        return Promise.resolve(snapshot);
+      }
       return playCurrent();
     }
 
@@ -128,9 +177,8 @@
     }
 
     function finishCurrentTrack() {
-      const beforeEnd = store.snapshot();
       store.markEnded();
-      let snapshot = store.snapshot();
+      const snapshot = store.snapshot();
       if (!snapshot.isPlaying || !snapshot.currentTrackKey) {
         if (audio) {
           if (typeof audio.pause === "function") {
@@ -142,9 +190,6 @@
       }
       if (audio) {
         audio.currentTime = 0;
-      }
-      if (beforeEnd.repeatMode === "one" && typeof store.setRepeatMode === "function") {
-        snapshot = store.setRepeatMode("off");
       }
       playCurrent();
       return store.snapshot();
@@ -172,6 +217,10 @@
       destroyed = true;
       pause();
       removeAudioListeners();
+      if (audio && typeof audio.destroy === "function") audio.destroy();
+      if (global && global.URL && typeof global.URL.revokeObjectURL === "function") {
+        objectUrls.splice(0).forEach(function revoke(url) { global.URL.revokeObjectURL(url); });
+      }
     }
 
     addAudioListener("ended", onEnded);

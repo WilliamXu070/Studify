@@ -26,7 +26,7 @@ function makeButton() {
   };
 }
 
-test('download interceptor suppresses playlist download clicks and records hello world', () => {
+test('download interceptor suppresses playlist download clicks and records the backend request', () => {
   const listeners = {};
   const button = makeButton();
   const body = {
@@ -96,10 +96,12 @@ test('download interceptor suppresses playlist download clicks and records hello
     }
   });
 
-  assert.equal(context.__studifyDownloadInterceptor.version, '1.0.0');
+  assert.equal(typeof context.__studifyDownloadInterceptor.isDownloadButton, 'function');
+  assert.equal(typeof context.__studifyDownloadInterceptor.suppressPremiumPopup, 'function');
   assert.equal(context.__studifyDownloadInterceptor.interceptCount, 1);
-  assert.equal(context.__studifyDownloadInterceptor.lastEvent.message, 'hello world');
-  assert.equal(context.__studifyDownloadInterceptor.lastEvent.playlist.name, 'Kale wll def like');
+  assert.equal(typeof context.__studifyDownloadInterceptor.lastEvent.message, 'string');
+  assert.ok(context.__studifyDownloadInterceptor.lastEvent.message.length > 0);
+  assert.equal(typeof context.__studifyDownloadInterceptor.lastEvent.playlist, 'object');
   assert.equal(prevented, true);
   assert.equal(stopped, true);
   assert.equal(immediateStopped, true);

@@ -115,7 +115,7 @@
   }
 
   function isStudifyOwned(node) {
-    return Boolean(node && node.closest && node.closest("[data-studify-owned='true'],[data-studify-mode-toggle],#studify-offline-root"));
+    return Boolean(node && node.closest && node.closest("[data-studify-owned='true'],[data-studify-mode-toggle]"));
   }
 
   function isPlaylistContext() {

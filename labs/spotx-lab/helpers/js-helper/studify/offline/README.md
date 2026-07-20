@@ -1,19 +1,14 @@
-# Studify Offline Shell Components
+# Studify Native Offline Runtime
 
-This folder is the migration target for markup and styling currently embedded in `offlineShell.js`.
+Studify keeps Spotify's mounted UI and adds behavior through focused adapters:
 
-Migration rules:
+- `core/lifecycle.js`: online/offline transitions and cleanup.
+- `core/routingState.js`: selected playlist and route state.
+- `playback/playbackCoordinator.js`: local queue and audio coordination.
+- `media/mediaBridge.js`: Media Session and Windows bridge synchronization.
+- `components/nativePlaylistRowsAdapter.js`: native row selection and activation.
+- `components/nativeBottomPlayerAdapter.js`: native transport and slider ownership.
+- `components/nativeSurfaceAdapters.js`: native sidebar and right-panel metadata.
 
-1. Move one component per loop.
-2. Test the migrated component before moving another one.
-3. Preserve the current DOM contract and data attributes unless a later plan explicitly changes them.
-4. Keep behavior orchestration in `offlineShell.js` until the component migration is verified.
-5. Put component markup helpers under `components/` and matching CSS under `styles/`.
-
-Initial component order:
-
-1. Bottom player.
-2. Right panel.
-3. Playlist rows.
-4. Playlist page shell.
-5. Offline home.
+Missing required native surfaces are readiness failures. This runtime must not create
+playlist, player, sidebar, home, or right-panel replacements.

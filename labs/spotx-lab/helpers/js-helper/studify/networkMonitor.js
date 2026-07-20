@@ -1,5 +1,5 @@
 (function installStudifyNetworkMonitor(global) {
-  if (!global || global.__studifyNetworkMonitor && global.__studifyNetworkMonitor.version === "1.0.0") {
+  if (!global || global.__studifyNetworkMonitor && global.__studifyNetworkMonitor.version === "1.1.0") {
     return;
   }
 
@@ -28,6 +28,20 @@
     return global.__studifyModeStore || null;
   }
 
+  function offlineSignalState() {
+    try {
+      const signal = global.__studifyOfflineSignal;
+      return signal && typeof signal.getState === "function" ? signal.getState() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function simulatedOfflineSignalActive() {
+    const signalState = offlineSignalState();
+    return Boolean(signalState && signalState.active && signalState.physicalOnline !== false);
+  }
+
   function publish() {
     try {
       global.dispatchEvent(new CustomEvent("studify:networkchange", {
@@ -45,6 +59,10 @@
   function updateStore() {
     const store = modeStore();
     if (!store || typeof store.setNetworkOnline !== "function") return;
+    if (simulatedOfflineSignalActive()) {
+      store.setNetworkOnline(true, "");
+      return;
+    }
     store.setNetworkOnline(state.online, state.online ? "" : "studify-network-probe");
   }
 
@@ -96,6 +114,16 @@
     if (!state.enabled || state.inFlight || typeof global.fetch !== "function") {
       return Promise.resolve(state.online);
     }
+    if (simulatedOfflineSignalActive()) {
+      state.online = true;
+      state.failureCount = 0;
+      state.successCount += 1;
+      state.lastCheckedAt = new Date().toISOString();
+      state.lastError = "";
+      updateStore();
+      publish();
+      return Promise.resolve(true);
+    }
 
     state.inFlight = true;
     const timeout = timeoutSignal();
@@ -136,7 +164,7 @@
   }
 
   global.__studifyNetworkMonitor = {
-    version: "1.0.0",
+    version: "1.1.0",
     start: start,
     stop: stop,
     probeOnce: probeOnce,

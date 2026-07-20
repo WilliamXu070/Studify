@@ -4,142 +4,40 @@ const vm = require("vm");
 
 const repoRoot = path.resolve(__dirname, "..");
 const fixturePath = process.argv[2] || path.join(repoRoot, "labs", "spotx-lab", "workspace", "default", "offline-fixtures.json");
-const defaultHelperCandidates = [
-  path.join(repoRoot, "labs", "spotx-lab", "helpers", "js-helper", "offlineFixture.js"),
-  path.join(repoRoot, "js-helper", "offlineFixture.js"),
-];
-const helperPath = process.argv[3] || defaultHelperCandidates.find((candidate) => fs.existsSync(candidate)) || defaultHelperCandidates[0];
-
-function noop() {}
+const bootstrapPath = process.argv[3] || path.join(repoRoot, "labs", "spotx-lab", "helpers", "js-helper", "spotxOfflineFixture", "bootstrap.js");
 
 function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
-  }
+  if (!condition) throw new Error(message);
 }
 
-function createBrowserContext() {
-  const quietConsole = {
-    log: noop,
-    info: noop,
-    warn: noop,
-    error: noop,
-    debug: noop,
-  };
-
-  class MutationObserver {
-    observe() {}
-    disconnect() {}
-  }
-
-  function XMLHttpRequest() {}
-  XMLHttpRequest.prototype.open = function open() {};
-  XMLHttpRequest.prototype.send = function send() {};
-  XMLHttpRequest.prototype.addEventListener = function addEventListener() {};
-
-  const document = {
-    body: null,
-    documentElement: {
-      setAttribute: noop,
-      getAttribute: () => "",
-    },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-    addEventListener: noop,
-    createElement: () => ({
-      setAttribute: noop,
-      removeAttribute: noop,
-      appendChild: noop,
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      getAttribute: () => "",
-      style: {},
-    }),
-  };
-
-  const window = {
-    document,
-    console: quietConsole,
-    JSON,
-    webpackChunkclient_web: [],
-    setInterval: () => 0,
-    setTimeout: () => 0,
-    clearTimeout: noop,
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame: noop,
-    requestIdleCallback: (callback) => {
-      callback();
-      return 0;
-    },
-    addEventListener: noop,
-    dispatchEvent: noop,
-    fetch: null,
-    XMLHttpRequest,
-    navigator: {},
-    location: { href: "" },
-  };
-
-  const context = {
-    window,
-    document,
-    console: quietConsole,
-    JSON,
-    MutationObserver,
-    Navigator: function Navigator() {},
-    Event: function Event() {},
-    CustomEvent: function CustomEvent() {},
-    setInterval: window.setInterval,
-    setTimeout: window.setTimeout,
-    clearTimeout: window.clearTimeout,
-    location: window.location,
-  };
-  context.globalThis = context;
-  return context;
-}
-
-const placeholder = '/* SPOTX_OFFLINE_FIXTURES_JSON */ {"enabled":false,"tracks":[]}';
-const helperSource = fs.readFileSync(helperPath, "utf8");
-
-function prepareFixture(value) {
-  const fixture = JSON.parse(JSON.stringify(value));
-  fixture.forceOffline = false;
-  fixture.patchNetworkData = false;
-  fixture.deepElementPatch = false;
-  fixture.renderSeededPlaylistFallback = false;
-  return fixture;
-}
-
-function runHelperWithFixture(fixture) {
-  const helperCode = helperSource.replace(placeholder, JSON.stringify(fixture));
-  const context = createBrowserContext();
-  vm.createContext(context);
-  vm.runInContext(helperCode, context, { filename: helperPath });
-  const library = context.window.__spotxLabStudifyLibrary;
-  assert(library, "runtime helper did not expose __spotxLabStudifyLibrary");
-  assert(library.playlistsByKey.size > 0, "runtime library has no playlists");
-  assert(library.allTracks.length === fixture.tracks.length, "runtime materialized track count differs from legacy fixture count");
-  return library;
-}
-
-const fixture = prepareFixture(JSON.parse(fs.readFileSync(fixturePath, "utf8")));
+const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
 assert(fixture.library, "fixture is missing embedded library");
-assert(fixture.library.schemaVersion === 1, "unexpected library schema version");
+assert(fixture.library.schemaVersion === 3, "fixture library must use schema v3");
 
-const library = runHelperWithFixture(fixture);
+const context = { window: null, sessionStorage: { getItem() { return null; } } };
+context.window = context;
+context.globalThis = context;
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(bootstrapPath, "utf8"), context, { filename: bootstrapPath });
 
-const legacyFixture = prepareFixture(fixture);
-delete legacyFixture.library;
-const legacyLibrary = runHelperWithFixture(legacyFixture);
+const bootstrap = context.__spotxOfflineFixtureModules && context.__spotxOfflineFixtureModules.bootstrap;
+assert(bootstrap, "fixture bootstrap did not register");
+const result = bootstrap.materializeLibrary(fixture.library);
+assert(result.validation.ok, `schema-v3 validation failed: ${result.validation.errors.join(", ")}`);
 
-const playlist = Array.from(library.playlistsByKey.values())[0];
-const available = library.allTracks.filter((track) => track.localDownloadAvailable).length;
+const library = result.library;
+const playlists = Array.from(library.playlistsByKey.values());
+const songs = Array.from(library.songsByUri.values());
+const unresolvedRefs = playlists.flatMap((playlist) => playlist.tracks || []).filter((ref) => !library.songsByUri.has(String(ref.uri || "")));
+assert(playlists.length > 0, "runtime library has no playlists");
+assert(unresolvedRefs.length === 0, "runtime library contains unresolved playlist track references");
 
 console.log(JSON.stringify({
-  schemaVersion: fixture.library.schemaVersion,
-  playlists: library.playlistsByKey.size,
+  schemaVersion: library.schemaVersion,
+  playlists: playlists.length,
   defaultPlaylistKey: library.defaultPlaylistKey,
-  firstPlaylist: playlist && playlist.name,
-  materializedTracks: library.allTracks.length,
-  availableTracks: available,
-  legacyFallbackTracks: legacyLibrary.allTracks.length,
+  firstPlaylist: playlists[0] && playlists[0].name,
+  materializedSongs: songs.length,
+  availableSongs: songs.filter((song) => song.music && song.music.status === "audio" && song.music.local).length,
+  playlistTrackRefs: playlists.reduce((count, playlist) => count + (playlist.tracks || []).length, 0)
 }, null, 2));

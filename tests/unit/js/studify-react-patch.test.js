@@ -10,6 +10,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 function fakeElement(tagName = 'div') {
   const attributes = new Map();
   const children = [];
+  const listeners = new Map();
   return {
     tagName: tagName.toUpperCase(),
     parentElement: null,
@@ -28,6 +29,15 @@ function fakeElement(tagName = 'div') {
       children.push(child);
       return child;
     },
+    addEventListener(type, listener) {
+      const callbacks = listeners.get(type) || [];
+      callbacks.push(listener);
+      listeners.set(type, callbacks);
+    },
+    removeEventListener(type, listener) {
+      const callbacks = listeners.get(type) || [];
+      listeners.set(type, callbacks.filter((callback) => callback !== listener));
+    },
     insertBefore(child, before) {
       child.parentElement = this;
       const index = children.indexOf(before);
@@ -44,8 +54,19 @@ function fakeElement(tagName = 'div') {
   };
 }
 
+function findElementById(root, id) {
+  if (!root) return null;
+  if (root.getAttribute && root.getAttribute('id') === id) return root;
+  for (const child of root.children || []) {
+    const found = findElementById(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
 test('React patch mounts when webpack exposes module factories without require cache', () => {
   const body = fakeElement('body');
+  const head = fakeElement('head');
   const profileParent = fakeElement('div');
   const profileButton = fakeElement('button');
   profileButton.setAttribute('data-testid', 'user-widget-link');
@@ -93,6 +114,10 @@ test('React patch mounts when webpack exposes module factories without require c
     document: {
       readyState: 'complete',
       body,
+      head,
+      getElementById(id) {
+        return findElementById(head, id) || findElementById(body, id);
+      },
       querySelector(selector) {
         if (selector === "[data-testid='user-widget-link']") return profileButton;
         if (selector === "[data-studify-react-toggle-host='true']") return null;
@@ -107,6 +132,8 @@ test('React patch mounts when webpack exposes module factories without require c
       return { display: 'block', visibility: 'visible', opacity: '1' };
     },
     MutationObserver: null,
+    addEventListener() {},
+    removeEventListener() {},
     setTimeout(callback) {
       callback();
       return 1;
@@ -130,7 +157,8 @@ test('React patch mounts when webpack exposes module factories without require c
   vm.createContext(context);
   new vm.Script(source, { filename: sourcePath }).runInContext(context);
 
-  assert.equal(context.__studifyReactPatch.version, '1.2.0');
+  assert.equal(typeof context.__studifyReactPatch.mount, 'function');
+  assert.equal(typeof context.__studifyReactPatch.isMounted, 'function');
   assert.equal(context.__studifyReactPatch.isMounted(), true);
   assert.ok(context.__studifyReactPatch.getHost());
   assert.ok(renderedElement);
@@ -139,6 +167,7 @@ test('React patch mounts when webpack exposes module factories without require c
 
 test('React-mounted mode button selection toggles Studify mode', async () => {
   const body = fakeElement('body');
+  const head = fakeElement('head');
   const profileParent = fakeElement('div');
   const profileButton = fakeElement('button');
   profileButton.setAttribute('data-testid', 'user-widget-link');
@@ -192,6 +221,10 @@ test('React-mounted mode button selection toggles Studify mode', async () => {
     document: {
       readyState: 'complete',
       body,
+      head,
+      getElementById(id) {
+        return findElementById(head, id) || findElementById(body, id);
+      },
       querySelector(selector) {
         if (selector === "[data-testid='user-widget-link']") return profileButton;
         if (selector === "[data-studify-react-toggle-host='true']") return null;
@@ -206,6 +239,8 @@ test('React-mounted mode button selection toggles Studify mode', async () => {
       return { display: 'block', visibility: 'visible', opacity: '1' };
     },
     MutationObserver: null,
+    addEventListener() {},
+    removeEventListener() {},
     setTimeout(callback) {
       callback();
       return 1;

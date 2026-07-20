@@ -8,202 +8,87 @@ const test = require("node:test");
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 
 function run(command, args) {
-  const result = spawnSync(command, args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-
-  assert.equal(
-    result.status,
-    0,
-    [
-      `${command} ${args.join(" ")} failed`,
-      "stdout:",
-      result.stdout,
-      "stderr:",
-      result.stderr,
-    ].join("\n"),
-  );
-
+  const result = spawnSync(command, args, { cwd: repoRoot, encoding: "utf8", windowsHide: true });
+  assert.equal(result.status, 0, `${command} failed\n${result.stdout}\n${result.stderr}`);
   return result.stdout;
 }
 
-test("builds a Studify library manifest from a seed and materializes it in the runtime adapter", () => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-"));
-  const seedPath = path.join(tempRoot, "kale-seed.json");
-  const downloadsPath = path.join(tempRoot, "downloads");
-  const outputPath = path.join(tempRoot, "fixture");
-  fs.mkdirSync(downloadsPath, { recursive: true });
-  fs.writeFileSync(path.join(downloadsPath, "summer depression.mp3"), "fake audio bytes");
+function seed(name, uri, tracks) {
+  return { capturedAt: "2026-06-05T00:00:00.000Z", playlistName: name, playlistUri: uri, ownerName: "Fixture Owner", tracks };
+}
 
-  const seed = {
-    capturedAt: "2026-06-05T00:00:00.000Z",
-    playlistName: "Kale wll def like",
-    playlistUri: "spotify:playlist:testplaylist",
-    ownerName: "William",
-    tracks: [
-      {
-        index: 1,
-        uri: "spotify:track:summerdepression",
-        title: "summer depression",
-        artists: ["girl in red"],
-        album: "summer depression",
-        duration: "2:32",
-      },
-      {
-        index: 2,
-        uri: "spotify:track:anotherdayofsun",
-        title: "Another Day Of Sun",
-        artists: ["La La Land Cast"],
-        album: "La La Land (Original Motion Picture Soundtrack)",
-        duration: "3:48",
-      },
-    ],
-  };
+function track(uri, title, artist, duration) {
+  return { index: 1, uri, title, artists: [artist], album: `${title} Album`, duration };
+}
 
-  fs.writeFileSync(seedPath, `${JSON.stringify(seed, null, 2)}\n`);
-
+function build(tempRoot, seedPath, outputPath, downloadsPath) {
   run("powershell", [
-    "-ExecutionPolicy",
-    "Bypass",
-    "-File",
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
     path.join(repoRoot, "scripts", "Build-SpotXLabOfflineFixtureFromSeed.ps1"),
-    "-Profile",
-    "unit",
-    "-SeedPath",
-    seedPath,
-    "-PlaylistName",
-    "Kale wll def like",
-    "-LocalDownloadsPath",
-    downloadsPath,
-    "-LocalMediaBaseUrl",
-    "http://127.0.0.1:43879/media",
-    "-OutputDirectory",
-    outputPath,
-    "-NoForceOffline",
+    "-Profile", "unit", "-SeedPath", seedPath,
+    "-LocalDownloadsPath", downloadsPath,
+    "-LocalMediaBaseUrl", "http://127.0.0.1:43879/media",
+    "-OutputDirectory", outputPath, "-NoForceOffline"
   ]);
+}
 
-  const fixturePath = path.join(outputPath, "offline-fixtures.json");
-  const libraryPath = path.join(outputPath, "studify-library.json");
-  const fixture = JSON.parse(fs.readFileSync(fixturePath, "utf8"));
-  const libraryFile = JSON.parse(fs.readFileSync(libraryPath, "utf8"));
+test("seed builder embeds a canonical schema-v3 library on the first build", () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-v3-"));
+  try {
+    const downloadsPath = path.join(tempRoot, "downloads");
+    const outputPath = path.join(tempRoot, "fixture");
+    const seedPath = path.join(tempRoot, "primary.json");
+    fs.mkdirSync(downloadsPath, { recursive: true });
+    fs.writeFileSync(path.join(downloadsPath, "Small Song.mp3"), "audio");
+    fs.writeFileSync(seedPath, JSON.stringify(seed("Primary", "spotify:playlist:primary", [
+      track("spotify:track:small", "Small Song", "Artist One", "2:03"),
+      track("spotify:track:missing", "Missing Song", "Artist Two", "3:04")
+    ])));
 
-  assert.equal(fixture.enabled, true);
-  assert.equal(fixture.forceOffline, false);
-  assert.equal(fixture.library.schemaVersion, 1);
-  assert.equal(libraryFile.schemaVersion, 1);
-  assert.equal(fixture.library.indexes.defaultPlaylistKey, "spotify:playlist:testplaylist");
-  assert.equal(fixture.library.playlists["spotify:playlist:testplaylist"].downloadStatus, "partial");
-  assert.equal(fixture.tracks.length, 2);
-  assert.equal(fixture.tracks[0].localDownloadAvailable, true);
-  assert.equal(fixture.tracks[0].localDownloadFile, "summer depression.mp3");
-  assert.equal(fixture.tracks[1].localDownloadAvailable, false);
+    build(tempRoot, seedPath, outputPath, downloadsPath);
+    const fixture = JSON.parse(fs.readFileSync(path.join(outputPath, "offline-fixtures.json"), "utf8"));
+    const library = JSON.parse(fs.readFileSync(path.join(outputPath, "studify-library.json"), "utf8"));
 
-  const adapterOutput = run(process.execPath, [
-    path.join(repoRoot, "scripts", "Test-StudifyLibraryAdapter.js"),
-    fixturePath,
-  ]);
-  const adapterSummary = JSON.parse(adapterOutput);
+    assert.deepEqual(fixture.library, library);
+    assert.equal(library.schemaVersion, 3);
+    assert.deepEqual(Object.keys(library), ["schemaVersion", "updatedAt", "playlists", "songs"]);
+    assert.deepEqual(library.playlists["spotify:playlist:primary"].tracks.map((ref) => ref.uri), ["spotify:track:small", "spotify:track:missing"]);
+    assert.equal(library.songs["spotify:track:small"].music.status, "audio");
+    assert.match(library.songs["spotify:track:small"].music.local, /^http:\/\/127\.0\.0\.1:43879\/media\//);
+    assert.equal(library.songs["spotify:track:missing"].music.status, "metadata");
 
-  assert.equal(adapterSummary.schemaVersion, 1);
-  assert.equal(adapterSummary.playlists, 1);
-  assert.equal(adapterSummary.defaultPlaylistKey, "spotify:playlist:testplaylist");
-  assert.equal(adapterSummary.firstPlaylist, "Kale wll def like");
-  assert.equal(adapterSummary.materializedTracks, 2);
-  assert.equal(adapterSummary.availableTracks, 1);
-  assert.equal(adapterSummary.legacyFallbackTracks, 2);
-
-  fs.rmSync(tempRoot, { recursive: true, force: true });
+    const summary = JSON.parse(run(process.execPath, [path.join(repoRoot, "scripts", "Test-StudifyLibraryAdapter.js"), path.join(outputPath, "offline-fixtures.json")]));
+    assert.equal(summary.schemaVersion, 3);
+    assert.equal(summary.playlists, 1);
+    assert.equal(summary.materializedSongs, 2);
+    assert.equal(summary.availableSongs, 1);
+    assert.equal(summary.playlistTrackRefs, 2);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
-test("merges multiple playlist seeds into one cumulative Studify library", () => {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-merge-"));
-  const downloadsPath = path.join(tempRoot, "downloads");
-  const outputPath = path.join(tempRoot, "fixture");
-  fs.mkdirSync(downloadsPath, { recursive: true });
-  fs.writeFileSync(path.join(downloadsPath, "summer depression.mp3"), "fake audio bytes");
-  fs.writeFileSync(path.join(downloadsPath, "grilled cheese.mp3"), "fake audio bytes");
+test("seed builder merges playlists and shared-song memberships without losing audio", () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-merge-v3-"));
+  try {
+    const downloadsPath = path.join(tempRoot, "downloads");
+    const outputPath = path.join(tempRoot, "fixture");
+    fs.mkdirSync(downloadsPath, { recursive: true });
+    fs.writeFileSync(path.join(downloadsPath, "Shared Song.mp3"), "audio");
+    const first = path.join(tempRoot, "first.json");
+    const second = path.join(tempRoot, "second.json");
+    fs.writeFileSync(first, JSON.stringify(seed("Primary", "spotify:playlist:primary", [track("spotify:track:shared", "Shared Song", "Artist", "2:00")])));
+    fs.writeFileSync(second, JSON.stringify(seed("Secondary", "spotify:playlist:secondary", [track("spotify:track:shared", "Shared Song", "Artist", "2:00")])));
 
-  const kaleSeedPath = path.join(tempRoot, "kale-seed.json");
-  const testSeedPath = path.join(tempRoot, "test-seed.json");
-  fs.writeFileSync(kaleSeedPath, `${JSON.stringify({
-    capturedAt: "2026-06-05T00:00:00.000Z",
-    playlistName: "Kale wll def like",
-    playlistUri: "spotify:playlist:kale",
-    ownerName: "William",
-    tracks: [
-      {
-        index: 1,
-        uri: "spotify:track:summerdepression",
-        title: "summer depression",
-        artists: ["girl in red"],
-        album: "summer depression",
-        duration: "2:32",
-      },
-    ],
-  }, null, 2)}\n`);
-  fs.writeFileSync(testSeedPath, `${JSON.stringify({
-    capturedAt: "2026-06-05T00:01:00.000Z",
-    playlistName: "Test",
-    playlistUri: "spotify:playlist:test",
-    ownerName: "William",
-    tracks: [
-      {
-        index: 1,
-        uri: "spotify:track:grilledcheese",
-        title: "Grilled Cheese",
-        artists: ["Peach Face"],
-        album: "Grilled Cheese",
-        duration: "4:32",
-      },
-    ],
-  }, null, 2)}\n`);
+    build(tempRoot, first, outputPath, downloadsPath);
+    build(tempRoot, second, outputPath, downloadsPath);
+    const library = JSON.parse(fs.readFileSync(path.join(outputPath, "studify-library.json"), "utf8"));
 
-  const baseArgs = [
-    "-ExecutionPolicy",
-    "Bypass",
-    "-File",
-    path.join(repoRoot, "scripts", "Build-SpotXLabOfflineFixtureFromSeed.ps1"),
-    "-Profile",
-    "unit",
-    "-LocalDownloadsPath",
-    downloadsPath,
-    "-LocalMediaBaseUrl",
-    "http://127.0.0.1:43879/media",
-    "-OutputDirectory",
-    outputPath,
-    "-NoForceOffline",
-  ];
-
-  run("powershell", [
-    ...baseArgs,
-    "-SeedPath",
-    kaleSeedPath,
-    "-PlaylistName",
-    "Kale wll def like",
-  ]);
-  run("powershell", [
-    ...baseArgs,
-    "-SeedPath",
-    testSeedPath,
-    "-PlaylistName",
-    "Test",
-  ]);
-
-  const fixture = JSON.parse(fs.readFileSync(path.join(outputPath, "offline-fixtures.json"), "utf8"));
-  const library = JSON.parse(fs.readFileSync(path.join(outputPath, "studify-library.json"), "utf8"));
-
-  assert.equal(Object.keys(library.playlists).length, 2);
-  assert.equal(Object.keys(library.tracks).length, 2);
-  assert.equal(library.playlists["spotify:playlist:kale"].name, "Kale wll def like");
-  assert.equal(library.playlists["spotify:playlist:test"].name, "Test");
-  assert.equal(library.playlistTracks["spotify:playlist:kale"][0].trackKey, "spotify:track:summerdepression");
-  assert.equal(library.playlistTracks["spotify:playlist:test"][0].trackKey, "spotify:track:grilledcheese");
-  assert.equal(fixture.library.playlists["spotify:playlist:kale"].name, "Kale wll def like");
-  assert.equal(fixture.library.playlists["spotify:playlist:test"].name, "Test");
-  assert.equal(fixture.tracks.length, 1);
-  assert.equal(fixture.tracks[0].title, "Grilled Cheese");
-
-  fs.rmSync(tempRoot, { recursive: true, force: true });
+    assert.equal(Object.keys(library.playlists).length, 2);
+    assert.equal(Object.keys(library.songs).length, 1);
+    assert.deepEqual(library.songs["spotify:track:shared"].playlists.map((entry) => entry.uri).sort(), ["spotify:playlist:primary", "spotify:playlist:secondary"]);
+    assert.equal(library.songs["spotify:track:shared"].music.status, "audio");
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

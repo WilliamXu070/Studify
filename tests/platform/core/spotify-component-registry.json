@@ -1,533 +1,205 @@
 {
-  "version": "1.0.0",
-  "principle": "Semantic tests resolve UI through base Spotify component surfaces first. Studify and SpotX selectors are compatibility adapters, not the primary contract.",
+  "version": "2.0.0",
+  "principle": "Production tests require native Spotify surfaces. Studify selectors are behavior attributes applied to those native nodes; no fallback renderer is accepted.",
   "components": {
     "Home": {
       "root": {
-        "spotify": [
-          "[data-testid='main-view-container']",
-          "[data-testid='main']",
-          "[role='main']",
-          "main"
-        ],
-        "studify": [
-          "[data-studify-testid='home']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-offline-home='true']"
-        ],
-        "fallback": [
-          "body"
-        ]
+        "spotify": ["[data-testid='main-view-container']", "[data-testid='main']", "[role='main']", "main"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       }
     },
     "Library": {
       "root": {
-        "spotify": [
-          "[data-testid='Root__nav-bar']",
-          "[data-testid='left-sidebar']",
-          "#Desktop_LeftSidebar_Id"
-        ],
-        "studify": [
-          "[data-studify-testid='library']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-library='true']"
-        ],
-        "fallback": [
-          "nav",
-          "[role='navigation']"
-        ]
+        "spotify": ["[data-testid='Root__nav-bar']", "[data-testid='left-sidebar']", "#Desktop_LeftSidebar_Id"],
+        "studify": ["[data-studify-native-sidebar='true']"],
+        "spotx": [],
+        "fallback": []
       },
       "playlistItem": {
-        "spotify": [
-          "[data-testid='rootlist-link']",
-          "a[data-testid='rootlist-link']",
-          "[data-testid='rootlist-item']",
-          "a[href*='/playlist/']",
-          "a[href*='playlist']"
-        ],
-        "studify": [
-          "[data-studify-testid='playlist-card']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-seeded-playlist-host='true']",
-          "[data-spotx-lab-seeded-playlist='true']"
-        ],
-        "fallback": [
-          "[role='link'][aria-label*='playlist']",
-          "[role='row'][aria-label*='playlist']",
-          "[role='listitem']"
-        ]
+        "spotify": ["[data-testid='rootlist-link']", "a[data-testid='rootlist-link']", "[data-testid='rootlist-item']", "a[href*='/playlist/']"],
+        "studify": ["[data-studify-playlist-key]"],
+        "spotx": [],
+        "fallback": []
       },
       "playlistSectionTitle": {
-        "spotify": [
-          "[data-testid='left-sidebar'] [role='heading']",
-          "[data-testid='Root__nav-bar'] [role='heading']",
-          "[role='navigation'] [aria-label*='Your Library']"
-        ],
-        "studify": [
-          "[data-studify-mode-host='true']"
-        ],
-        "spotx": [
-          "[data-studify-mode-host='true']"
-        ],
-        "fallback": [
-          "[role='heading']",
-          "[data-studify-testid='mode-host']"
-        ]
+        "spotify": ["[data-testid='left-sidebar'] [role='heading']", "[data-testid='Root__nav-bar'] [role='heading']", "[role='navigation'] [aria-label*='Your Library']"],
+        "studify": ["[data-studify-mode-host='true']"],
+        "spotx": [],
+        "fallback": []
       },
       "playlistItemDownloadState": {
-        "spotify": [
-          "[data-testid='downloaded-indicator']",
-          "[aria-label*='Downloaded']"
-        ],
-        "studify": [
-          "[data-studify-offline-playlist='true'][data-studify-playlist-key]"
-        ],
-        "spotx": [
-          "[data-studify-offline-playlist='true'][data-studify-playlist-key]"
-        ],
-        "fallback": [
-          "[data-studify-playlist-key]",
-          "[data-studify-offline-playlist='true']"
-        ]
+        "spotify": ["[data-testid='downloaded-indicator']", "[aria-label*='Downloaded']"],
+        "studify": ["[data-studify-playlist-key][data-studify-track-playable]"],
+        "spotx": [],
+        "fallback": []
       },
       "playlistItemKey": {
-        "spotify": [
-          "a[href*='/playlist/'][href*='playlist']",
-          "[data-testid='rootlist-link'][href]"
-        ],
-        "studify": [
-          "[data-studify-playlist-key]"
-        ],
-        "spotx": [
-          "[data-studify-playlist-key]"
-        ],
-        "fallback": [
-          "[href*='playlist']"
-        ]
+        "spotify": ["a[href*='/playlist/'][href]", "[data-testid='rootlist-link'][href]"],
+        "studify": ["[data-studify-playlist-key]"],
+        "spotx": [],
+        "fallback": []
       }
     },
     "Playlist": {
       "root": {
-        "spotify": [
-          "[data-testid='playlist-page']",
-          "[data-testid='main-view-container']",
-          "[role='main']"
-        ],
-        "studify": [
-          "[data-studify-testid='playlist']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-seeded-playlist='true']",
-          "[data-spotx-lab-seeded-playlist-host='true']"
-        ],
-        "fallback": [
-          "main"
-        ]
+        "spotify": ["[data-testid='playlist-page']", "[data-testid='main-view-container']", "[role='main']"],
+        "studify": ["[data-studify-native-playlist='true']"],
+        "spotx": [],
+        "fallback": []
       },
       "headerTitle": {
-        "spotify": [
-          "[data-testid='entityTitle']",
-          "h1[data-testid='playlist-title']",
-          "main h1"
-        ],
-        "studify": [
-          "[data-studify-playlist-title='true']",
-          "[data-studify-testid='playlist-title']"
-        ],
-        "spotx": [
-          "[data-studify-seeded-playlist='true'] [data-studify-playlist-title='true']",
-          "[data-studify-playlist='true'] [data-studify-playlist-title='true']"
-        ],
-        "fallback": [
-          ".studify-playlist-title",
-          "h1"
-        ]
+        "spotify": ["[data-testid='entityTitle']", "h1[data-testid='playlist-title']", "main h1"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       },
       "headerSummary": {
-        "spotify": [
-          "[data-testid='entitySubtitle']",
-          "[data-testid='subtitle']",
-          "main p"
-        ],
-        "studify": [
-          "[data-studify-playlist-summary='true']",
-          "[data-studify-testid='playlist-summary']"
-        ],
-        "spotx": [
-          "[data-studify-seeded-playlist='true'] [data-studify-playlist-summary='true']",
-          "[data-studify-playlist-summary='true']"
-        ],
-        "fallback": [
-          ".studify-playlist-meta",
-          "p"
-        ]
+        "spotify": ["[data-testid='entitySubtitle']", "[data-testid='subtitle']", "main p"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       },
       "headerCover": {
-        "spotify": [
-          "[data-testid='playlist-image']",
-          "[data-testid='cover-art-image']",
-          "img"
-        ],
-        "studify": [
-          ".studify-playlist-cover img"
-        ],
-        "spotx": [
-          "[data-studify-seeded-playlist='true'] .studify-playlist-cover img"
-        ],
-        "fallback": [
-          "img"
-        ]
+        "spotify": ["[data-testid='playlist-image']", "[data-testid='cover-art-image']", "main img"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       },
       "trackHeader": {
-        "spotify": [
-          "[data-testid='tracklist-header']",
-          "[role='row'][aria-label*='Title']",
-          "main [role='row']"
-        ],
-        "studify": [
-          ".studify-track-header",
-          "[data-studify-track-list='true'] .studify-track-header"
-        ],
-        "spotx": [
-          "[data-spotx-lab-seeded-row='true']"
-        ],
-        "fallback": [
-          ".studify-track-header",
-          "[role='row']"
-        ]
+        "spotify": ["[data-testid='tracklist-header']", "[role='row'][aria-label*='Title']", "main [role='row']"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       },
       "playButton": {
-        "spotify": [
-          "[data-testid='playlist-play-button']",
-          "[data-testid='play-button']",
-          "button[data-testid='play-button']",
-          "[role='button'][aria-label*='Play']"
-        ],
-        "studify": [
-          "[data-studify-testid='playlist-play-button']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-seeded-play='true']",
-          "[data-spotx-lab-play-icon='true']"
-        ],
-        "fallback": [
-          "button[aria-label*='Play']"
-        ]
+        "spotify": ["[data-testid='playlist-play-button']", "[data-testid='play-button']", "button[data-testid='play-button']", "[role='button'][aria-label*='Play']"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
       },
       "downloadButton": {
-        "spotify": [
-          "[aria-label*='Download']",
-          "[aria-label*='download']",
-          "[title*='Download']"
-        ],
-        "studify": [
-          "[data-studify-testid='download-playlist']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-download='true']",
-          "[data-testid='spotx-lab-download-button']"
-        ],
-        "fallback": [
-          "button"
-        ]
+        "spotify": ["[aria-label*='Download']", "[aria-label*='download']", "[title*='Download']"],
+        "studify": ["[data-testid='spotx-lab-download-button']"],
+        "spotx": [],
+        "fallback": []
       }
     },
     "TrackRow": {
       "root": {
-        "spotify": [
-          "[data-testid='tracklist-row']",
-          "[role='row'][data-testid='tracklist-row']",
-          "[data-encore-id='listRow']"
-        ],
-        "studify": [
-          "[data-studify-testid='track-row']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-seeded-row='true']",
-          "[role='row'][data-spotx-lab-available]"
-        ],
-        "fallback": [
-          "[role='row']"
-        ]
+        "spotify": ["[data-testid='tracklist-row']", "[role='row'][data-testid='tracklist-row']", "[data-encore-id='listRow']"],
+        "studify": ["[data-studify-track-row]"],
+        "spotx": [],
+        "fallback": []
       },
       "index": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-number']",
-          "[data-testid='tracklist-row'] [role='gridcell']:nth-child(1)",
-          "[role='row'] [role='gridcell']:first-child"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-index"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-index",
-          "[data-spotx-lab-seeded-row='true'] .studify-row-index"
-        ],
-        "fallback": [
-          ".studify-row-index"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='track-number']", "[data-testid='tracklist-row'] [role='gridcell']:nth-child(1)", "[role='row'] [role='gridcell']:first-child"],
+        "studify": ["[data-studify-track-row] [data-testid='track-number']"],
+        "spotx": [],
+        "fallback": []
       },
       "title": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-title']",
-          "[role='row'][data-testid='tracklist-row'] a",
-          "[role='row'] [role='link']"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-title"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-title"
-        ],
-        "fallback": [
-          ".studify-row-title"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='track-title']", "[role='row'][data-testid='tracklist-row'] a", "[role='row'] [role='link']"],
+        "studify": ["[data-studify-track-row][data-studify-track-title]"],
+        "spotx": [],
+        "fallback": []
       },
       "artists": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-artist']",
-          "[role='row'][data-testid='tracklist-row'] [role='link']",
-          "[role='row'] [dir='auto'] a"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-artists"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-artists"
-        ],
-        "fallback": [
-          ".studify-row-artists"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='track-artist']", "[role='row'][data-testid='tracklist-row'] [role='link']", "[role='row'] [dir='auto'] a"],
+        "studify": ["[data-studify-track-row]"],
+        "spotx": [],
+        "fallback": []
       },
       "album": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-album']",
-          "[role='row'][data-testid='tracklist-row'] [data-testid='album-name']",
-          "[role='row'] [title]"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-album"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-album"
-        ],
-        "fallback": [
-          ".studify-row-album"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='track-album']", "[role='row'][data-testid='tracklist-row'] [data-testid='album-name']", "[role='row'] [title]"],
+        "studify": ["[data-studify-track-row]"],
+        "spotx": [],
+        "fallback": []
       },
       "dateAdded": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-duration']",
-          "[role='row'][data-testid='tracklist-row'] [role='gridcell']:nth-child(4)"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-date"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-date"
-        ],
-        "fallback": [
-          ".studify-row-date"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [role='gridcell']:nth-child(4)", "[role='row'][data-testid='tracklist-row'] time"],
+        "studify": ["[data-studify-track-row]"],
+        "spotx": [],
+        "fallback": []
       },
       "duration": {
-        "spotify": [
-          "[data-testid='tracklist-row'] [data-testid='track-duration']",
-          "[role='row'][data-testid='tracklist-row'] [role='gridcell']:last-child",
-          "main [data-testid='playback-duration']"
-        ],
-        "studify": [
-          "[data-studify-track-row='true'] .studify-row-duration"
-        ],
-        "spotx": [
-          "[data-studify-track-row='true'] .studify-row-duration"
-        ],
-        "fallback": [
-          ".studify-row-duration"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='track-duration']", "[role='row'][data-testid='tracklist-row'] [role='gridcell']:last-child"],
+        "studify": ["[data-studify-track-row]"],
+        "spotx": [],
+        "fallback": []
       },
       "downloadIcon": {
-        "spotify": [
-          "[data-testid='downloaded-indicator']",
-          "[aria-label*='Downloaded']",
-          "[role='img'][aria-hidden='true']"
-        ],
-        "studify": [
-          "[data-studify-offline-download-icon='true']",
-          "[data-studify-track-row='true'] [data-studify-offline-download-icon='true']"
-        ],
-        "spotx": [
-          "[data-studify-offline-download-icon='true']"
-        ],
-        "fallback": [
-          "[data-studify-offline-download-icon='true']",
-          "span[aria-label='Downloaded']"
-        ]
+        "spotify": ["[data-testid='downloaded-indicator']", "[aria-label*='Downloaded']"],
+        "studify": ["[data-studify-download-marker]"],
+        "spotx": [],
+        "fallback": []
       },
       "playButton": {
-        "spotify": [
-          "[data-testid='play-button']",
-          "[role='button'][aria-label*='Play']",
-          "button[aria-label*='Play']"
-        ],
-        "studify": [
-          "[data-studify-testid='track-play-button']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-play-icon='true']",
-          "[data-spotx-lab-action-cover='true']"
-        ],
-        "fallback": [
-          "button"
-        ]
+        "spotify": ["[data-testid='tracklist-row'] [data-testid='play-button']", "[role='row'] [role='button'][aria-label*='Play']", "[role='row'] button[aria-label*='Play']"],
+        "studify": ["[data-studify-track-row][data-studify-track-playable='true']"],
+        "spotx": [],
+        "fallback": []
       }
     },
     "PlayerControls": {
       "root": {
-        "spotify": [
-          "[data-testid='player-controls']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-controls']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-bottom-ribbon]",
-          "[data-spotx-lab-side-panel]"
-        ],
-        "fallback": [
-          "footer",
-          "body"
-        ]
+        "spotify": ["[data-testid='player-controls']", "[data-testid='now-playing-bar']"],
+        "studify": ["[data-studify-native-bottom-player='true']"],
+        "spotx": [],
+        "fallback": []
       },
       "playPause": {
-        "spotify": [
-          "[data-testid='control-button-playpause']",
-          "[data-testid='play-pause-button']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-play-pause']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-side-play='true']"
-        ],
-        "fallback": [
-          "[role='button'][aria-label='Play']",
-          "[role='button'][aria-label='Pause']",
-          "[aria-label='Play']",
-          "[aria-label='Pause']"
-        ]
+        "spotify": ["[data-testid='control-button-playpause']", "[data-testid='play-pause-button']"],
+        "studify": ["[data-studify-bottom-control='playPause']"],
+        "spotx": [],
+        "fallback": []
       },
       "next": {
-        "spotify": [
-          "[data-testid='control-button-skip-forward']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-next']"
-        ],
+        "spotify": ["[data-testid='control-button-skip-forward']", "[aria-label='Next']"],
+        "studify": ["[data-studify-bottom-control='next']"],
         "spotx": [],
-        "fallback": [
-          "[role='button'][aria-label='Next']",
-          "[aria-label='Next']",
-          "[title='Next']"
-        ]
+        "fallback": []
       },
       "previous": {
-        "spotify": [
-          "[data-testid='control-button-skip-back']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-previous']"
-        ],
+        "spotify": ["[data-testid='control-button-skip-back']", "[aria-label='Previous']"],
+        "studify": ["[data-studify-bottom-control='previous']"],
         "spotx": [],
-        "fallback": [
-          "[role='button'][aria-label='Previous']",
-          "[aria-label='Previous']",
-          "[title='Previous']"
-        ]
+        "fallback": []
       },
       "repeat": {
-        "spotify": [
-          "[data-testid='control-button-repeat']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-repeat']"
-        ],
+        "spotify": ["[data-testid='control-button-repeat']", "[aria-label*='repeat' i]"],
+        "studify": ["[data-studify-bottom-control='repeat']"],
         "spotx": [],
-        "fallback": [
-          "[role='button'][aria-label*='Repeat']",
-          "[aria-label*='Repeat']"
-        ]
+        "fallback": []
       },
       "progress": {
-        "spotify": [
-          "[data-testid='playback-progressbar']",
-          "[data-testid='progress-bar']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-progress']"
-        ],
+        "spotify": ["[data-testid='playback-progressbar']", "[data-testid='progress-bar']", "[role='slider'][aria-label*='seek' i]"],
+        "studify": ["[data-studify-bottom-control='progress']"],
         "spotx": [],
-        "fallback": [
-          "[role='slider']",
-          "input[type='range']"
-        ]
+        "fallback": []
       },
       "volume": {
-        "spotify": [
-          "[data-testid='volume-bar']",
-          "[data-testid='volume-bar-toggle-mute-button']"
-        ],
-        "studify": [
-          "[data-studify-testid='player-volume']"
-        ],
+        "spotify": ["[data-testid='volume-bar']", "[role='slider'][aria-label*='volume' i]"],
+        "studify": ["[data-studify-bottom-control='volume']"],
         "spotx": [],
-        "fallback": [
-          "[aria-label*='volume' i]",
-          "input[type='range']"
-        ]
+        "fallback": []
       }
     },
     "NowPlaying": {
       "root": {
-        "spotify": [
-          "[data-testid='now-playing-widget']",
-          "[data-testid='context-item-info-title']",
-          "[data-testid='context-item-link']"
-        ],
-        "studify": [
-          "[data-studify-testid='now-playing']",
-          "[data-studify-testid='current-track']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-bottom-title]",
-          "[data-spotx-lab-inline-side-panel]"
-        ],
-        "fallback": [
-          "[aria-label*='Now playing']"
-        ]
+        "spotify": ["[data-testid='now-playing-widget']", "[data-testid='now-playing-bar']", "[data-testid='context-item-info-title']"],
+        "studify": ["[data-studify-native-now-playing='true']"],
+        "spotx": [],
+        "fallback": []
       }
     },
     "DownloadState": {
       "indicator": {
-        "spotify": [
-          "[aria-label*='Downloaded']",
-          "[aria-label*='downloaded']"
-        ],
-        "studify": [
-          "[data-studify-testid='download-state']"
-        ],
-        "spotx": [
-          "[data-spotx-lab-download-state]",
-          "[data-spotx-lab-local-download-file]",
-          "[data-spotx-lab-local-download-url]"
-        ],
-        "fallback": [
-          "button",
-          "span"
-        ]
+        "spotify": ["[data-testid='downloaded-indicator']", "[aria-label*='Downloaded']", "[aria-label*='Downloading']"],
+        "studify": ["[data-studify-download-marker]"],
+        "spotx": [],
+        "fallback": []
       }
     }
   }

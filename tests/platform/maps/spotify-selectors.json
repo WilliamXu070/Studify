@@ -1,14 +1,5 @@
 {
   "playlist_icon": [
-    "[data-spotx-lab-seeded-play='true'][aria-label='Play seeded playlist']",
-    "[data-spotx-lab-seeded-play='true'][aria-label*='Play seeded playlist']",
-    "[data-spotx-lab-seeded-play='true']",
-    "[data-spotx-lab-seeded-playlist='true'] [data-spotx-lab-seeded-play='true']",
-    "[data-spotx-lab-seeded-playlist-host='true'] [data-spotx-lab-seeded-play='true']",
-    "[data-spotx-lab-play-icon='true']",
-    "[data-testid='play-button'][aria-label='Play Kale wll def like']",
-    "[data-testid='play-button'][aria-label^='Play Kale wll def like']",
-    "[data-testid='play-button'][aria-label*='Kale wll def like']",
     "[data-testid='playlist-play-button']",
     "[data-testid='play-button']",
     "[role='row'] [data-testid='play-button']",
@@ -18,8 +9,6 @@
     "[role='button'][aria-label*='Play playlist']",
     "[role='button'][aria-label*='Play']",
     "[aria-label='Play']",
-    "[role='button'][aria-label*='Kale wll def like']",
-    "[role='button'][title*='Kale wll def like']",
     "[data-testid='rootlist-link']",
     "[data-testid='rootlist-item']"
   ],
@@ -61,14 +50,11 @@
     "[data-testid='playlist']",
     "[data-testid='playlist-row']",
     "a[href*='playlist']",
-    "[role='row'][aria-label*='playlist'], [role='listitem'][aria-label*='playlist']",
-    "[data-spotx-lab-library='true']"
+    "[role='row'][aria-label*='playlist'], [role='listitem'][aria-label*='playlist']"
   ],
   "playlist_row": [
-    "[data-spotx-lab-seeded-row='true']",
     "[data-testid='tracklist-row']",
     "[role='row'][data-testid='tracklist-row']",
-    "[role='row'][data-spotx-lab-available]",
     "[role='row'] [data-testid='tracklist-row']"
   ],
   "play_control": [
@@ -99,22 +85,17 @@
     "[role='button'][aria-label*='Repeat']"
   ],
   "queue_hover_target": [
-    "[data-spotx-lab-seeded-row='true'] [data-spotx-lab-play-icon='true']",
     "[data-testid='tracklist-row'] [role='button']",
     "[role='row'][data-testid='tracklist-row'] [role='button']",
     "[role='row'] button"
   ],
   "download_probe_button": [
-    "[data-spotx-lab-download='true']",
     "[data-testid='spotx-lab-download-button']",
     "[aria-label*='Download']",
     "[aria-label*='download']",
     "[title*='Download']"
   ],
   "downloaded_indicator": [
-    "[data-spotx-lab-download-state='downloaded']",
-    "[data-spotx-lab-local-download-file]",
-    "[data-spotx-lab-local-download-url]",
     "[aria-label*='Downloaded']",
     "[aria-label*='downloaded']"
   ]

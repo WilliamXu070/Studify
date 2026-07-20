@@ -447,8 +447,7 @@ $probeExpression = @'
     '__spotifyOfflineMode',
     '__spotxNativeOfflineMode',
     '__spotxOfflineFixtureInstalled',
-    '__spotxLabRuntimeBoundary',
-    '__studifyRuntimeBoundary'
+    '__spotxLabRuntimeBoundary'
   ].forEach((key) => {
     globals[key] = safeGlobalValue(key);
   });

@@ -27,7 +27,20 @@
 
   function browserReportsOffline() {
     try {
+      if (global.__studifyOfflineSignal && typeof global.__studifyOfflineSignal.isPhysicalOffline === "function") {
+        return global.__studifyOfflineSignal.isPhysicalOffline();
+      }
       return Boolean(global.navigator && global.navigator.onLine === false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function simulatedOfflineSignalActive() {
+    try {
+      const signal = global.__studifyOfflineSignal;
+      const state = signal && typeof signal.getState === "function" ? signal.getState() : null;
+      return Boolean(state && state.active);
     } catch (_) {
       return false;
     }
@@ -35,8 +48,9 @@
 
   function appReportsOffline() {
     try {
-      if (global.__spotxLabRuntimeMode === "offline") return "spotx-runtime";
-      if (global.__spotifyOfflineMode === true || global.__spotxNativeOfflineMode === true) return "spotify-native";
+      const simulatedOffline = simulatedOfflineSignalActive();
+      if (!simulatedOffline && global.__spotxLabRuntimeMode === "offline") return "spotx-runtime";
+      if (!simulatedOffline && (global.__spotifyOfflineMode === true || global.__spotxNativeOfflineMode === true)) return "spotify-native";
       const fixture = global.__spotxOfflineFixtures || {};
       if (fixture.forceOffline === true || fixture.runtimeMode === "offline") return "spotx-fixture";
       const documentMode = global.document && global.document.documentElement && (
@@ -44,7 +58,7 @@
         global.document.documentElement.getAttribute("data-studify-runtime-mode") ||
         global.document.documentElement.getAttribute("data-spotify-offline-mode")
       );
-      if (documentMode === "offline" || documentMode === "true") return "document-runtime";
+      if (!simulatedOffline && (documentMode === "offline" || documentMode === "true")) return "document-runtime";
     } catch (_) {}
     return "";
   }
@@ -61,7 +75,7 @@
     return appReportsOffline();
   }
 
-  if (global.__studifyModeStore && global.__studifyModeStore.version === "1.3.0") {
+  if (global.__studifyModeStore && global.__studifyModeStore.version === "1.4.0") {
     if (isValidMode(configuredMode) && typeof global.__studifyModeStore.setFromConfig === "function") {
       global.__studifyModeStore.setFromConfig(configuredMode);
     }
@@ -77,6 +91,15 @@
     : (isValidMode(configuredMode) ? configuredMode : (readStoredMode() || "online"));
   const listeners = [];
   let lastUserSetAt = 0;
+
+  function syncOfflineSignal() {
+    try {
+      const signal = global.__studifyOfflineSignal;
+      if (signal && typeof signal.setMode === "function") {
+        signal.setMode(mode);
+      }
+    } catch (_) {}
+  }
 
   function publish() {
     if (global.document && global.document.documentElement) {
@@ -97,6 +120,7 @@
         }
       }));
     } catch (_) {}
+    syncOfflineSignal();
   }
 
   function set(nextMode, options) {
@@ -165,7 +189,7 @@
   }
 
   global.__studifyModeStore = {
-    version: "1.3.0",
+    version: "1.4.0",
     get: function get() { return mode; },
     set: set,
     setFromConfig: setFromConfig,
@@ -183,7 +207,7 @@
     global.addEventListener("offline", syncForcedOfflineState);
     global.addEventListener("online", syncForcedOfflineState);
     global.addEventListener("studify:runtimechange", syncForcedOfflineState);
-    global.addEventListener("spotify:offlinechange", syncForcedOfflineState);
+    global.addEventListener("studify:offlinechange", syncForcedOfflineState);
   }
 
   if (global.setInterval) {

@@ -53,12 +53,12 @@ test("queue marks playable rows only when local audio exists", () => {
 test("store loads first playable track and keeps unavailable rows in queue", () => {
   const store = createPlaybackStore();
   const snapshot = store.loadPlaylist({
-    playlistKey: "studify:name:kale-wll-def-like",
-    playlistName: "Kale wll def like",
+    playlistKey: "spotify:playlist:primary",
+    playlistName: "Primary cached playlist",
     tracks: tracks()
   });
 
-  assert.equal(snapshot.playlistKey, "studify:name:kale-wll-def-like");
+  assert.equal(snapshot.playlistKey, "spotify:playlist:primary");
   assert.equal(snapshot.queue.entries.length, 4);
   assert.equal(snapshot.currentTrackKey, "summer");
   assert.equal(snapshot.queueIndex, 1);
@@ -110,22 +110,45 @@ test("next and previous skip unavailable rows", () => {
   assert.equal(snapshot.currentTrackKey, "summer");
 });
 
-test("repeat all and repeat one restart the same track on ended", () => {
+test("natural end advances and stops at the queue boundary when repeat is off", () => {
+  const store = createPlaybackStore({ tracks: tracks() });
+
+  store.playTrack("summer");
+  let snapshot = store.markEnded();
+  assert.equal(snapshot.currentTrackKey, "grace");
+  assert.equal(snapshot.isPlaying, true);
+
+  snapshot = store.markEnded();
+  assert.equal(snapshot.currentTrackKey, "grace");
+  assert.equal(snapshot.isPlaying, false);
+  assert.equal(snapshot.lastAction, "ended");
+});
+
+test("repeat all advances and wraps only at queue end", () => {
   const store = createPlaybackStore({ tracks: tracks() });
 
   store.playTrack("summer");
   store.setRepeatMode("all");
   let snapshot = store.markEnded();
-  assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.currentTrackKey, "grace");
   assert.equal(snapshot.positionMs, 0);
   assert.equal(snapshot.isPlaying, true);
 
+  snapshot = store.markEnded();
+  assert.equal(snapshot.currentTrackKey, "summer");
+  assert.equal(snapshot.isPlaying, true);
+});
+
+test("repeat one restarts the current track and remains enabled", () => {
+  const store = createPlaybackStore({ tracks: tracks() });
+
   store.playTrack("summer");
   store.setRepeatMode("one");
-  snapshot = store.markEnded();
+  const snapshot = store.markEnded();
   assert.equal(snapshot.currentTrackKey, "summer");
   assert.equal(snapshot.positionMs, 0);
   assert.equal(snapshot.isPlaying, true);
+  assert.equal(snapshot.repeatMode, "one");
 });
 
 test("shuffle navigation remains inside playable queue", () => {

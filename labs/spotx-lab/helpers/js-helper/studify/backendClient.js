@@ -51,7 +51,7 @@
   }
 
   function getLibrary() {
-    return fixture.library && fixture.library.schemaVersion === 1 ? fixture.library : null;
+    return normalizeDownloadCache(fixture.library);
   }
 
   function runtimeConfig() {
@@ -336,16 +336,10 @@
 
   function emptyDownloadCache() {
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      updatedAt: "",
       playlists: {},
-      songs: {},
-      songPlaylists: {},
-      downloads: {},
-      indexes: {
-        playlistAliases: {},
-        songAliases: {},
-        downloadedSongKeys: []
-      }
+      songs: {}
     };
   }
 
@@ -356,266 +350,132 @@
     return "metadata";
   }
 
-  function trackRefFromLegacyTrack(trackKey, track, playlistKey, playlistName, index, capturedAt) {
-    return {
-      songKey: String(trackKey || track && (track.songKey || track.key) || ""),
-      trackKey: String(trackKey || track && (track.songKey || track.key) || ""),
-      playlistKey: String(playlistKey || ""),
-      playlistName: String(playlistName || ""),
-      position: Number(track && track.position || index + 1),
-      dateAdded: String(track && (track.dateAdded || track.dateAddedText) || ""),
-      dateAddedText: String(track && (track.dateAddedText || track.dateAdded) || ""),
-      dateAddedTimestamp: Number(track && track.dateAddedTimestamp || 0) || null,
-      addedBy: String(track && track.addedBy || ""),
-      capturedAt: String(capturedAt || "")
-    };
-  }
-
-  function songFromTrack(trackKey, track, seenAt) {
-    const artistList = toArtistList(track && (track.artistList || track.artists));
-    return {
-      songKey: String(track && (track.songKey || track.key) || trackKey || ""),
-      key: String(track && (track.songKey || track.key) || trackKey || ""),
-      uri: String(track && track.uri || ""),
-      spotifyHref: String(track && track.spotifyHref || ""),
-      title: String(track && track.title || "Untitled track"),
-      artists: artistList,
-      artistList: artistList,
-      album: String(track && track.album || ""),
-      albumUri: String(track && track.albumUri || ""),
-      albumHref: String(track && track.albumHref || ""),
-      duration: String(track && track.duration || ""),
-      durationMs: track && track.durationMs || null,
-      explicit: Boolean(track && track.explicit),
-      imageUrl: String(track && track.imageUrl || ""),
-      imageCandidates: toArray(track && track.imageCandidates),
-      rowText: String(track && track.rowText || ""),
-      capturedFrom: String(track && track.capturedFrom || ""),
-      firstSeenAt: String(track && track.firstSeenAt || seenAt || ""),
-      lastSeenAt: String(track && track.lastSeenAt || seenAt || ""),
-      metadataAvailable: track && track.metadataAvailable !== false
-    };
-  }
-
-  function upsertSongPlaylist(cache, songKey, ref) {
-    if (!songKey) return;
-    cache.songPlaylists[songKey] = toArray(cache.songPlaylists[songKey]);
-    const index = cache.songPlaylists[songKey].findIndex(function samePlaylist(membership) {
-      return membership && membership.playlistKey === ref.playlistKey;
-    });
-    const membership = {
-      playlistKey: ref.playlistKey,
-      playlistName: ref.playlistName,
-      position: ref.position,
-      dateAddedText: ref.dateAddedText,
-      dateAddedTimestamp: ref.dateAddedTimestamp,
-      seenAt: ref.capturedAt
-    };
-    if (index >= 0) {
-      cache.songPlaylists[songKey][index] = Object.assign({}, cache.songPlaylists[songKey][index], membership);
-    }
-    else {
-      cache.songPlaylists[songKey].push(membership);
-    }
-  }
-
-  function normalizeV3DownloadCache(parsed) {
-    const cache = emptyDownloadCache();
-    const playlists = parsed.playlists || {};
-    const songs = parsed.songs || {};
-    cache.updatedAt = String(parsed.updatedAt || "");
-    Object.keys(songs).forEach(function mapSong(songKey) {
-      const song = songs[songKey] || {};
-      const uri = String(song.uri || songKey);
-      const image = song.image || {};
-      const music = song.music || {};
-      const localAudioUrl = mediaCacheUrl(music.local || music.localUrl || music.path || "");
-      const remoteImage = String(image.remote || image.url || "");
-      const localImage = mediaCacheUrl(image.local || "");
-      const imageCandidatesList = [localImage, remoteImage].concat(imageObjectCandidates(image)).filter(Boolean);
-      const artistList = toArtistList(song.authors || song.artists || song.artistList);
-      cache.songs[uri] = {
-        songKey: uri,
-        key: uri,
-        uri: uri,
-        spotifyHref: String(song.spotifyHref || song.href || spotifyTrackUrlFromUri(uri)),
-        title: String(song.name || song.title || "Untitled track"),
-        artists: artistList,
-        artistList: artistList,
-        album: String(song.album || ""),
-        albumUri: String(song.albumUri || ""),
-        albumHref: String(song.albumHref || ""),
-        duration: String(song.lengthText || song.duration || ""),
-        durationMs: song.lengthMs || song.durationMs || null,
-        explicit: Boolean(song.explicit),
-        imageUrl: imageCandidatesList[0] || "",
-        imageCandidates: imageCandidatesList,
-        rowText: String(song.rowText || ""),
-        capturedFrom: "download-handle-v3",
-        firstSeenAt: String(parsed.updatedAt || ""),
-        lastSeenAt: String(parsed.updatedAt || ""),
-        metadataAvailable: true
-      };
-      const status = normalizeDownloadStatus(music.status || (localAudioUrl ? "audio" : "metadata"));
-      cache.downloads[uri] = {
-        songKey: uri,
-        status: localAudioUrl && status !== "missing" ? "audio" : status,
-        localMediaUrl: localAudioUrl,
-        localDownloadUrl: localAudioUrl,
-        localFileName: String(music.local || ""),
-        localDownloadFile: String(music.local || ""),
-        localFilePath: String(music.local || ""),
-        downloadedAt: String(parsed.updatedAt || ""),
-        sourcePlaylistKey: "",
-        sourcePlaylistName: "",
-        unavailableReason: localAudioUrl ? "" : String(music.error || "")
-      };
-      cache.indexes.songAliases[uri] = uri;
-      if (song.id) cache.indexes.songAliases[String(song.id)] = uri;
-    });
-    Object.keys(playlists).forEach(function mapPlaylist(playlistKey) {
-      const playlist = playlists[playlistKey] || {};
-      const uri = String(playlist.uri || playlistKey);
-      const image = playlist.image || {};
-      const localImage = mediaCacheUrl(image.local || "");
-      const remoteImage = String(image.remote || image.url || "");
-      const imageCandidatesList = [localImage, remoteImage].concat(imageObjectCandidates(image)).filter(Boolean);
-      const refs = toArray(playlist.tracks).map(function mapTrackRef(ref, index) {
-        const songKey = String(ref && (ref.uri || ref.songKey || ref.trackKey) || "");
-        return {
-          songKey: songKey,
-          trackKey: songKey,
-          playlistKey: uri,
-          playlistName: String(playlist.name || ""),
-          position: Number(ref && ref.position || index + 1),
-          dateAdded: String(ref && (ref.dateAdded || ref.dateAddedText) || ""),
-          dateAddedText: String(ref && (ref.dateAddedText || ref.dateAdded) || ""),
-          dateAddedTimestamp: Number(ref && ref.dateAddedTimestamp || 0) || null,
-          addedBy: String(ref && ref.addedBy || ""),
-          capturedAt: String(parsed.updatedAt || "")
-        };
-      }).filter(function hasSong(ref) { return Boolean(ref.songKey); });
-      const availableCount = refs.filter(function hasAudio(ref) {
-        const download = cache.downloads[ref.songKey] || {};
-        return normalizeDownloadStatus(download.status) === "audio" && Boolean(download.localMediaUrl || download.localDownloadUrl);
-      }).length;
-      cache.playlists[uri] = {
-        key: uri,
-        playlistKey: uri,
-        uri: uri,
-        href: String(playlist.href || spotifyPlaylistUrlFromUri(uri)),
-        name: String(playlist.name || "Cached playlist"),
-        ownerName: String(playlist.owner || playlist.ownerName || ""),
-        imageUrl: imageCandidatesList[0] || "",
-        remoteImageUrl: remoteImage,
-        imageCandidates: imageCandidatesList,
-        source: "download-handle-v3",
-        trackCount: refs.length,
-        availableTrackCount: availableCount,
-        unavailableTrackCount: Math.max(0, refs.length - availableCount),
-        downloadStatus: availableCount > 0 ? "audio" : "metadata",
-        trackRefs: refs,
-        trackKeys: refs.map(function keyOf(ref) { return ref.songKey; }),
-        capturedAt: String(parsed.updatedAt || "")
-      };
-      cache.indexes.playlistAliases[String(playlist.name || "")] = uri;
-      cache.indexes.playlistAliases[uri] = uri;
-      if (playlist.id) cache.indexes.playlistAliases[String(playlist.id)] = uri;
-      refs.forEach(function addMembership(ref) {
-        upsertSongPlaylist(cache, ref.songKey, ref);
-        if (cache.downloads[ref.songKey]) {
-          cache.downloads[ref.songKey].sourcePlaylistKey = cache.downloads[ref.songKey].sourcePlaylistKey || uri;
-          cache.downloads[ref.songKey].sourcePlaylistName = cache.downloads[ref.songKey].sourcePlaylistName || String(playlist.name || "");
-        }
-      });
-    });
-    return cache;
-  }
-
   function normalizeDownloadCache(parsed) {
-    const cache = emptyDownloadCache();
-    if (!parsed || typeof parsed !== "object") return cache;
-
-    if (parsed.schemaVersion === 3) {
-      return normalizeV3DownloadCache(parsed);
-    }
-    else if (parsed.schemaVersion === 2) {
-      cache.playlists = parsed.playlists || {};
-      cache.songs = parsed.songs || {};
-      cache.songPlaylists = parsed.songPlaylists || {};
-      cache.downloads = parsed.downloads || {};
-      cache.indexes = Object.assign(cache.indexes, parsed.indexes || {});
-    }
-    else if (parsed.schemaVersion === 1) {
-      const tracks = parsed.tracks || {};
-      const playlists = parsed.playlists || {};
-      Object.keys(tracks).forEach(function migrateTrack(trackKey) {
-        const track = tracks[trackKey] || {};
-        cache.songs[trackKey] = songFromTrack(trackKey, track, track.updatedAt || parsed.updatedAt || "");
-        if (track.metadataAvailable || track.downloadState === "downloaded") {
-          cache.downloads[trackKey] = {
-            songKey: trackKey,
-            status: normalizeDownloadStatus(track.localDownloadUrl || track.localMediaUrl ? "audio" : "metadata"),
-            localMediaUrl: String(track.localDownloadUrl || track.localMediaUrl || ""),
-            localFileName: String(track.localDownloadFile || track.localFileName || ""),
-            downloadedAt: String(track.updatedAt || parsed.updatedAt || ""),
-            sourcePlaylistKey: "",
-            sourcePlaylistName: "",
-            unavailableReason: String(track.unavailableReason || "")
-          };
-        }
-      });
-      Object.keys(playlists).forEach(function migratePlaylist(playlistKey) {
-        const playlist = playlists[playlistKey] || {};
-        const refs = toArray(playlist.trackKeys).map(function mapRef(trackKey, index) {
-          return trackRefFromLegacyTrack(trackKey, tracks[trackKey], playlistKey, playlist.name, index, playlist.capturedAt || parsed.updatedAt || "");
-        });
-        cache.playlists[playlistKey] = Object.assign({}, playlist, {
-          key: String(playlist.key || playlistKey),
-          playlistKey: String(playlist.playlistKey || playlist.key || playlistKey),
-          trackRefs: refs,
-          trackKeys: refs.map(function keyOf(ref) { return ref.songKey; })
-        });
-        refs.forEach(function addMembership(ref) { upsertSongPlaylist(cache, ref.songKey, ref); });
-      });
-    }
-
-    Object.keys(cache.playlists || {}).forEach(function normalizePlaylist(playlistKey) {
-      const playlist = cache.playlists[playlistKey] || {};
-      const refs = toArray(playlist.trackRefs).length
-        ? toArray(playlist.trackRefs)
-        : toArray(playlist.trackKeys).map(function mapKey(songKey, index) {
-          return trackRefFromLegacyTrack(songKey, cache.songs && cache.songs[songKey], playlistKey, playlist.name, index, playlist.capturedAt || playlist.updatedAt || "");
-        });
-      playlist.trackRefs = refs.map(function normalizeRef(ref, index) {
-        return Object.assign({}, ref, {
-          songKey: String(ref.songKey || ref.trackKey || ""),
-          trackKey: String(ref.songKey || ref.trackKey || ""),
-          playlistKey: String(ref.playlistKey || playlist.key || playlistKey),
-          playlistName: String(ref.playlistName || playlist.name || ""),
-          position: Number(ref.position || index + 1)
-        });
-      }).filter(function hasSong(ref) { return Boolean(ref.songKey); });
-      playlist.trackKeys = playlist.trackRefs.map(function keyOf(ref) { return ref.songKey; });
-      playlist.key = String(playlist.key || playlistKey);
-      playlist.playlistKey = String(playlist.playlistKey || playlist.key || playlistKey);
-      cache.playlists[playlistKey] = playlist;
-      playlist.trackRefs.forEach(function addMembership(ref) { upsertSongPlaylist(cache, ref.songKey, ref); });
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.schemaVersion !== 3) return null;
+    if (!parsed.playlists || typeof parsed.playlists !== "object" || Array.isArray(parsed.playlists)) return null;
+    if (!parsed.songs || typeof parsed.songs !== "object" || Array.isArray(parsed.songs)) return null;
+    const invalidPlaylist = Object.keys(parsed.playlists).some(function invalidPlaylistRecord(key) {
+      const playlist = parsed.playlists[key];
+      return !playlist || typeof playlist !== "object" || !playlist.uri || !Array.isArray(playlist.tracks) ||
+        playlist.tracks.some(function invalidTrackRef(ref) { return !ref || typeof ref !== "object" || !ref.uri; });
     });
-
-    cache.indexes.downloadedSongKeys = Object.keys(cache.downloads || {}).filter(function isDownloaded(songKey) {
-      const download = cache.downloads[songKey];
-      return download && normalizeDownloadStatus(download.status) !== "missing";
+    const invalidSong = Object.keys(parsed.songs).some(function invalidSongRecord(key) {
+      const song = parsed.songs[key];
+      return !song || typeof song !== "object" || !song.uri || !song.music || typeof song.music !== "object" || Array.isArray(song.music);
+    });
+    if (invalidPlaylist || invalidSong) return null;
+    const cache = emptyDownloadCache();
+    cache.updatedAt = String(parsed.updatedAt || "");
+    Object.keys(parsed.playlists).forEach(function normalizePlaylistRecord(key) {
+      const playlist = parsed.playlists[key];
+      const uri = String(playlist.uri);
+      cache.playlists[uri] = Object.assign({}, playlist, {
+        uri: uri,
+        image: Object.assign({ local: "", remote: "", candidates: [] }, playlist.image || {}),
+        tracks: playlist.tracks.map(function normalizeTrackRef(ref, index) {
+          return Object.assign({}, ref, {
+            uri: String(ref && ref.uri || ""),
+            position: Number(ref && ref.position || index + 1),
+            dateAdded: String(ref && ref.dateAdded || ""),
+            dateAddedTimestamp: ref && ref.dateAddedTimestamp != null ? Number(ref.dateAddedTimestamp) : null,
+            addedBy: String(ref && ref.addedBy || "")
+          });
+        }).filter(function hasUri(ref) { return Boolean(ref.uri); })
+      });
+    });
+    Object.keys(parsed.songs).forEach(function normalizeSongRecord(key) {
+      const song = parsed.songs[key];
+      const uri = String(song.uri);
+      const local = String(song.music.local || "");
+      const status = normalizeDownloadStatus(song.music.status || (local ? "audio" : "metadata"));
+      cache.songs[uri] = Object.assign({}, song, {
+        uri: uri,
+        authors: toArtistList(song.authors),
+        image: Object.assign({ local: "", remote: "", candidates: [] }, song.image || {}),
+        music: Object.assign({}, song.music, {
+          local: local,
+          status: local && status === "audio" ? "audio" : status === "missing" ? "missing" : "metadata"
+        }),
+        playlists: toArray(song.playlists)
+      });
     });
     return cache;
+  }
+
+  function songIdentity(song) {
+    const artists = toArtistList(song && song.authors);
+    return normalize(song && song.name) + "|" + normalize(artists[0] || "");
+  }
+
+  function mergeEmbeddedAudio(runtimeCache, embeddedCache) {
+    if (!runtimeCache) return embeddedCache || emptyDownloadCache();
+    if (!embeddedCache) return runtimeCache;
+
+    const merged = normalizeDownloadCache(runtimeCache);
+    const fixturePlaylists = Object.keys(embeddedCache.playlists).map(function fixturePlaylist(key) {
+      return embeddedCache.playlists[key];
+    });
+    const matchedFixtureUris = {};
+
+    Object.keys(merged.playlists).forEach(function mergePlaylist(runtimeUri) {
+      const runtimePlaylist = merged.playlists[runtimeUri];
+      const fixturePlaylist = fixturePlaylists.find(function samePlaylist(candidate) {
+        return normalize(candidate && candidate.name) === normalize(runtimePlaylist && runtimePlaylist.name);
+      });
+      if (!fixturePlaylist) return;
+      matchedFixtureUris[fixturePlaylist.uri] = true;
+
+      const fixtureSongs = toArray(fixturePlaylist.tracks).map(function fixtureSong(ref) {
+        return embeddedCache.songs[ref.uri];
+      }).filter(Boolean);
+      const fixtureByIdentity = {};
+      fixtureSongs.forEach(function indexFixtureSong(song) {
+        const identity = songIdentity(song);
+        if (identity && identity !== "|" && !fixtureByIdentity[identity]) fixtureByIdentity[identity] = song;
+      });
+
+      toArray(runtimePlaylist.tracks).forEach(function mergeTrack(ref) {
+        const runtimeSong = merged.songs[ref.uri];
+        if (!runtimeSong) return;
+        const fixtureSong = fixtureByIdentity[songIdentity(runtimeSong)];
+        const fixtureMusic = fixtureSong && fixtureSong.music || {};
+        if (!fixtureMusic.local || normalizeDownloadStatus(fixtureMusic.status) !== "audio") return;
+        const runtimeMusic = runtimeSong.music || {};
+        if (runtimeMusic.local && normalizeDownloadStatus(runtimeMusic.status) === "audio") return;
+        runtimeSong.music = Object.assign({}, runtimeMusic, fixtureMusic, { status: "audio" });
+        if (!runtimeSong.image || !runtimeSong.image.local) {
+          runtimeSong.image = Object.assign({}, runtimeSong.image || {}, fixtureSong.image || {});
+        }
+      });
+    });
+
+    Object.keys(embeddedCache.playlists).forEach(function retainFixturePlaylist(uri) {
+      if (matchedFixtureUris[uri]) return;
+      merged.playlists[uri] = embeddedCache.playlists[uri];
+      toArray(embeddedCache.playlists[uri].tracks).forEach(function retainFixtureSong(ref) {
+        if (embeddedCache.songs[ref.uri]) merged.songs[ref.uri] = embeddedCache.songs[ref.uri];
+      });
+    });
+    return merged;
   }
 
   function getDownloadCache() {
     try {
+      const embedded = normalizeDownloadCache(fixture.library);
       const raw = global.localStorage && global.localStorage.getItem && global.localStorage.getItem(DOWNLOAD_CACHE_KEY);
-      if (!raw) return emptyDownloadCache();
-      const parsed = JSON.parse(raw);
-      return normalizeDownloadCache(parsed);
+      if (raw) {
+        const parsed = normalizeDownloadCache(JSON.parse(raw));
+        if (parsed) {
+          const merged = mergeEmbeddedAudio(parsed, embedded);
+          const serialized = JSON.stringify(merged);
+          if (serialized !== JSON.stringify(parsed) && global.localStorage && global.localStorage.setItem) {
+            global.localStorage.setItem(DOWNLOAD_CACHE_KEY, serialized);
+          }
+          return merged;
+        }
+        downloadState.lastError = "unsupported-cache-schema";
+      }
+      return embedded || emptyDownloadCache();
     }
     catch (_) {
       return emptyDownloadCache();
@@ -626,6 +486,10 @@
     try {
       if (!global.localStorage || !global.localStorage.setItem) return false;
       const normalized = normalizeDownloadCache(cache || {});
+      if (!normalized) {
+        downloadState.lastError = "unsupported-cache-schema";
+        return false;
+      }
       normalized.updatedAt = new Date().toISOString();
       global.localStorage.setItem(DOWNLOAD_CACHE_KEY, JSON.stringify(normalized));
       downloadState.cacheImportedAt = normalized.updatedAt;
@@ -637,6 +501,7 @@
   }
 
   function importDownloadCache(cache) {
+    if (!normalizeDownloadCache(cache)) return false;
     const ok = saveDownloadCache(cache);
     if (ok) {
       try {
@@ -646,6 +511,10 @@
       }
     }
     return ok;
+  }
+
+  function getRuntimeDownloadCache() {
+    return getDownloadCache();
   }
 
   function requestJson(url, options) {
@@ -695,7 +564,7 @@
   function fetchAndImportCache() {
     return requestJson(backendBaseUrl() + "/cache").then(function importCache(payload) {
       const cache = payload && payload.cache || null;
-      if (!cache || cache.schemaVersion !== 2 && cache.schemaVersion !== 3) {
+      if (!normalizeDownloadCache(cache)) {
         throw new Error("Studify backend returned an invalid cache.");
       }
       const normalized = normalizeDownloadCache(cache);
@@ -704,10 +573,10 @@
         ok: true,
         status: "cache-imported",
         playlistCount: Object.keys(normalized.playlists || {}).length,
-        downloadCount: Object.keys(normalized.downloads || {}).length,
-        audioCount: Object.keys(normalized.downloads || {}).filter(function isAudio(songKey) {
-          const download = normalized.downloads[songKey] || {};
-          return normalizeDownloadStatus(download.status) === "audio" && Boolean(download.localMediaUrl || download.localDownloadUrl);
+        downloadCount: Object.keys(normalized.songs || {}).length,
+        audioCount: Object.keys(normalized.songs || {}).filter(function isAudio(songKey) {
+          const music = normalized.songs[songKey] && normalized.songs[songKey].music || {};
+          return normalizeDownloadStatus(music.status) === "audio" && Boolean(music.local);
         }).length
       };
     });
@@ -887,9 +756,6 @@
     const owner = playlist && playlist.owner || {};
     const cache = emptyDownloadCache();
     cache.updatedAt = now;
-    cache.indexes.playlistAliases[String(playlist && playlist.name || "")] = pKey;
-    cache.indexes.playlistAliases[pKey] = pKey;
-    cache.indexes.playlistAliases[playlistUrlFromId(playlistId)] = pKey;
 
     const refs = [];
     toArray(items).forEach(function addItem(item, index) {
@@ -906,83 +772,47 @@
       const durationMs = track.duration_ms;
       const remoteImage = bestImageUrl(albumImages);
       const trackId = trackIdFromUri(songKey);
-
       cache.songs[songKey] = {
-        songKey: songKey,
-        key: songKey,
         uri: uri,
+        id: trackId,
         spotifyHref: String(track.external_urls && track.external_urls.spotify || (trackId ? "https://open.spotify.com/track/" + trackId : "")),
-        title: String(track.name || "Untitled track"),
-        artists: artistNames,
-        artistList: artistNames,
+        name: String(track.name || "Untitled track"),
+        authors: artistNames,
         album: String(album.name || ""),
         albumUri: String(album.uri || ""),
-        duration: formatDurationMs(durationMs),
-        durationMs: durationMs || null,
+        lengthText: formatDurationMs(durationMs),
+        lengthMs: durationMs || null,
         explicit: Boolean(track.explicit),
-        imageUrl: remoteImage,
-        remoteImageUrl: remoteImage,
-        imageCandidates: imageCandidates(albumImages),
-        metadataAvailable: true
+        image: { local: "", remote: remoteImage, candidates: imageCandidates(albumImages) },
+        music: { local: "", status: "metadata" },
+        playlists: [{
+          uri: pKey,
+          name: String(playlist.name || ""),
+          position: index + 1,
+          dateAdded: addedAt,
+          dateAddedTimestamp: addedTs
+        }]
       };
 
       const ref = {
-        songKey: songKey,
-        trackKey: songKey,
-        playlistKey: pKey,
-        playlistName: String(playlist.name || ""),
+        uri: songKey,
         position: index + 1,
         dateAdded: addedAt,
-        dateAddedText: addedAt,
         dateAddedTimestamp: addedTs,
-        addedBy: String(item.added_by && (item.added_by.id || item.added_by.uri) || ""),
-        capturedAt: now
+        addedBy: String(item.added_by && (item.added_by.id || item.added_by.uri) || "")
       };
       refs.push(ref);
-      cache.songPlaylists[songKey] = [{
-        playlistKey: pKey,
-        playlistName: String(playlist.name || ""),
-        position: index + 1,
-        dateAddedText: addedAt,
-        dateAddedTimestamp: addedTs,
-        seenAt: now
-      }];
-      cache.downloads[songKey] = {
-        songKey: songKey,
-        status: "metadata",
-        localMediaUrl: "",
-        localDownloadUrl: "",
-        localFileName: "",
-        localDownloadFile: "",
-        localFilePath: "",
-        downloadedAt: now,
-        sourcePlaylistKey: pKey,
-        sourcePlaylistName: String(playlist.name || ""),
-        unavailableReason: "metadata exported; local audio not matched"
-      };
-      cache.indexes.songAliases[songKey] = songKey;
-      cache.indexes.songAliases[trackId] = songKey;
     });
 
     const playlistImage = bestImageUrl(playlistImages);
     cache.playlists[pKey] = {
-      key: pKey,
-      playlistKey: pKey,
       uri: String(playlist.uri || pKey),
+      id: playlistId,
       href: String(playlist.external_urls && playlist.external_urls.spotify || playlistUrlFromId(playlistId)),
       name: String(playlist.name || "Cached playlist"),
-      ownerName: String(owner.display_name || owner.id || ""),
-      imageUrl: playlistImage,
-      remoteImageUrl: playlistImage,
-      imageCandidates: imageCandidates(playlistImages),
-      source: "studify-browser-web-api",
-      trackCount: refs.length,
-      availableTrackCount: 0,
-      unavailableTrackCount: refs.length,
-      downloadStatus: "metadata",
-      trackRefs: refs,
-      trackKeys: refs.map(function keyOf(ref) { return ref.songKey; }),
-      capturedAt: now
+      owner: String(owner.display_name || owner.id || ""),
+      image: { local: "", remote: playlistImage, candidates: imageCandidates(playlistImages) },
+      tracks: refs
     };
     return cache;
   }
@@ -1047,7 +877,7 @@
         throw new Error("Spotify Web API rate limited and playlist DOM capture found no tracks.");
       }
       const cache = typeof capture.getDownloadCache === "function" ? capture.getDownloadCache() : getDownloadCache();
-      if (!cache || cache.schemaVersion !== 2) {
+      if (!normalizeDownloadCache(cache)) {
         throw new Error("Spotify Web API rate limited and playlist DOM capture did not produce a valid cache.");
       }
       return cache;
@@ -1244,29 +1074,26 @@
   }
 
   function cachedPlaylistEntries() {
-    const cache = getDownloadCache();
+    const cache = getRuntimeDownloadCache();
     return Object.keys(cache.playlists || {}).map(function mapCachedPlaylist(key) {
       const playlist = cache.playlists[key] || {};
-      const trackRefs = toArray(playlist.trackRefs);
-      const trackKeys = trackRefs.map(function keyOf(ref) { return ref.songKey || ref.trackKey; }).filter(Boolean);
-      const tracks = trackRefs.map(function mapTrack(ref, index) {
-        const songKey = ref.songKey || ref.trackKey;
-        const song = cache.songs && cache.songs[songKey] || {};
-        const download = cache.downloads && cache.downloads[songKey] || {};
-        return Object.assign({ position: index + 1 }, song, ref, { key: songKey, songKey: songKey, download: download });
-      });
-      const availableTrackCount = tracks.filter(function available(track) {
-        const download = track.download || {};
-        return normalizeDownloadStatus(download.status) === "audio" && Boolean(download.localMediaUrl || download.localDownloadUrl);
+      const tracks = toArray(playlist.tracks);
+      const image = playlist.image || {};
+      const imageCandidatesList = [mediaCacheUrl(image.local || ""), String(image.remote || "")]
+        .concat(imageObjectCandidates(image)).filter(Boolean);
+      const availableTrackCount = tracks.filter(function available(ref) {
+        const song = cache.songs && cache.songs[ref.uri] || {};
+        const music = song.music || {};
+        return normalizeDownloadStatus(music.status) === "audio" && Boolean(music.local);
       }).length;
       return {
-        key: String(playlist.key || key),
-        uri: String(playlist.uri || ""),
-        href: String(playlist.href || ""),
+        key: String(playlist.uri || key),
+        uri: String(playlist.uri || key),
+        href: String(playlist.href || spotifyPlaylistUrlFromUri(playlist.uri || key)),
         name: String(playlist.name || "Cached playlist"),
-        ownerName: String(playlist.ownerName || ""),
-        imageUrl: String(playlist.imageUrl || ""),
-        imageCandidates: toArray(playlist.imageCandidates),
+        ownerName: String(playlist.owner || ""),
+        imageUrl: imageCandidatesList[0] || "",
+        imageCandidates: imageCandidatesList,
         trackCountText: String(playlist.trackCountText || ""),
         durationText: String(playlist.durationText || ""),
         subtitleText: String(playlist.subtitleText || ""),
@@ -1278,60 +1105,35 @@
         trackCount: Number(playlist.trackCount || tracks.length),
         availableTrackCount: availableTrackCount,
         unavailableTrackCount: Math.max(0, tracks.length - availableTrackCount),
-        trackRefs: trackRefs,
-        trackKeys: trackKeys,
+        tracks: tracks,
         capturedAt: String(playlist.capturedAt || "")
       };
     });
   }
 
   function getPlaylists() {
-    const library = getLibrary();
-    const cached = cachedPlaylistEntries();
-    if (!library || !library.playlists) return cached;
-    const libraryPlaylists = Object.keys(library.playlists).map(function mapPlaylist(key) {
-      const playlist = library.playlists[key] || {};
-      return {
-        key: String(playlist.key || key),
-        uri: String(playlist.uri || ""),
-        name: String(playlist.name || "Seeded playlist"),
-        ownerName: String(playlist.ownerName || ""),
-        downloadStatus: String(playlist.downloadStatus || ""),
-        trackCount: Number(playlist.trackCount || 0),
-        availableTrackCount: Number(playlist.availableTrackCount || 0),
-        unavailableTrackCount: Number(playlist.unavailableTrackCount || 0)
-      };
-    });
-    const known = new Set(libraryPlaylists.map(function keyOf(playlist) { return playlist.key; }));
-    return libraryPlaylists.concat(cached.filter(function uniqueCached(playlist) { return !known.has(playlist.key); }));
+    return cachedPlaylistEntries();
   }
 
   function resolvePlaylistKey(selection) {
-    const library = getLibrary();
-    const playlists = library && library.playlists || {};
+    const cached = cachedPlaylistEntries();
     const directKey = selection && String(selection.key || selection.playlistKey || "");
-    if (directKey && playlists[directKey]) return directKey;
-    const cachedDirect = cachedPlaylistEntries().find(function findDirect(playlist) {
+    const cachedDirect = cached.find(function findDirect(playlist) {
       return directKey && playlist.key === directKey;
     });
     if (cachedDirect) return cachedDirect.key;
 
     const uri = selection && String(selection.uri || selection.href || "");
     const uriKey = playlistKeyFromUri(uri);
-    if (uriKey && playlists[uriKey]) return uriKey;
     const allowHrefMatch = uri && !isGenericPlaylistHref(uri);
-    const cachedUri = cachedPlaylistEntries().find(function findByUri(playlist) {
+    const cachedUri = cached.find(function findByUri(playlist) {
       return uriKey && (playlist.key === uriKey || playlist.uri === uriKey) || allowHrefMatch && playlist.href === uri;
     });
     if (cachedUri) return cachedUri.key;
 
     const wantedName = normalize(selection && selection.name);
     if (wantedName) {
-      const matched = Object.keys(playlists).find(function findByName(key) {
-        return normalize(playlists[key] && playlists[key].name) === wantedName;
-      });
-      if (matched) return matched;
-      const cachedName = cachedPlaylistEntries().find(function findCachedByName(playlist) {
+      const cachedName = cached.find(function findCachedByName(playlist) {
         return normalize(playlist.name) === wantedName;
       });
       if (cachedName) return cachedName.key;
@@ -1340,163 +1142,63 @@
     return "";
   }
 
-  function normalizeLegacyTracks() {
-    const tracks = Array.isArray(fixture.tracks) ? fixture.tracks : [];
-    return tracks.map(function mapTrack(track, index) {
-      const artistList = toArtistList(track.artists);
-      const artists = artistList.length ? artistList.join(", ") : String(track.artists || "");
-      const available = Boolean(track.localDownloadAvailable || track.localDownloadUrl);
-      return {
-        index: index,
-        position: index + 1,
-        key: String(track.key || track.uri || "legacy:" + index),
-        uri: String(track.uri || ""),
-        title: String(track.title || "Untitled track"),
-        artists: artists,
-        artistList: artistList,
-        album: String(track.album || ""),
-        duration: String(track.duration || ""),
-        durationMs: track.durationMs || null,
-        localDownloadAvailable: available,
-        downloadState: String(track.downloadState || track.download_state || (available ? "downloaded" : "unavailable")),
-        localDownloadUrl: String(track.localDownloadUrl || ""),
-        localDownloadFile: String(track.localDownloadFile || ""),
-        unavailableReason: String(track.unavailableReason || "")
-      };
-    });
-  }
-
-  function materializeLibraryState(selection) {
-    const library = getLibrary();
-    if (!library) return null;
-
-    const playlists = library.playlists || {};
-    const playlistTracks = library.playlistTracks || {};
-    const tracksByKey = library.tracks || {};
-    const downloadsByKey = library.downloads || {};
-    const defaultPlaylistKey = library.indexes && library.indexes.defaultPlaylistKey || Object.keys(playlists)[0] || "";
-    const resolvedPlaylistKey = resolvePlaylistKey(selection) || defaultPlaylistKey;
-    const playlist = playlists[resolvedPlaylistKey] || playlists[defaultPlaylistKey] || firstObjectValue(playlists) || {};
-    const playlistKey = playlist.key || resolvedPlaylistKey || defaultPlaylistKey;
-    const rows = toArray(playlistTracks[playlistKey] || playlistTracks[defaultPlaylistKey]);
-    const fallbackTrackKeys = Object.keys(tracksByKey);
-    const sourceRows = rows.length ? rows : fallbackTrackKeys.map(function mapKey(trackKey, index) {
-      return {
-        playlistKey: playlistKey,
-        trackKey: trackKey,
-        position: index + 1
-      };
-    });
-
-    const tracks = sourceRows.map(function mapRow(row, index) {
-      const trackKey = row.trackKey || fallbackTrackKeys[index] || "";
-      const track = tracksByKey[trackKey] || {};
-      const download = downloadsByKey[trackKey] || {};
-      const artistList = toArtistList(track.artists);
-      const available = Boolean(download.available || row.availableOffline || track.localDownloadAvailable || download.localMediaUrl);
-      return {
-        index: index,
-        position: Number(row.position || index + 1),
-        key: String(track.key || trackKey || track.uri || "track:" + index),
-        uri: String(track.uri || ""),
-        title: String(track.title || "Untitled track"),
-        artists: artistList.join(", "),
-        artistList: artistList,
-        album: String(track.album || ""),
-        duration: String(track.duration || ""),
-        durationMs: track.durationMs || null,
-        imageUrl: String(track.imageUrl || ""),
-        imageCandidates: toArray(track.imageCandidates),
-        localDownloadAvailable: available,
-        downloadState: available ? "downloaded" : "unavailable",
-        localDownloadUrl: String(download.localMediaUrl || track.localDownloadUrl || ""),
-        localDownloadFile: String(download.localFileName || track.localDownloadFile || ""),
-        unavailableReason: String(download.unavailableReason || row.unavailableReason || "")
-      };
-    });
-
-    return {
-      playlist: {
-        key: String(playlist.key || playlistKey || ""),
-        uri: String(playlist.uri || ""),
-        name: String(playlist.name || fixture.playlistName || "Studify offline playlist"),
-        ownerName: String(playlist.ownerName || ""),
-        source: String(playlist.source || "studify-library"),
-        downloadStatus: String(playlist.downloadStatus || ""),
-        trackCount: Number(playlist.trackCount || tracks.length),
-        availableTrackCount: Number(playlist.availableTrackCount || tracks.filter(function isAvailable(track) { return track.localDownloadAvailable; }).length),
-        unavailableTrackCount: Number(playlist.unavailableTrackCount || tracks.filter(function isUnavailable(track) { return !track.localDownloadAvailable; }).length)
-      },
-      tracks: tracks,
-      library: {
-        schemaVersion: library.schemaVersion,
-        defaultPlaylistKey: defaultPlaylistKey
-      }
-    };
-  }
-
   function materializeCachedState(selection) {
-    const cache = getDownloadCache();
+    const cache = getRuntimeDownloadCache();
     const playlists = cache.playlists || {};
     const resolvedKey = resolvePlaylistKey(selection || {});
     const hasSelection = Boolean(selection && (selection.key || selection.playlistKey || selection.uri || selection.href || selection.name));
     const playlist = playlists[resolvedKey] || (hasSelection ? null : firstObjectValue(playlists));
     if (!playlist) return null;
-    const playlistKey = playlist.key || resolvedKey || playlistCacheKeyFromPlaylist(playlist);
-    const trackRefs = toArray(playlist.trackRefs).length
-      ? toArray(playlist.trackRefs)
-      : toArray(playlist.trackKeys).map(function fallbackRef(trackKey, index) {
-        return { songKey: trackKey, trackKey: trackKey, position: index + 1 };
-      });
-    const tracks = trackRefs.map(function mapCachedTrack(ref, index) {
-      const trackKey = String(ref.songKey || ref.trackKey || "");
+    const playlistKey = playlist.uri || resolvedKey || playlistCacheKeyFromPlaylist(playlist);
+    const tracks = toArray(playlist.tracks).map(function mapCachedTrack(ref, index) {
+      const trackKey = String(ref.uri || "");
       const song = cache.songs && cache.songs[trackKey] || {};
-      const download = cache.downloads && cache.downloads[trackKey] || {};
-      const artistList = toArtistList(song.artists || song.artistList);
-      const localUrl = String(download.localMediaUrl || download.localDownloadUrl || song.localDownloadUrl || song.localMediaUrl || "");
-      const localFile = String(download.localFileName || download.localDownloadFile || song.localDownloadFile || song.localFileName || "");
-      const localFilePath = String(download.localFilePath || song.localFilePath || "");
-      const status = normalizeDownloadStatus(download.status || (localUrl ? "audio" : "metadata"));
+      const music = song.music || {};
+      const artistList = toArtistList(song.authors);
+      const localUrl = mediaCacheUrl(music.local || "");
+      const status = normalizeDownloadStatus(music.status || (localUrl ? "audio" : "metadata"));
+      const image = song.image || {};
+      const imageCandidatesList = [mediaCacheUrl(image.local || ""), String(image.remote || "")]
+        .concat(imageObjectCandidates(image)).filter(Boolean);
       return {
         index: index,
         position: Number(ref.position || index + 1),
-        key: String(song.key || song.songKey || trackKey || "cached:" + index),
-        songKey: String(song.songKey || song.key || trackKey || "cached:" + index),
-        uri: String(song.uri || ""),
-        spotifyHref: String(song.spotifyHref || ""),
-        title: String(song.title || "Untitled track"),
-        artists: artistList.length ? artistList.join(", ") : String(song.artists || ""),
+        key: String(song.uri || trackKey || "cached:" + index),
+        songKey: String(song.uri || trackKey || "cached:" + index),
+        uri: String(song.uri || trackKey),
+        spotifyHref: String(song.spotifyHref || spotifyTrackUrlFromUri(song.uri || trackKey)),
+        title: String(song.name || "Untitled track"),
+        artists: artistList.join(", "),
         artistList: artistList,
         album: String(song.album || ""),
-        duration: String(song.duration || ""),
-        durationMs: song.durationMs || null,
+        duration: String(song.lengthText || ""),
+        durationMs: song.lengthMs || null,
         explicit: Boolean(song.explicit),
-        dateAdded: String(ref.dateAdded || ref.dateAddedText || ""),
-        dateAddedText: String(ref.dateAddedText || ref.dateAdded || ""),
+        dateAdded: String(ref.dateAdded || ""),
+        dateAddedText: String(ref.dateAdded || ""),
         dateAddedTimestamp: Number(ref.dateAddedTimestamp || 0) || null,
-        imageUrl: String(song.imageUrl || ""),
-        imageCandidates: toArray(song.imageCandidates),
+        imageUrl: imageCandidatesList[0] || "",
+        imageCandidates: imageCandidatesList,
         metadataAvailable: true,
         localDownloadAvailable: status === "audio" && Boolean(localUrl),
-        globallyDownloaded: status !== "missing" && Boolean(cache.downloads && cache.downloads[trackKey]),
+        globallyDownloaded: status !== "missing" && Boolean(cache.songs && cache.songs[trackKey]),
         downloadState: status === "audio" ? "downloaded" : status,
         localDownloadUrl: localUrl,
-        localDownloadFile: localFile,
-        localFilePath: localFilePath,
-        unavailableReason: localUrl ? "" : String(download.unavailableReason || "metadata cached; local audio pending")
+        unavailableReason: localUrl ? "" : String(music.error || "metadata cached; local audio pending")
       };
     }).map(function reindex(track, index) {
       return Object.assign({}, track, { index: index });
     });
     return {
       playlist: {
-        key: String(playlist.key || playlistKey || ""),
-        uri: String(playlist.uri || ""),
-        href: String(playlist.href || ""),
+        key: String(playlist.uri || playlistKey || ""),
+        uri: String(playlist.uri || playlistKey || ""),
+        href: String(playlist.href || spotifyPlaylistUrlFromUri(playlist.uri || playlistKey)),
         name: String(playlist.name || fixture.playlistName || "Cached playlist"),
-        ownerName: String(playlist.ownerName || ""),
-        imageUrl: String(playlist.imageUrl || ""),
-        imageCandidates: toArray(playlist.imageCandidates),
+        ownerName: String(playlist.owner || ""),
+        imageUrl: mediaCacheUrl(playlist.image && playlist.image.local || "") || String(playlist.image && playlist.image.remote || ""),
+        imageCandidates: [mediaCacheUrl(playlist.image && playlist.image.local || ""), String(playlist.image && playlist.image.remote || "")]
+          .concat(imageObjectCandidates(playlist.image || {})).filter(Boolean),
         trackCountText: String(playlist.trackCountText || ""),
         durationText: String(playlist.durationText || ""),
         subtitleText: String(playlist.subtitleText || ""),
@@ -1512,11 +1214,7 @@
         unavailableTrackCount: tracks.filter(function unavailable(track) { return !track.localDownloadAvailable; }).length
       },
       tracks: tracks,
-      library: {
-        schemaVersion: 1,
-        defaultPlaylistKey: playlistKey,
-        source: "studify-download-cache"
-      }
+      library: cache
     };
   }
 
@@ -1530,8 +1228,8 @@
   }
 
   function getOfflineState(selection) {
-    const libraryState = materializeCachedState(selection) || materializeLibraryState(selection);
-    const tracks = libraryState ? libraryState.tracks : normalizeLegacyTracks();
+    const libraryState = materializeCachedState(selection);
+    const tracks = libraryState ? libraryState.tracks : [];
     const playlist = libraryState ? libraryState.playlist : {
       name: tracks[0] && fixture.playlistName ? String(fixture.playlistName) : String(fixture.name || "Studify offline playlist"),
       source: "studify-fixture",
@@ -1548,7 +1246,6 @@
   }
 
   function getPlaylistState(selection) {
-    const library = getLibrary();
     const key = resolvePlaylistKey(selection || {});
     const cachedState = key ? materializeCachedState({ key: key }) : null;
     if (cachedState) {
@@ -1557,7 +1254,7 @@
       cachedState.selection = selection || null;
       return Promise.resolve(cachedState);
     }
-    if ((!library || !key)) {
+    if (!key) {
       return Promise.resolve({
         mode: global.__studifyModeStore ? global.__studifyModeStore.get() : "online",
         seeded: false,
@@ -1573,14 +1270,10 @@
           unavailableTrackCount: 0
         },
         tracks: [],
-        library: library ? { schemaVersion: library.schemaVersion, defaultPlaylistKey: library.indexes && library.indexes.defaultPlaylistKey || "" } : null
+        library: null
       });
     }
-    return getOfflineState({ key: key }).then(function withSeededFlag(state) {
-      state.seeded = true;
-      state.selection = selection || null;
-      return state;
-    });
+    return Promise.resolve(cachedState);
   }
 
   function setMode(mode) {
