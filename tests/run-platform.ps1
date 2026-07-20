@@ -1,5 +1,5 @@
 param(
-    [string]$Flow = 'playlist-icon-smoke',
+    [string]$Flow = 'studify-smoke-online-ready',
     [string]$Profile = 'default',
     [int]$RemoteDebugPort = 9223,
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
@@ -14,7 +14,8 @@ param(
     [switch]$DisableOfflinePlaylists,
     [ValidateSet('', 'online', 'offline')]
     [string]$StudifyInitialMode = '',
-    [string]$ArtifactsDir
+    [string]$ArtifactsDir,
+    [string]$SuiteContext = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,26 @@ $testsRoot = Join-Path $repoRoot 'tests'
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss'
 $artifactsDir = if ($ArtifactsDir) { $ArtifactsDir } else { Join-Path $testsRoot "platform\\artifacts\\$runId" }
 New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
+
+$flowPath = Join-Path $testsRoot "platform\\flows\\$Flow.json"
+$profilePath = Join-Path $repoRoot "labs\\spotx-lab\\profiles\\$Profile.json"
+$selectorMapPath = Join-Path $testsRoot 'platform\\maps\\spotify-selectors.json'
+$resolvedFlowPath = Join-Path $artifactsDir 'resolved-flow.json'
+$aliasResolverPath = Join-Path $testsRoot 'platform\\runner\\Resolve-FlowAliases.ps1'
+
+if (-not (Test-Path -LiteralPath $selectorMapPath -PathType Leaf)) {
+    throw "Selector map not found: $selectorMapPath"
+}
+if (-not (Test-Path -LiteralPath $aliasResolverPath -PathType Leaf)) {
+    throw "Flow alias resolver not found: $aliasResolverPath"
+}
+
+. $aliasResolverPath
+$aliasResolution = Resolve-StudifyFlowAliases -FlowPath $flowPath -ProfilePath $profilePath -OutputPath $resolvedFlowPath
+$aliasResolution.aliases | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $artifactsDir 'resolved-aliases.json') -Encoding UTF8
+
+$workspaceSpotifyPath = Join-Path $repoRoot "labs\\spotx-lab\\workspace\\$Profile\\spotify"
+$workspaceExistedBeforeLaunch = Test-Path -LiteralPath $workspaceSpotifyPath -PathType Container
 
 function Test-StudifyMediaServer {
     try {
@@ -90,15 +111,6 @@ if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
 }
 
 $sessionFile = Join-Path $artifactsDir 'session.json'
-$flowPath = Join-Path $testsRoot "platform\\flows\\$Flow.json"
-$selectorMapPath = Join-Path $testsRoot 'platform\\maps\\spotify-selectors.json'
-
-if (-not (Test-Path -LiteralPath $flowPath -PathType Leaf)) {
-    throw "Flow file not found: $flowPath"
-}
-if (-not (Test-Path -LiteralPath $selectorMapPath -PathType Leaf)) {
-    throw "Selector map not found: $selectorMapPath"
-}
 
 Write-Host "Starting SpotX lab session..."
 $effectiveNoClientOffline = $NoClientOffline
@@ -126,9 +138,53 @@ $session = Get-Content -LiteralPath $sessionFile -Raw -Encoding UTF8 | ConvertFr
 Write-Host "Session started. SpotifyPid=$($session.spotifyProcessId) RemoteDebugPort=$($session.remoteDebugPort) RemoteDebugReady=$($session.remoteDebugReady)"
 
 try {
+    $gitCommit = [string](& git -C $repoRoot rev-parse HEAD 2>$null | Select-Object -First 1)
+    $gitDirty = @(& git -C $repoRoot status --porcelain --untracked-files=normal 2>$null).Count -gt 0
+    $spotXBaseCommit = if ($env:SPOTX_UPSTREAM_REF) {
+        [string]$env:SPOTX_UPSTREAM_REF
+    }
+    else {
+        '3284673df69e276c5c0ee90bb1cc9185cecb9ad4'
+    }
+    $spotifyExe = Get-ChildItem -LiteralPath $session.workspaceSpotify -Filter 'Spotify.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $spotifyVersion = if ($spotifyExe) { [string]$spotifyExe.VersionInfo.FileVersion } else { '' }
+    $runMetadata = [ordered]@{
+        schemaVersion = 1
+        flowId = $Flow
+        suiteContext = $SuiteContext
+        profile = $Profile
+        remoteDebugPort = $RemoteDebugPort
+        launchedAt = (Get-Date).ToString('o')
+        mode = if ($Online) { 'online' } elseif ($OfflineMode) { 'offline' } else { 'default' }
+        online = [bool]$Online
+        offlineMode = [bool]$OfflineMode
+        noClientOffline = [bool]$effectiveNoClientOffline
+        networkBlock = [bool]$NetworkBlock
+        studifyHelper = [bool]$StudifyHelper
+        studifyInitialMode = [string]$StudifyInitialMode
+        spotifySourcePath = $SpotifySourcePath
+        spotifyVersion = $spotifyVersion
+        git = [ordered]@{
+            commit = $gitCommit.Trim()
+            dirty = [bool]$gitDirty
+        }
+        spotX = [ordered]@{
+            baseCommit = $spotXBaseCommit.Trim()
+            remote = 'SpotX-Official/SpotX'
+        }
+        workspace = [ordered]@{
+            profilePath = [string]$session.workspaceProfile
+            state = if ($workspaceExistedBeforeLaunch) { 'reused' } else { 'rebuilt' }
+            existedBeforeLaunch = [bool]$workspaceExistedBeforeLaunch
+        }
+        resolvedAliases = $aliasResolution.aliases
+        session = $session
+    }
+    $runMetadata | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $artifactsDir 'run-metadata.json') -Encoding UTF8
+
     Write-Host "Running flow: $Flow"
     & (Join-Path $testsRoot 'platform\\runner\\Execute-Flow.ps1') `
-        -FlowPath $flowPath `
+        -FlowPath $resolvedFlowPath `
         -SelectorMapPath $selectorMapPath `
         -RemoteDebugPort $RemoteDebugPort `
         -ArtifactsDir $artifactsDir

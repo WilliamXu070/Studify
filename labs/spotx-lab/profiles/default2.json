@@ -3,7 +3,21 @@
   "description": "Canary local lab profile",
   "runParameters": {
     "enableLocalAssets": true,
-    "patchesPath": "patches/patches.canary.json"
+    "patchesPath": "patches/patches.json"
+  },
+  "testAliases": {
+    "primaryCachedPlaylist": {
+      "uri": "spotify:playlist:0SyuhUlfpZqeSQHFreDBYX",
+      "name": "Test",
+      "cacheKey": "spotify:playlist:0SyuhUlfpZqeSQHFreDBYX",
+      "minPlayableRows": 1
+    },
+    "secondaryCachedPlaylist": {
+      "uri": "spotify:playlist:650W1JefkCez7aTnA0fhfy",
+      "name": "Peak Humanity",
+      "cacheKey": "spotify:playlist:650W1JefkCez7aTnA0fhfy",
+      "minPlayableRows": 1
+    }
   },
   "extraArgs": [
     "-podcasts_on",

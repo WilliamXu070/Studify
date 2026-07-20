@@ -1,0 +1,28 @@
+{
+  "id": "studify-smoke-offline-playlist-ready",
+  "description": "Open the canonical native Spotify playlist online, switch offline through the Studify UI, and verify unavailable native rows remain selectable without playback or a Spotify error toast.",
+  "metadata": {
+    "component": "StudifyOfflinePlaylist",
+    "runtimeMode": "online",
+    "testType": "smoke-offline"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "offline mode is active", "assert": "studifyModeOffline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "cached availability is mapped", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "minPlayableRows": 1, "minUnplayableRows": 1, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "playlist rows use native Spotify DOM", "assert": "studifyOfflinePlaylistRowsNativeSubjugated", "minRows": 2, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select an unavailable native row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='false']", "index": 0 },
+    { "name": "unavailable row selects without playback or toast", "assert": "studifyOfflineNativeRowSelectedWithoutPlayback", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "restore selection to the first cached row", "type": "capture", "expression": "(() => { const shell = window.__studifyOfflineShell; return { success: Boolean(shell && typeof shell.selectIndex === 'function' && shell.selectIndex(0)) }; })()" },
+    { "name": "restored selection remains stopped", "assert": "studifyOfflineNativeRowSelectedWithoutPlayback", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture native offline playlist", "type": "screenshot" }
+  ],
+  "expected": {
+    "outcome": "Native Spotify rows reflect cached availability; unavailable rows select without local audio or Spotify unavailable-content UI."
+  }
+}

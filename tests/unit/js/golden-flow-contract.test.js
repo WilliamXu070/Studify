@@ -8,9 +8,10 @@ function readJson(filePath) {
 }
 
 const root = process.cwd();
-const suite = readJson(path.join(root, 'tests', 'platform', 'suites', 'golden-flows.json'));
+const suite = readJson(path.join(root, 'tests', 'platform', 'suites', 'golden-production.json'));
 const flowRoot = path.join(root, 'tests', 'platform', 'flows');
 const registry = readJson(path.join(root, 'tests', 'platform', 'core', 'spotify-component-registry.json'));
+const productionFlowIds = new Set(suite.requiredFlowIds.map(String));
 const requiredRegistrySlots = {
   Home: ['root'],
   Library: ['root', 'playlistItem', 'playlistSectionTitle', 'playlistItemDownloadState', 'playlistItemKey'],
@@ -33,12 +34,15 @@ test('golden flows are high-level component contracts', () => {
 
     for (const step of flow.actions) {
       assert.ok(step.name, `${flowId} contains an unnamed step`);
-      assert.equal(Boolean(step.selector || step.selectorKey || step.selectors), false, `${flowId} should not hard-code selectors`);
+      assert.equal(Boolean(step.selectors), false, `${flowId} should not hard-code selector arrays`);
+      if (step.selector) {
+        assert.match(String(step.selector), /^\[data-studify-/, `${flowId} should only target Studify-owned hooks directly`);
+      }
     }
   }
 });
 
-test('semantic component registry includes required component slots for Studify/OFFLINE integration probes', () => {
+test('semantic component registry includes required native Spotify component slots', () => {
   for (const [componentName, requiredSlots] of Object.entries(requiredRegistrySlots)) {
     const component = registry.components?.[componentName];
     assert.ok(component, `registry missing component ${componentName}`);
@@ -50,27 +54,19 @@ test('semantic component registry includes required component slots for Studify/
       assert.ok(Array.isArray(slot.spotx), `${componentName}.${slotName} spotx selectors must be an array`);
       assert.ok(Array.isArray(slot.fallback), `${componentName}.${slotName} fallback selectors must be an array`);
       assert.ok(slot.spotify.length > 0, `${componentName}.${slotName} must include at least one spotify selector`);
-      assert.ok(slot.fallback.length > 0, `${componentName}.${slotName} must include at least one fallback selector`);
+      assert.deepEqual(slot.spotx, [], `${componentName}.${slotName} must not depend on SpotX-owned UI`);
+      assert.deepEqual(slot.fallback, [], `${componentName}.${slotName} must not accept fallback UI`);
     }
   }
 });
 
-test('offline registry slots include known probe-backed UI attributes', () => {
+test('offline registry slots use behavior attributes applied to native Spotify nodes', () => {
   const playlistSlot = registry.components?.Playlist || {};
   const trackRowSlot = registry.components?.TrackRow || {};
-  assert.ok((playlistSlot.headerTitle?.studify || []).includes('[data-studify-playlist-title=\'true\']'), 'Playlist.headerTitle should map to offline title probe hook');
-  assert.ok((playlistSlot.headerSummary?.studify || []).includes('[data-studify-playlist-summary=\'true\']'), 'Playlist.headerSummary should map to offline summary probe hook');
-  assert.ok((playlistSlot.headerCover?.studify || []).includes('.studify-playlist-cover img'), 'Playlist.headerCover should map to offline cover probe hook');
-  assert.ok((trackRowSlot.title?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-title'), 'TrackRow.title should map to offline title field');
-  assert.ok((trackRowSlot.artists?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-artists'), 'TrackRow.artists should map to offline artists field');
-  assert.ok((trackRowSlot.album?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-album'), 'TrackRow.album should map to offline album field');
-  assert.ok((trackRowSlot.dateAdded?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-date'), 'TrackRow.dateAdded should map to offline date field');
-  assert.ok((trackRowSlot.duration?.studify || []).includes('[data-studify-track-row=\'true\'] .studify-row-duration'), 'TrackRow.duration should map to offline duration field');
-  assert.ok((trackRowSlot.downloadIcon?.studify || []).includes('[data-studify-offline-download-icon=\'true\']'), 'TrackRow.downloadIcon should map to offline downloaded marker');
-
-  const librarySlot = registry.components?.Library || {};
-  assert.ok((librarySlot.playlistItemDownloadState?.studify || []).includes('[data-studify-offline-playlist=\'true\'][data-studify-playlist-key]'), 'Library.playlistItemDownloadState should map to offline playlist marker');
-  assert.ok((librarySlot.playlistItemKey?.studify || []).includes('[data-studify-playlist-key]'), 'Library.playlistItemKey should map to offline key marker');
+  assert.ok((playlistSlot.root?.studify || []).includes('[data-studify-native-playlist=\'true\']'), 'Playlist.root should identify the adapted native host');
+  assert.ok((trackRowSlot.root?.studify || []).includes('[data-studify-track-row]'), 'TrackRow.root should identify mapped native rows');
+  assert.ok((trackRowSlot.playButton?.studify || []).includes('[data-studify-track-row][data-studify-track-playable=\'true\']'), 'TrackRow.playButton should require a playable mapped native row');
+  assert.ok((trackRowSlot.downloadIcon?.studify || []).includes('[data-studify-download-marker]'), 'TrackRow.downloadIcon should use the native-row marker');
 });
 
 test('suite entries map to flow files', () => {
@@ -81,14 +77,17 @@ test('suite entries map to flow files', () => {
   }
 });
 
-test('authored platform flows do not hard-code UI selectors', () => {
-  const flowFiles = fs.readdirSync(flowRoot).filter((file) => file.endsWith('.json'));
+test('production platform flows do not hard-code native UI selectors', () => {
+  const flowFiles = fs.readdirSync(flowRoot)
+    .filter((file) => file.endsWith('.json'))
+    .filter((file) => productionFlowIds.has(file.replace(/\.json$/, '')));
   for (const file of flowFiles) {
     const flow = readJson(path.join(flowRoot, file));
     for (const step of flow.actions || []) {
-      assert.equal(Boolean(step.selector || step.selectorKey || step.selectors), false, `${file} should use semantic actions instead of selector fields`);
-      const serialized = JSON.stringify(step);
-      assert.equal(/data-testid|data-spotx-lab|data-studify-testid|aria-label|role=/.test(serialized), false, `${file} should not embed UI selectors in step content`);
+      assert.equal(Boolean(step.selectors), false, `${file} should use semantic actions instead of selector arrays`);
+      if (step.selector) {
+        assert.match(String(step.selector), /^\[data-studify-/, `${file} should only target Studify-owned hooks directly`);
+      }
     }
   }
 });
@@ -108,6 +107,8 @@ test('semantic component registry prefers base Spotify component selectors', () 
       assert.ok(Array.isArray(slot.studify), `${componentName}.${slotName} must declare studify selector tier`);
       assert.ok(Array.isArray(slot.spotx), `${componentName}.${slotName} must declare spotx selector tier`);
       assert.ok(Array.isArray(slot.fallback), `${componentName}.${slotName} must declare fallback selector tier`);
+      assert.equal(slot.spotx.length, 0, `${componentName}.${slotName} must not use SpotX UI selectors`);
+      assert.equal(slot.fallback.length, 0, `${componentName}.${slotName} must not use fallback selectors`);
 
       const firstCustomTierHasValues = slot.studify.length > 0 || slot.spotx.length > 0;
       if (firstCustomTierHasValues) {

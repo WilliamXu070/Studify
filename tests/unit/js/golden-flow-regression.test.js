@@ -26,7 +26,7 @@ function assertNamedSteps(flowId, actions) {
 }
 
 const root = process.cwd();
-const suitePath = path.join(root, 'tests', 'platform', 'suites', 'golden-flows.json');
+const suitePath = path.join(root, 'tests', 'platform', 'suites', 'golden-production.json');
 const runPlatform = path.join(root, 'tests', 'run-platform.ps1');
 const suite = readJsonFile(suitePath);
 const requiredFlowIds = new Set((suite.requiredFlowIds || []).map((flowId) => String(flowId)));
@@ -87,6 +87,9 @@ test('Golden required flow coverage', () => {
 
       if (flow.online === true) {
         args.push('-Online');
+        if (flow.studifyHelper !== false) {
+          args.push('-StudifyHelper', '-StudifyInitialMode', flow.studifyInitialMode || 'online');
+        }
       }
       else {
         args.push('-OfflineMode');

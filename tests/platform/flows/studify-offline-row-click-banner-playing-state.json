@@ -1,78 +1,28 @@
 {
   "id": "studify-offline-row-click-banner-playing-state",
-  "description": "Start online, switch offline, open Test, click an offline song, and verify the bottom banner contract, native play/pause state, right panel, selected row, and audio progress.",
+  "description": "Select a cached native row offline, start it through Studify, and verify the native player and now-playing surfaces share the active track.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
-    "testType": "offline-row-click-banner-playing-state",
-    "layoutBaseline": "spotify-ui-registry-online-rerun"
+    "testType": "offline-row-click-banner-playing-state"
   },
   "actions": [
-    {
-      "name": "home is loaded online",
-      "assert": "homeLoaded",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "toggle starts visibly online",
-      "assert": "studifyToggleGreenOnline",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "capture",
-      "name": "hydrateSeededDownloadCache",
-      "expression": "(() => { const seed = window.__studifyEmbeddedFixture && window.__studifyEmbeddedFixture.studifyDownloadCacheSeed; if (!seed || seed.schemaVersion !== 2) { return { success: false, reason: 'missing-seed' }; } window.localStorage.setItem('studify.playlistDownloadCache.v1', JSON.stringify(seed)); return { success: true, playlistCount: Object.keys(seed.playlists || {}).length, songCount: Object.keys(seed.songs || {}).length, audioCount: Object.values(seed.downloads || {}).filter((download) => download && download.status === 'audio').length }; })()"
-    },
-    {
-      "name": "toggle to offline",
-      "action": "toggleStudifyMode"
-    },
-    {
-      "name": "offline mode is active",
-      "assert": "studifyModeOffline",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "open Test offline",
-      "action": "openPlaylist",
-      "playlist": "Test",
-      "forceClick": true
-    },
-    {
-      "name": "Test has playable rows",
-      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 3,
-      "minUnplayableRows": 0,
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "real click first playable offline row",
-      "type": "realClick",
-      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
-      "index": 0
-    },
-    {
-      "name": "banner is correct playing state",
-      "assert": "studifyOfflineRowClickBannerPlayingState",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "offline row starts active local audio",
-      "assert": "studifyOfflineRowClickStartsOfflineAudio",
-      "timeoutMs": 1200,
-      "intervalMs": 100
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-row-click-banner-playing-state"
-    }
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "offline mode is active", "assert": "studifyModeOffline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "cached playable rows are mapped", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "playlist rows use native Spotify DOM", "assert": "studifyOfflinePlaylistRowsNativeSubjugated", "minRows": 1, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select first playable native row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
+    { "name": "banner is in the playing state", "assert": "studifyOfflineRowClickBannerPlayingState", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "local audio is active", "assert": "studifyOfflineRowClickStartsOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture offline playing state", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "The clicked offline song owns the selected row, bottom banner, right panel, native pause state, and advancing Studify audio progress without custom next/previous controls in the banner."
+    "outcome": "The selected cached track owns the native row, bottom player, now-playing metadata, and active local audio."
   }
 }

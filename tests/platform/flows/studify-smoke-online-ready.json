@@ -1,0 +1,22 @@
+{
+  "id": "studify-smoke-online-ready",
+  "description": "Verify the real Spotify shell online, open the canonical playlist natively, then enter Studify offline mode through the visible toggle.",
+  "metadata": {
+    "component": "StudifyOnlineReadiness",
+    "runtimeMode": "online",
+    "testType": "smoke-online"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "capture real online Spotify UI", "type": "screenshot" },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "offline mode is active", "assert": "studifyModeOffline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "The real Spotify shell and playlist mount online before the Studify UI activates the offline signal."
+  }
+}

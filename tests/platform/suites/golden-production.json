@@ -1,0 +1,21 @@
+{
+  "id": "golden-production",
+  "name": "Studify production playback regression suite",
+  "version": "4.0.0",
+  "requiredFlowIds": [
+    "studify-smoke-online-ready",
+    "studify-smoke-offline-playlist-ready",
+    "studify-offline-row-click-banner-playing-state",
+    "studify-offline-native-click-play-pause",
+    "studify-offline-playback-next-previous-ui",
+    "studify-online-return-native-bottom-player-release"
+  ],
+  "flows": [
+    { "id": "studify-smoke-online-ready", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-smoke-offline-playlist-ready", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-offline-row-click-banner-playing-state", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-offline-native-click-play-pause", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-offline-playback-next-previous-ui", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-online-return-native-bottom-player-release", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}

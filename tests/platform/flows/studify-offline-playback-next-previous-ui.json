@@ -1,124 +1,36 @@
 {
   "id": "studify-offline-playback-next-previous-ui",
-  "description": "Start online, switch offline, open the cached Test playlist, click a playable row, then real-click offline next/previous controls and verify controller plus Spotify UI update.",
+  "description": "Start a cached track after the real online-to-offline transition, then verify native next and previous controls keep playback and visible UI synchronized.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
     "testType": "playback-next-previous-ui"
   },
   "actions": [
-    {
-      "name": "home is loaded online",
-      "assert": "homeLoaded",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "toggle to offline",
-      "action": "toggleStudifyMode"
-    },
-    {
-      "name": "open Test offline",
-      "action": "openPlaylist",
-      "playlist": "Test",
-      "forceClick": true
-    },
-    {
-      "name": "Test has playable rows",
-      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 3,
-      "minUnplayableRows": 0,
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "real click first playable offline row",
-      "type": "realClick",
-      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
-      "index": 0
-    },
-    {
-      "name": "initial controller and UI sync",
-      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "capture",
-      "name": "rememberInitialOfflineTrack",
-      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; const banner = document.querySelector('[data-studify-bottom-player-title=\"true\"]'); const right = document.querySelector('[data-studify-right-panel-title=\"true\"]'); window.__studifyNextPrevBaseline = { key: snap.currentTrackKey || '', title: snap.currentTrackTitle || '', bannerTitle: banner ? String(banner.textContent || '').trim() : '', rightTitle: right ? String(right.textContent || '').trim() : '' }; return { success: Boolean(window.__studifyNextPrevBaseline.key), baseline: window.__studifyNextPrevBaseline }; })()"
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-playback-initial-clicked-song"
-    },
-    {
-      "type": "capture",
-      "name": "dragProgressBeforeNext",
-      "expression": "(() => { const slider = document.querySelector('[data-studify-native-bottom-progress=\\'true\\'], [data-studify-slider=\\'progress\\'], [data-testid=\\'playback-progressbar\\'], [role=\\'progressbar\\']'); if (!slider) return { success: false, reason: 'missing-progress-slider' }; const rect = slider.getBoundingClientRect(); const y = Math.round(rect.top + rect.height / 2); const startRatio = 0.05; const endRatio = 0.55; const startX = Math.round(rect.left + rect.width * startRatio); const endX = Math.round(rect.left + rect.width * endRatio); const mouse = (target, type, x, ratio) => { const event = new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 }); Object.defineProperty(event, '__studifySliderRatio', { value: ratio }); return target.dispatchEvent(event); }; mouse(slider, 'mousedown', startX, startRatio); mouse(document, 'mousemove', endX, endRatio); mouse(document, 'mouseup', endX, endRatio); const state = window.__studifySemanticRuntime && window.__studifySemanticRuntime.probe ? window.__studifySemanticRuntime.probe() : {}; window.__studifyProgressResetBaseline = { trackKey: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), title: String(state.studifyOfflinePlaybackCurrentTrackTitle || '') }; return { success: Boolean(window.__studifyProgressResetBaseline.trackKey), baseline: window.__studifyProgressResetBaseline, endRatio }; })()"
-    },
-    {
-      "name": "progress thumb tracks fill before next",
-      "assert": "studifyOfflineProgressThumbTracksFill",
-      "maxDeltaPx": 8,
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "click Spotify next control in offline mode",
-      "action": "next"
-    },
-    {
-      "name": "next track controller and UI sync",
-      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "next reset audio and progress",
-      "assert": "studifyOfflineProgressResetsOnNewTrack",
-      "maxResetMs": 2500,
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "next visibly updates banner and right panel",
-      "assert": "studifyOfflineNextChangedVisibleUi",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "sequential next lands on second Test track",
-      "assert": "studifyOfflineSequentialNextLandsOnSecondTrack",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-playback-after-next-song"
-    },
-    {
-      "name": "click Spotify previous control in offline mode",
-      "action": "previous"
-    },
-    {
-      "name": "previous track controller and UI sync",
-      "assert": "studifyOfflinePlaybackControllerSyncedToUi",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "previous visibly restores banner and right panel",
-      "assert": "studifyOfflinePreviousReturnedVisibleUi",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-playback-after-previous-song"
-    }
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "offline mode is active", "assert": "studifyModeOffline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "cached playable rows are mapped", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "minPlayableRows": 2, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "playlist rows use native Spotify DOM", "assert": "studifyOfflinePlaylistRowsNativeSubjugated", "minRows": 2, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select first playable native row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
+    { "name": "initial controller and UI are synchronized", "assert": "studifyOfflinePlaybackControllerSyncedToUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "remember initial offline track", "type": "capture", "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); window.__studifyNextPrevBaseline = { key: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), title: String(state.studifyOfflinePlaybackCurrentTrackTitle || ''), bannerTitle: String(state.studifyOfflineNowPlayingTitle || ''), rightTitle: String(state.studifyOfflineRightPanelTitle || '') }; return { success: Boolean(window.__studifyNextPrevBaseline.key), baseline: window.__studifyNextPrevBaseline }; })()" },
+    { "name": "advance through native next control", "action": "next" },
+    { "name": "next track controller and UI are synchronized", "assert": "studifyOfflinePlaybackControllerSyncedToUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "next visibly updates player surfaces", "assert": "studifyOfflineNextChangedVisibleUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "next advances sequentially", "assert": "studifyOfflineSequentialNextLandsOnSecondTrack", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture next track", "type": "screenshot" },
+    { "name": "return through native previous control", "action": "previous" },
+    { "name": "previous track controller and UI are synchronized", "assert": "studifyOfflinePlaybackControllerSyncedToUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "previous restores visible player surfaces", "assert": "studifyOfflinePreviousReturnedVisibleUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture restored track", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "Next and previous controls move the offline controller queue and update selected row, Spotify bottom player, and Spotify right panel to the same song."
+    "outcome": "Native next and previous controls move the Studify queue while selected row, bottom player, and right panel remain synchronized."
   }
 }

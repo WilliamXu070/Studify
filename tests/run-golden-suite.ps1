@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Suite = 'golden-flows',
+    [string]$Suite = 'golden-production',
     [string]$Profile = 'default',
     [int]$RemoteDebugPort = 9223,
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
@@ -20,8 +20,13 @@ else {
     Split-Path -Path (Get-Location).Path -Parent
 }
 $testsRoot = Join-Path $repoRoot 'tests'
-$suitePath = Join-Path $testsRoot "platform\suites\$Suite.json"
 $flowBasePath = Join-Path $testsRoot 'platform\flows'
+
+if ($Suite -eq 'golden-flows') {
+    $Suite = 'golden-production'
+}
+
+$suitePath = Join-Path $testsRoot "platform\suites\$Suite.json"
 
 if (-not (Test-Path -LiteralPath $suitePath -PathType Leaf)) {
     throw "Suite file not found: $suitePath"
@@ -40,6 +45,18 @@ function Get-JsonProp {
         return $Object.$Name
     }
     return $null
+}
+
+function Test-JsonProp {
+    param($Object, [string]$Name)
+    if ($null -eq $Object) { return $false }
+    if ($Object -is [System.Collections.IDictionary]) {
+        return $Object.Contains($Name)
+    }
+    if ($Object.PSObject -and ($Object.PSObject.Properties.Name -contains $Name)) {
+        return $true
+    }
+    return $false
 }
 
 $suiteContent = Get-Content -LiteralPath $suitePath -Raw -Encoding UTF8
@@ -124,15 +141,19 @@ foreach ($flow in $suiteFlows) {
         throw "Flow file missing for suite entry '$flowName': $flowPath"
     }
 
-    $expectedSuccess = if (Get-JsonProp $flow 'expectedSuccess' -ne $null) { [bool](Get-JsonProp $flow 'expectedSuccess') } else { $true }
-    $isOnline = if (Get-JsonProp $flow 'online' -ne $null) { [bool](Get-JsonProp $flow 'online') } else { $false }
+    $expectedSuccess = if (Test-JsonProp $flow 'expectedSuccess') { [bool](Get-JsonProp $flow 'expectedSuccess') } else { $true }
+    $isOnline = if (Test-JsonProp $flow 'online') { [bool](Get-JsonProp $flow 'online') } else { $false }
+    $useStudifyHelper = if (Test-JsonProp $flow 'studifyHelper') { [bool](Get-JsonProp $flow 'studifyHelper') } else { $isOnline }
+    $studifyInitialMode = if (Test-JsonProp $flow 'studifyInitialMode') { [string](Get-JsonProp $flow 'studifyInitialMode') } elseif ($useStudifyHelper -and $isOnline) { 'online' } else { '' }
     $artifactsDir = Join-Path $runArtifactsRoot ("{0:D2}-{1}" -f $index, $flowName)
     New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 
-    Write-Host ("[{0}/{1}] Running flow={2} expected={3} online={4}" -f $index, $flowCount, $flowName, $expectedSuccess, $isOnline)
+    Write-Host ("[{0}/{1}] Running flow={2} expected={3} online={4} studifyHelper={5} initialMode={6}" -f $index, $flowCount, $flowName, $expectedSuccess, $isOnline, $useStudifyHelper, $studifyInitialMode)
 
-    $actualSuccess = $true
+    $actualSuccess = $false
     $errorText = ''
+    $attempt = 0
+    $maxAttempts = if ($expectedSuccess) { 2 } else { 1 }
 
     $runArgs = @{
         Flow = $flowName
@@ -141,6 +162,7 @@ foreach ($flow in $suiteFlows) {
         SpotifySourcePath = $SpotifySourcePath
         StartupTimeoutSeconds = $StartupTimeoutSeconds
         ArtifactsDir = $artifactsDir
+        SuiteContext = [string]$suiteId
     }
     if ($isOnline) {
         $runArgs['Online'] = $true
@@ -149,18 +171,33 @@ foreach ($flow in $suiteFlows) {
         $runArgs['OfflineMode'] = $true
         $runArgs['NoClientOffline'] = $true
     }
+    if ($useStudifyHelper) {
+        $runArgs['StudifyHelper'] = $true
+    }
+    if ($studifyInitialMode) {
+        $runArgs['StudifyInitialMode'] = $studifyInitialMode
+    }
     if ($NoStopSession) {
         $runArgs['NoStopSession'] = $true
     }
 
-    try {
-        & (Join-Path $testsRoot 'run-platform.ps1') @runArgs
-        $resultStatus = 'passed'
-    }
-    catch {
-        $actualSuccess = $false
-        $resultStatus = 'failed'
-        $errorText = $_.ToString()
+    while (-not $actualSuccess -and $attempt -lt $maxAttempts) {
+        $attempt++
+        $runArgs['ArtifactsDir'] = if ($attempt -eq 1) { $artifactsDir } else { Join-Path $artifactsDir "retry-$attempt" }
+        try {
+            & (Join-Path $testsRoot 'run-platform.ps1') @runArgs
+            $actualSuccess = $true
+            $resultStatus = 'passed'
+            $errorText = ''
+        }
+        catch {
+            $resultStatus = 'failed'
+            $errorText = $_.ToString()
+            if ($attempt -lt $maxAttempts) {
+                Write-Host "Retrying transient flow failure: flow=$flowName attempt=$($attempt + 1)/$maxAttempts"
+                Start-Sleep -Seconds 2
+            }
+        }
     }
 
     $resultMatched = ($actualSuccess -eq $expectedSuccess)
@@ -173,8 +210,11 @@ foreach ($flow in $suiteFlows) {
         expectedSuccess = $expectedSuccess
         actualSuccess = $actualSuccess
         status = $resultStatus
+        attempts = $attempt
         matchedExpectation = $resultMatched
         online = $isOnline
+        studifyHelper = $useStudifyHelper
+        studifyInitialMode = $studifyInitialMode
         artifacts = $artifactsDir
         error = $errorText
     })

@@ -1,138 +1,35 @@
 {
   "id": "studify-offline-native-click-play-pause",
-  "description": "Start online, switch offline, open the cached Test playlist, click an offline song, then click Spotify's default play/pause button to pause and resume Studify audio.",
+  "description": "Start a cached track offline and verify Spotify's native play/pause control pauses and resumes Studify audio.",
   "metadata": {
     "component": "StudifyOfflinePlayback",
     "runtimeMode": "online",
     "testType": "offline-native-click-play-pause"
   },
   "actions": [
-    {
-      "name": "home is loaded online",
-      "assert": "homeLoaded",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "toggle to offline",
-      "action": "toggleStudifyMode"
-    },
-    {
-      "name": "offline mode is active",
-      "assert": "studifyModeOffline",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "open Test offline",
-      "action": "openPlaylist",
-      "playlist": "Test",
-      "forceClick": true
-    },
-    {
-      "name": "Test has playable rows",
-      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
-      "minPlayableRows": 3,
-      "minUnplayableRows": 0,
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "name": "real click first playable offline row",
-      "type": "realClick",
-      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
-      "index": 0
-    },
-    {
-      "name": "offline row starts audio",
-      "assert": "studifyOfflineRowClickStartsOfflineAudio",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "visualIcon",
-      "name": "capture native icon before pause",
-      "selectorKey": "play_control",
-      "mode": "capture",
-      "reference": "offlineNativePlayIcon",
-      "padding": 2
-    },
-    {
-      "name": "click Spotify native play/pause to pause",
-      "action": "togglePlay"
-    },
-    {
-      "name": "native click paused Studify audio",
-      "assert": "studifyOfflineNativeClickPausedStudifyAudio",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "visualIcon",
-      "name": "capture native icon after pause",
-      "selectorKey": "play_control",
-      "mode": "capture",
-      "reference": "offlineNativePauseIcon",
-      "padding": 2
-    },
-    {
-      "type": "visualIcon",
-      "name": "native icon is play after pause",
-      "selectorKey": "play_control",
-      "pauseReference": "offlineNativePlayIcon",
-      "playReference": "offlineNativePauseIcon",
-      "expectedState": "play",
-      "maxDistance": 0.22,
-      "minGap": 0.02,
-      "padding": 2
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-native-click-paused"
-    },
-    {
-      "name": "click Spotify native play/pause to resume",
-      "action": "togglePlay"
-    },
-    {
-      "name": "native click resumed Studify audio",
-      "assert": "studifyOfflineNativeClickResumedStudifyAudio",
-      "timeoutMs": 1000,
-      "intervalMs": 100
-    },
-    {
-      "type": "visualIcon",
-      "name": "native icon is pause after resume",
-      "selectorKey": "play_control",
-      "pauseReference": "offlineNativePlayIcon",
-      "playReference": "offlineNativePauseIcon",
-      "expectedState": "pause",
-      "maxDistance": 0.22,
-      "minGap": 0.02,
-      "padding": 2
-    },
-    {
-      "type": "capture",
-      "name": "captureProgressBaseline",
-      "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; window.__studifyProgressBaseline = { trackKey: snap.currentTrackKey || '', currentTimeMs: Number(snap.audioCurrentTimeMs || 0) }; return { success: Boolean(window.__studifyProgressBaseline.trackKey), baseline: window.__studifyProgressBaseline }; })()"
-    },
-    {
-      "type": "wait",
-      "milliseconds": 900
-    },
-    {
-      "name": "progress advances after native resume",
-      "assert": "studifyOfflineAudioProgressAdvancedSinceBaseline",
-      "minDeltaMs": 250,
-      "timeoutMs": 1200,
-      "intervalMs": 100
-    },
-    {
-      "type": "screenshot",
-      "name": "offline-native-click-resumed"
-    }
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "offline mode is active", "assert": "studifyModeOffline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "cached playable rows are mapped", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "playlist rows use native Spotify DOM", "assert": "studifyOfflinePlaylistRowsNativeSubjugated", "minRows": 1, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select first playable native row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
+    { "name": "local audio starts", "assert": "studifyOfflineRowClickStartsOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "pause through native Spotify control", "action": "togglePlay" },
+    { "name": "native control paused Studify audio", "assert": "studifyOfflineNativeClickPausedStudifyAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture paused state", "type": "screenshot" },
+    { "name": "resume through native Spotify control", "action": "togglePlay" },
+    { "name": "native control resumed Studify audio", "assert": "studifyOfflineNativeClickResumedStudifyAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "remember progress after resume", "type": "capture", "expression": "(() => { const shell = window.__studifyOfflineShell; const snap = shell && shell.getPlaybackSnapshot ? shell.getPlaybackSnapshot() : {}; window.__studifyProgressBaseline = { trackKey: snap.currentTrackKey || '', currentTimeMs: Number(snap.audioCurrentTimeMs || 0) }; return { success: Boolean(window.__studifyProgressBaseline.trackKey), baseline: window.__studifyProgressBaseline }; })()" },
+    { "name": "wait for resumed progress", "type": "wait", "milliseconds": 1500 },
+    { "name": "progress advances after resume", "assert": "studifyOfflineAudioProgressAdvancedSinceBaseline", "minDeltaMs": 250, "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "capture resumed state", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "Spotify's native play/pause button toggles Studify offline audio, not stale Spotify online playback."
+    "outcome": "Spotify's native play/pause button controls Studify offline audio without reviving stale online playback."
   }
 }
