@@ -14,5 +14,22 @@ studify-diag-token-recovery.py
 studify-watch-download-click.py
 studify-scrape-live-token.ps1
 studify-scrape-live-token-loop.ps1
-labs\spotx-lab\workspace
-labs\spotx-lab\workspace\default\localappdata
+
+# Generated Studify/SpotX lab state
+/labs/spotx-lab/workspace/
+/tests/platform/artifacts/
+/studify-reqlog/
+/tmp/
+/.pytest_cache/
+/.pytest-tmp/
+**/__pycache__/
+
+# Generated runtime logs and temporary exports
+/*.log
+/download-handle/*.log
+/download-handle/server.*.log
+/scripts/StudifyWindowsMediaBridge/*.exe
+/studify-install.*.txt
+/library.json
+/tmp_library*.json
+/nul
