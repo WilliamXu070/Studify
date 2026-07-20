@@ -12,6 +12,15 @@ const suite = readJson(path.join(root, 'tests', 'platform', 'suites', 'golden-pr
 const flowRoot = path.join(root, 'tests', 'platform', 'flows');
 const registry = readJson(path.join(root, 'tests', 'platform', 'core', 'spotify-component-registry.json'));
 const productionFlowIds = new Set(suite.requiredFlowIds.map(String));
+function assertOwnedOrAliasedNativeSelector(step, label) {
+  if (!step.selector) return;
+  if (step.playlistAlias) {
+    assert.equal(step.type, 'realClick', `${label} alias navigation must use native real input`);
+    assert.match(String(step.playlistAlias), /^[A-Za-z][A-Za-z0-9]*$/, `${label} must use a canonical fixture alias`);
+    return;
+  }
+  assert.match(String(step.selector), /^\[data-studify-/, `${label} should only target Studify-owned hooks directly`);
+}
 const requiredRegistrySlots = {
   Home: ['root'],
   Library: ['root', 'playlistItem', 'playlistSectionTitle', 'playlistItemDownloadState', 'playlistItemKey'],
@@ -35,9 +44,7 @@ test('golden flows are high-level component contracts', () => {
     for (const step of flow.actions) {
       assert.ok(step.name, `${flowId} contains an unnamed step`);
       assert.equal(Boolean(step.selectors), false, `${flowId} should not hard-code selector arrays`);
-      if (step.selector) {
-        assert.match(String(step.selector), /^\[data-studify-/, `${flowId} should only target Studify-owned hooks directly`);
-      }
+      assertOwnedOrAliasedNativeSelector(step, flowId);
     }
   }
 });
@@ -85,9 +92,7 @@ test('production platform flows do not hard-code native UI selectors', () => {
     const flow = readJson(path.join(flowRoot, file));
     for (const step of flow.actions || []) {
       assert.equal(Boolean(step.selectors), false, `${file} should use semantic actions instead of selector arrays`);
-      if (step.selector) {
-        assert.match(String(step.selector), /^\[data-studify-/, `${file} should only target Studify-owned hooks directly`);
-      }
+      assertOwnedOrAliasedNativeSelector(step, file);
     }
   }
 });

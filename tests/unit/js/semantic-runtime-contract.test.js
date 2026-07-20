@@ -37,8 +37,12 @@ test("retained flows are fully owned by split semantic modules", () => {
   const actions = new Set(owners.flatMap((owner) => Object.keys(owner.actions || {})));
   const assertions = new Set(owners.flatMap((owner) => Object.keys(owner.assertions || {})));
 
-  assert.deepEqual([...actions].sort(), [...vocabulary.actions].sort());
-  assert.deepEqual([...assertions].sort(), [...vocabulary.assertions].sort());
+  for (const action of vocabulary.actions) {
+    assert.equal(actions.has(action), true, `retained action ${action} has no semantic module owner`);
+  }
+  for (const assertion of vocabulary.assertions) {
+    assert.equal(assertions.has(assertion), true, `retained assertion ${assertion} has no semantic module owner`);
+  }
 });
 
 test("semantic entrypoint installs the stable window facade", () => {

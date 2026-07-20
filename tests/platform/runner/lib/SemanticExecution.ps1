@@ -292,4 +292,12 @@ Boolean(typeof document !== 'undefined' && document.body && document.readyState 
     if (-not $state -or -not $state.pass) {
         throw "Flow preflight timeout waiting for app readiness. Runtime mode: $runtimeMode. Condition: $condition"
     }
+
+    if ($runtimeMode -eq 'online') {
+        Start-Sleep -Milliseconds 1500
+        $state = Invoke-FlowCondition -Session $Session -Condition $condition -TimeoutMs 15000 -IntervalMs 300 -FlowState @{}
+        if (-not $state -or -not $state.pass) {
+            throw "Flow preflight lost app readiness during the stability window. Runtime mode: $runtimeMode."
+        }
+    }
 }

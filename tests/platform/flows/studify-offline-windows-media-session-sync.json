@@ -1,0 +1,38 @@
+{
+  "id": "studify-offline-windows-media-session-sync",
+  "description": "Start canonical cached playback through the real online-to-offline path and verify the Windows media session controls and metadata remain synchronized.",
+  "metadata": {
+    "component": "StudifyWindowsMediaSession",
+    "runtimeMode": "online",
+    "testType": "feature-system-media"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "cached playable rows are mapped", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "minPlayableRows": 2, "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select first playable cached row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
+    { "name": "local audio starts", "assert": "studifyOfflineRowClickStartsOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "remember initial media title", "type": "capture", "expression": "(() => String(window.__studifySemanticRuntime.probe().studifyOfflinePlaybackCurrentTrackTitle || ''))()" },
+    { "name": "remember initial media artist", "type": "capture", "expression": "(() => String(window.__studifySemanticRuntime.probe().studifyOfflinePlaybackCurrentTrackArtists || ''))()" },
+    { "name": "remember initial playback UI", "type": "capture", "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); window.__studifyNextPrevBaseline = { key: String(state.studifyOfflinePlaybackCurrentTrackKey || ''), title: String(state.studifyOfflinePlaybackCurrentTrackTitle || ''), bannerTitle: String(state.studifyOfflineNowPlayingTitle || ''), rightTitle: String(state.studifyOfflineRightPanelTitle || '') }; return { success: Boolean(window.__studifyNextPrevBaseline.key), baseline: window.__studifyNextPrevBaseline }; })()" },
+    { "name": "Windows media session shows initial track", "type": "windowsMediaSession", "action": "get", "expectedTitle": "{{remember initial media title}}", "expectedArtist": "{{remember initial media artist}}", "expectedPlaybackStatus": "Playing", "timeoutMs": 7000, "intervalMs": 500 },
+    { "name": "bridge pause command pauses Studify", "type": "windowsMediaSession", "action": "pause", "bridgeCommand": true, "timeoutMs": 5000, "intervalMs": 500 },
+    { "name": "Studify is paused after bridge pause", "assert": "studifyOfflineNativePlayPausePausesOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "bridge play command resumes Studify", "type": "windowsMediaSession", "action": "play", "bridgeCommand": true, "timeoutMs": 5000, "intervalMs": 500 },
+    { "name": "Studify is synchronized after bridge play", "assert": "studifyOfflinePlaybackControllerSyncedToUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "bridge next command advances Studify", "type": "windowsMediaSession", "action": "next", "bridgeCommand": true, "timeoutMs": 5000, "intervalMs": 500 },
+    { "name": "next updates visible playback UI", "assert": "studifyOfflineNextChangedVisibleUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "bridge previous command restores Studify", "type": "windowsMediaSession", "action": "previous", "bridgeCommand": true, "timeoutMs": 5000, "intervalMs": 500 },
+    { "name": "previous restores visible playback UI", "assert": "studifyOfflinePreviousReturnedVisibleUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "Windows media session restores initial track", "type": "windowsMediaSession", "action": "get", "expectedTitle": "{{remember initial media title}}", "expectedArtist": "{{remember initial media artist}}", "expectedPlaybackStatus": "Playing", "timeoutMs": 7000, "intervalMs": 500 },
+    { "name": "capture synchronized media session", "type": "screenshot" }
+  ],
+  "expected": {
+    "outcome": "Windows media metadata and play, pause, next, and previous commands remain synchronized with Studify offline playback."
+  }
+}

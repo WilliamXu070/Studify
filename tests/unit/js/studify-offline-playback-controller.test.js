@@ -137,6 +137,43 @@ test("Web Audio transport decodes bytes and reports real context progress", asyn
   transport.destroy();
 });
 
+test("Web Audio transport ignores a stale decode after the source changes", async () => {
+  const requests = [];
+  const context = {
+    currentTime: 0,
+    state: "running",
+    destination: {},
+    createGain() { return { gain: { value: 1 }, connect() {} }; },
+    createBufferSource() { return { connect() {}, start() {}, stop() {}, disconnect() {}, onended: null }; },
+    decodeAudioData(bytes) { return Promise.resolve({ duration: new Uint8Array(bytes)[0] }); },
+    close() {},
+    resume() { return Promise.resolve(); }
+  };
+  const transport = createTransport({
+    AudioContextCtor: function FakeAudioContext() { return context; },
+    fetch(url) {
+      return new Promise((resolve) => requests.push({ url, resolve }));
+    }
+  });
+
+  transport.src = mediaUrl("first.mp3");
+  const firstLoad = transport.load();
+  await Promise.resolve();
+  transport.src = mediaUrl("second.mp3");
+  const secondPlay = transport.play();
+  await Promise.resolve();
+
+  requests[1].resolve({ ok: true, arrayBuffer() { return Promise.resolve(Uint8Array.of(8).buffer); } });
+  await secondPlay;
+  requests[0].resolve({ ok: true, arrayBuffer() { return Promise.resolve(Uint8Array.of(3).buffer); } });
+  await firstLoad;
+
+  assert.equal(transport.currentSrc, mediaUrl("second.mp3"));
+  assert.equal(transport.duration, 8);
+  assert.equal(transport.error, null);
+  transport.destroy();
+});
+
 test("pause pauses transport and state", async () => {
   const { audio, controller } = controllerFixture();
 

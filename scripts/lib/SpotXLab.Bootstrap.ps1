@@ -12,7 +12,12 @@ $offlineFixturePath = Join-Path $workspaceProfile 'offline-fixtures.json'
 $offlineHelperFingerprintPath = Join-Path $workspaceProfile '.spotxlab.offline-helper.fingerprint'
 $studifyDownloadCacheRoot = Join-Path $workspaceProfile 'studify-download-cache'
 $studifyServiceLogDir = Join-Path $workspaceProfile '_services'
-$studifyLocalDownloadsPath = 'C:\Users\William\Desktop\Spotify'
+$studifyLocalDownloadsPath = if ($LocalMediaRoot) {
+    [System.IO.Path]::GetFullPath($LocalMediaRoot)
+}
+else {
+    Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
+}
 $studifyLocalMediaPort = 43879
 $downloadHandlePort = 8000
 $downloadHandleHost = '::1'

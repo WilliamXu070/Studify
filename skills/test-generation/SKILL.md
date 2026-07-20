@@ -192,16 +192,16 @@ Good strict flow pattern:
 {
   "id": "studify-multiple-playlist-download-cache-isolation",
   "actions": [
-    { "name": "home loaded online", "assert": "homeLoaded", "timeoutMs": 1000, "intervalMs": 100 },
-    { "name": "open playlist A online", "type": "realClick", "selector": "[role='row']", "text": "Peak Humanity" },
+    { "name": "online Spotify ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open playlist A online", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
     { "name": "download playlist A", "action": "triggerDownload" },
     { "name": "capture A completed", "assert": "studifyPlaylistScrollCaptureCompleted", "minRows": 1, "timeoutMs": 17000, "intervalMs": 250 },
-    { "name": "open playlist B online", "type": "realClick", "selector": "[role='row']", "text": "Kale wll def like" },
+    { "name": "open playlist B online", "action": "openPlaylist", "playlistAlias": "secondaryCachedPlaylist", "forceClick": true },
     { "name": "download playlist B", "action": "triggerDownload" },
-    { "name": "both playlists cached", "assert": "studifyDownloadCacheHasPlaylists", "playlists": ["Peak Humanity", "Kale wll def like"], "timeoutMs": 1000, "intervalMs": 100 },
+    { "name": "both playlists cached", "assert": "studifyDownloadCacheHasPlaylists", "playlistAliases": ["primaryCachedPlaylist", "secondaryCachedPlaylist"], "timeoutMs": 1000, "intervalMs": 100 },
     { "name": "toggle offline", "action": "toggleStudifyMode" },
-    { "name": "open playlist A offline", "action": "openPlaylist", "playlist": "Peak Humanity", "forceClick": true },
-    { "name": "playlist A matches cache", "assert": "studifyOfflineRenderedPlaylistMatchesDownloadCache", "playlist": "Peak Humanity", "timeoutMs": 1000, "intervalMs": 100 }
+    { "name": "offline signal active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "playlist A uses native rows", "assert": "studifyOfflinePlaylistRowsNativeSubjugated", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 }
   ]
 }
 ```
@@ -241,16 +241,16 @@ Good strict flow reference:
 {
   "id": "studify-overlap-download-visible-across-playlists",
   "actions": [
-    { "name": "home is loaded online", "assert": "homeLoaded", "timeoutMs": 1000, "intervalMs": 100 },
-    { "name": "open Peak Humanity online for membership capture", "type": "realClick", "selector": "[role='row']", "text": "Peak Humanity" },
-    { "name": "capture Peak Humanity membership only", "action": "capturePlaylistMembership", "playlist": "Peak Humanity" },
-    { "name": "Peak Humanity membership capture completed", "assert": "studifyPlaylistScrollCaptureCompleted", "minRows": 1, "timeoutMs": 17000, "intervalMs": 250 },
-    { "name": "open Kale playlist online", "type": "realClick", "selector": "[role='row']", "text": "Kale wll def like" },
-    { "name": "download Kale through UI", "action": "triggerDownload" },
-    { "name": "shared song exists globally", "assert": "studifyDownloadCacheHasSharedSongAcrossPlaylists", "playlists": ["Peak Humanity", "Kale wll def like"] },
+    { "name": "online Spotify ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open secondary playlist for membership capture", "action": "openPlaylist", "playlistAlias": "secondaryCachedPlaylist", "forceClick": true },
+    { "name": "capture secondary membership only", "action": "capturePlaylistMembership", "playlistAlias": "secondaryCachedPlaylist" },
+    { "name": "secondary membership capture completed", "assert": "studifyPlaylistScrollCaptureCompleted", "minRows": 1, "timeoutMs": 17000, "intervalMs": 250 },
+    { "name": "open primary playlist online", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "download primary through UI", "action": "triggerDownload" },
+    { "name": "shared song exists globally", "assert": "studifyDownloadCacheHasSharedSongAcrossPlaylists", "playlistAliases": ["primaryCachedPlaylist", "secondaryCachedPlaylist"] },
     { "name": "toggle to offline", "action": "toggleStudifyMode" },
-    { "name": "open Peak Humanity offline", "action": "openPlaylist", "playlist": "Peak Humanity", "forceClick": true },
-    { "name": "shared downloaded song visible in Peak", "assert": "studifyOfflinePlaylistHasDownloadedSharedSong", "playlist": "Peak Humanity" }
+    { "name": "offline signal active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "shared downloaded song visible in secondary", "assert": "studifyOfflinePlaylistHasDownloadedSharedSong", "playlistAlias": "secondaryCachedPlaylist" }
   ]
 }
 ```

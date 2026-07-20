@@ -1,52 +1,21 @@
-# tests
+# Studify tests
 
-This folder is the canonical location for automated and manual protection around the project.
+- `unit/`: JavaScript, Python, and PowerShell contracts.
+- `platform/flows/`: the 16 authored UI flows.
+- `platform/suites/`: smoke, production, feature, and diagnostic suite manifests.
+- `run-platform.ps1`: one online-first flow with profile alias preflight and run metadata.
+- `run-golden-suite.ps1`: a suite runner; defaults to `golden-production`.
 
-## Layout
-
-`tests/unit/js`
-- Core JavaScript unit tests and syntax sanity checks.
-
-`tests/unit/powershell`
-- PowerShell test shells for operational scripts and startup/runtime probes.
-
-`tests/golden`
-- Regression checks for critical user flows that must never break.
-- `requiredFlowIds` in `tests/platform/suites/golden-flows.json`
-  maps directly to golden coverage and is verified by integration tests.
-
-`tests/run.ps1`
-- One command to execute locally available test stacks.
-
-Run golden flow integration suite:
+Run static golden contracts:
 
 ```powershell
-node --test tests/unit/js/golden-flow-regression.test.js
+node --test tests/unit/js/golden-flow-contract.test.js tests/unit/js/golden-flow-regression.test.js
 ```
 
-## Current golden flows
-
-- Play a song
-- Pause/resume
-- Skip next
-- Queue remains stable
-- Open playlist without starting playback
-- Play a playlist from playlist play icon
-- Repeat one song behavior
-- Cached playlist songs render correctly
-- Download action does not affect playback
-
-## Branch/process contract
-
-This test tree is part of the AGENTS requirements:
-- Every bug fix => add/update test.
-- Every feature => add tests.
-- At least one regression test for affected golden flows.
-
-## Platform runner
-
-Run the first UI flow:
+Run a platform suite:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tests\run-platform.ps1 -Flow home-load-check -OfflineMode
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-golden-suite.ps1 -Suite smoke-online
 ```
+
+Platform flows launch with `-Online -StudifyHelper -StudifyInitialMode online`. Playlist steps use `primaryCachedPlaylist` or `secondaryCachedPlaylist`, resolved from the selected lab profile before Spotify starts.

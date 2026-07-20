@@ -1,0 +1,94 @@
+{
+  "id": "studify-offline-playing-return-online-status-diagnostic",
+  "description": "Start Studify offline playback, return online, and capture whether Studify stopped its offline audio/controller.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "online-entry-offline-playback-status"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Test offline",
+      "action": "openPlaylist",
+      "playlist": "Test",
+      "forceClick": true
+    },
+    {
+      "name": "Test has playable rows",
+      "assert": "studifyOfflinePlaylistAvailabilityStateVisible",
+      "minPlayableRows": 3,
+      "minUnplayableRows": 0,
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real click first playable offline row",
+      "type": "realClick",
+      "selector": "[data-studify-track-row][data-studify-track-playable='true']",
+      "index": 0
+    },
+    {
+      "name": "offline row starts audio",
+      "assert": "studifyOfflineRowClickStartsOfflineAudio",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture offline playback before online",
+      "type": "capture",
+      "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); return { mode: state.studifyMode, currentTrackKey: state.studifyOfflinePlaybackCurrentTrackKey, isPlaying: state.studifyOfflinePlaybackIsPlaying, audioSrc: state.studifyOfflinePlaybackAudioSrc, audioPaused: state.studifyOfflinePlaybackAudioPaused }; })()",
+      "outputFile": "offline-playback-before-online.json"
+    },
+    {
+      "name": "toggle back to online",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "online mode is active",
+      "assert": "studifyModeOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online entry stopped offline playback",
+      "assert": "studifyOnlineEntryStoppedOfflinePlayback",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture online entry playback status",
+      "type": "capture",
+      "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); return { mode: state.studifyMode, status: state.studifyOnlineEntryPlaybackStatus, wasPlaying: state.studifyOnlineEntryPlaybackWasPlaying, stopAttempted: state.studifyOnlineEntryPlaybackStopAttempted, controllerPaused: state.studifyOnlineEntryPlaybackControllerPaused, controllerDestroyed: state.studifyOnlineEntryPlaybackControllerDestroyed, audioPausedAfter: state.studifyOnlineEntryPlaybackAudioPausedAfter, currentTrackKey: state.studifyOnlineEntryPlaybackCurrentTrackKey, audioSrc: state.studifyOnlineEntryPlaybackAudioSrc, error: state.studifyOnlineEntryPlaybackError }; })()",
+      "outputFile": "online-entry-playback-status.json"
+    },
+    {
+      "type": "screenshot",
+      "name": "online-entry-playback-status"
+    }
+  ],
+  "expected": {
+    "outcome": "Returning online records the active Studify offline track and stops the Studify offline audio/controller before the offline shell is hidden."
+  }
+}

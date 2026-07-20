@@ -20,6 +20,27 @@ function Stop-LabSpotifyProcesses {
     }
 }
 
+function Stop-StudifyLabWorkspaceServices {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$WorkspacePath
+    )
+
+    if (-not (Test-Path -LiteralPath (Join-Path $WorkspacePath '_services') -PathType Container)) {
+        return
+    }
+
+    foreach ($port in @(43879, 8000)) {
+        $listeners = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
+        foreach ($listener in @($listeners)) {
+            if ($listener.OwningProcess -gt 0) {
+                Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    Start-Sleep -Milliseconds 500
+}
+
 function Set-SpotXLabPreference {
     param(
         [Parameter(Mandatory = $true)]
@@ -217,12 +238,13 @@ function Initialize-SpotXLabWorkspace {
     $fixturePath = Join-Path $instanceRoot 'offline-fixtures.json'
 
     if ($ForceRecreate -and (Test-Path -LiteralPath $instanceRoot -PathType Container)) {
-        $resolvedWorkspaceRoot = [System.IO.Path]::GetFullPath($WorkspaceRoot).TrimEnd('\\')
-        $resolvedInstanceRoot = [System.IO.Path]::GetFullPath($instanceRoot).TrimEnd('\\')
-        if (-not $resolvedInstanceRoot.StartsWith($resolvedWorkspaceRoot + '\\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $resolvedWorkspaceRoot = [System.IO.Path]::GetFullPath($WorkspaceRoot).TrimEnd('\')
+        $resolvedInstanceRoot = [System.IO.Path]::GetFullPath($instanceRoot).TrimEnd('\')
+        if (-not $resolvedInstanceRoot.StartsWith($resolvedWorkspaceRoot + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
             throw "Refusing to recreate workspace outside lab root: $resolvedInstanceRoot"
         }
         Stop-LabSpotifyProcesses -WorkspacePath $instanceSpotify
+        Stop-StudifyLabWorkspaceServices -WorkspacePath $resolvedInstanceRoot
         Remove-Item -LiteralPath $resolvedInstanceRoot -Recurse -Force
     }
 

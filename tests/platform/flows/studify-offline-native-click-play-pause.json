@@ -8,7 +8,7 @@
   },
   "actions": [
     { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
-    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
     { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },

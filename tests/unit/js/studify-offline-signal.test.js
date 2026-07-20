@@ -9,6 +9,7 @@ const source = fs.readFileSync(sourcePath, 'utf8');
 
 function loadOfflineSignal() {
   const events = [];
+  const listeners = [];
   function Event(type) {
     this.type = type;
   }
@@ -52,7 +53,9 @@ function loadOfflineSignal() {
     URL,
     Event,
     CustomEvent,
-    addEventListener() {},
+    addEventListener(type, listener) {
+      listeners.push({ type, listener });
+    },
     dispatchEvent(event) {
       events.push(event);
       return true;
@@ -69,7 +72,7 @@ function loadOfflineSignal() {
 
   vm.createContext(context);
   new vm.Script(source, { filename: sourcePath }).runInContext(context);
-  return { context, signal: context.__studifyOfflineSignal, attrs, events };
+  return { context, signal: context.__studifyOfflineSignal, attrs, events, listeners };
 }
 
 test('offline signal toggles navigator and Spotify runtime flags', () => {
@@ -80,6 +83,9 @@ test('offline signal toggles navigator and Spotify runtime flags', () => {
 
   app.signal.setMode('offline');
 
+  const onlineListener = () => {};
+  app.context.addEventListener('online', onlineListener);
+
   assert.equal(app.signal.getState().active, true);
   assert.equal(app.context.navigator.onLine, false);
   assert.equal(app.context.__spotifyOfflineMode, true);
@@ -88,6 +94,7 @@ test('offline signal toggles navigator and Spotify runtime flags', () => {
   assert.equal(app.attrs.get('data-studify-offline-signal'), 'true');
   assert.equal(app.events.some((event) => event.type === 'offline'), false);
   assert.equal(app.events.some((event) => event.type === 'studify:offlinechange' && event.detail.offline), true);
+  assert.equal(app.listeners.some((entry) => entry.type === 'online' && entry.listener === onlineListener), true);
 
   app.signal.setMode('online');
 
@@ -110,4 +117,7 @@ test('offline signal blocks Spotify remote network and allows local media', asyn
   );
 
   await assert.doesNotReject(() => app.context.fetch('http://127.0.0.1:43879/media/song.mp3'));
+
+  app.signal.setMode('online');
+  await assert.doesNotReject(() => app.context.fetch('https://api.spotify.com/v1/me'));
 });

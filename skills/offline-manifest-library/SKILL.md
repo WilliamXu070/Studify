@@ -62,7 +62,8 @@ unavailable
 ## Current builder
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\Build-SpotXLabOfflineFixtureFromSeed.ps1 -Profile default -PlaylistName "Kale wll def like" -NoForceOffline
+$profile = Get-Content .\labs\spotx-lab\profiles\default.json -Raw | ConvertFrom-Json
+powershell -ExecutionPolicy Bypass -File .\scripts\Build-SpotXLabOfflineFixtureFromSeed.ps1 -Profile default -PlaylistName $profile.testAliases.primaryCachedPlaylist.name -NoForceOffline
 ```
 
 ## Future direction

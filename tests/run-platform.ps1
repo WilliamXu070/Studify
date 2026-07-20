@@ -3,6 +3,7 @@ param(
     [string]$Profile = 'default',
     [int]$RemoteDebugPort = 9223,
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
+    [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
     [switch]$NoStopSession,
     [int]$StartupTimeoutSeconds = 90,
     [switch]$OfflineMode,
@@ -12,6 +13,7 @@ param(
     [switch]$StudifyHelper,
     [switch]$DisableOfflineHome,
     [switch]$DisableOfflinePlaylists,
+    [switch]$ForceRecreate,
     [ValidateSet('', 'online', 'offline')]
     [string]$StudifyInitialMode = '',
     [string]$ArtifactsDir,
@@ -88,7 +90,7 @@ function Stop-StaleStudifyMediaServer {
 $mediaServerProcess = $null
 if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
     Stop-StaleStudifyMediaServer
-    $mediaRoot = 'C:\Users\William\Desktop\Spotify'
+    $mediaRoot = if ($LocalMediaRoot) { [System.IO.Path]::GetFullPath($LocalMediaRoot) } else { Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify' }
     $mediaCacheRoot = Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\studify-download-cache"
     $mediaServerScript = Join-Path $repoRoot 'scripts\Start-StudifyLocalMediaServer.ps1'
     if ((Test-Path -LiteralPath $mediaRoot -PathType Container) -and (Test-Path -LiteralPath $mediaServerScript -PathType Leaf)) {
@@ -110,6 +112,40 @@ if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
     }
 }
 
+$windowsMediaBridgeProcess = $null
+$resolvedFlowSource = Get-Content -LiteralPath $resolvedFlowPath -Raw -Encoding UTF8
+if ($resolvedFlowSource -match '"type"\s*:\s*"windowsMediaSession"') {
+    $bridgeScript = Join-Path $repoRoot 'scripts\Start-StudifyWindowsMediaBridge.ps1'
+    if (-not (Test-Path -LiteralPath $bridgeScript -PathType Leaf)) {
+        throw "Windows media bridge launcher not found: $bridgeScript"
+    }
+    $bridgeListener = netstat -ano | Select-String -Pattern ':43880\s+.*LISTENING\s+(\d+)' | Select-Object -First 1
+    if (-not $bridgeListener) {
+        $bridgeStdout = Join-Path $artifactsDir 'windows-media-bridge.stdout.log'
+        $bridgeStderr = Join-Path $artifactsDir 'windows-media-bridge.stderr.log'
+        $windowsMediaBridgeProcess = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-File', $bridgeScript,
+            '-HostName', '127.0.0.1',
+            '-Port', '43880'
+        ) -WindowStyle Hidden -PassThru -RedirectStandardOutput $bridgeStdout -RedirectStandardError $bridgeStderr
+    }
+    $bridgeReady = $false
+    $bridgeDeadline = (Get-Date).AddSeconds(20)
+    do {
+        try {
+            $response = Invoke-WebRequest -Uri 'http://127.0.0.1:43880/health' -UseBasicParsing -TimeoutSec 1
+            $bridgeReady = $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+        }
+        catch {}
+        if (-not $bridgeReady) { Start-Sleep -Milliseconds 250 }
+    } while (-not $bridgeReady -and (Get-Date) -lt $bridgeDeadline)
+    if (-not $bridgeReady) {
+        throw "Windows media bridge did not become ready on port 43880."
+    }
+}
+
 $sessionFile = Join-Path $artifactsDir 'session.json'
 
 Write-Host "Starting SpotX lab session..."
@@ -121,6 +157,7 @@ if ($OfflineMode -and -not $Online -and -not $NetworkBlock) {
 & (Join-Path $testsRoot 'platform\\orchestrator\\Start-TestSession.ps1') `
     -Profile $Profile `
     -SpotifySourcePath $SpotifySourcePath `
+    -LocalMediaRoot $mediaRoot `
     -RemoteDebugPort $RemoteDebugPort `
         -StartupTimeoutSeconds $StartupTimeoutSeconds `
     -Online:$Online `
@@ -128,6 +165,7 @@ if ($OfflineMode -and -not $Online -and -not $NetworkBlock) {
     -StudifyHelper:$StudifyHelper `
     -DisableOfflineHome:$DisableOfflineHome `
     -DisableOfflinePlaylists:$DisableOfflinePlaylists `
+    -ForceRecreate:$ForceRecreate `
     -StudifyInitialMode $StudifyInitialMode `
     -Probe:(-not $Online) `
     -OfflineMode:$OfflineMode `
@@ -162,6 +200,7 @@ try {
         networkBlock = [bool]$NetworkBlock
         studifyHelper = [bool]$StudifyHelper
         studifyInitialMode = [string]$StudifyInitialMode
+        forceRecreate = [bool]$ForceRecreate
         spotifySourcePath = $SpotifySourcePath
         spotifyVersion = $spotifyVersion
         git = [ordered]@{
@@ -174,7 +213,7 @@ try {
         }
         workspace = [ordered]@{
             profilePath = [string]$session.workspaceProfile
-            state = if ($workspaceExistedBeforeLaunch) { 'reused' } else { 'rebuilt' }
+            state = if ($ForceRecreate -or -not $workspaceExistedBeforeLaunch) { 'rebuilt' } else { 'reused' }
             existedBeforeLaunch = [bool]$workspaceExistedBeforeLaunch
         }
         resolvedAliases = $aliasResolution.aliases
@@ -202,5 +241,8 @@ finally {
     }
     if ($mediaServerProcess -and -not $mediaServerProcess.HasExited) {
         Stop-Process -Id $mediaServerProcess.Id -Force -ErrorAction SilentlyContinue
+    }
+    if ($windowsMediaBridgeProcess -and -not $windowsMediaBridgeProcess.HasExited) {
+        Stop-Process -Id $windowsMediaBridgeProcess.Id -Force -ErrorAction SilentlyContinue
     }
 }

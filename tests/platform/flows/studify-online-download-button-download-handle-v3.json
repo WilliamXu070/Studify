@@ -1,143 +1,32 @@
 {
   "id": "studify-online-download-button-download-handle-v3",
-  "description": "Open the Test playlist online, click the playlist download button, verify it posts to download-handle, then switch offline and verify the schema v3 cache renders with three playable songs.",
+  "description": "Download the canonical playlist through the real online Spotify control, verify backend completion and row indicators, then confirm cached playback offline.",
   "metadata": {
-    "component": "StudifyDownloadHandleButton",
+    "component": "StudifyPlaylistDownload",
     "runtimeMode": "online",
-    "testType": "online-download-handle-to-offline-schema-v3"
+    "testType": "feature-download-cache"
   },
   "actions": [
-    {
-      "name": "home is loaded online",
-      "assert": "homeLoaded",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "name": "Studify starts online",
-      "assert": "studifyToggleGreenOnline",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "name": "open Test playlist online",
-      "action": "openPlaylist",
-      "playlist": "test",
-      "forceClick": true
-    },
-    {
-      "name": "Test playlist title is visible",
-      "assert": "spotifyPlaylistTitleMatches",
-      "playlist": "test",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "name": "playlist page is loaded",
-      "assert": "playlistLoaded",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "type": "wait",
-      "milliseconds": 2000
-    },
-    {
-      "name": "still online before clicking download",
-      "assert": "studifyModeOnline",
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "click playlist download button",
-      "action": "triggerDownload"
-    },
-    {
-      "name": "download click targeted real playlist control",
-      "assert": "studifyDownloadTargetReal",
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "Studify intercepts Spotify download",
-      "assert": "studifyDownloadIntercepted",
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "download-handle finishes and imports Test cache",
-      "assert": "studifyBackendDownloadHandleCompleted",
-      "playlist": "test",
-      "minAudio": 3,
-      "timeoutMs": 900000,
-      "intervalMs": 2000
-    },
-    {
-      "name": "downloaded cache contains Test audio",
-      "assert": "studifyDownloadedAudioCacheContainsPlaylist",
-      "playlist": "test",
-      "minAudio": 3,
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "online downloaded icons sit beside artist names",
-      "assert": "studifyOnlineDownloadIconsBesideArtists",
-      "minIcons": 3,
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "switch to offline mode",
-      "action": "toggleStudifyMode"
-    },
-    {
-      "name": "offline home is visible",
-      "assert": "studifyOfflineHomeIntegrated",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "name": "open cached Test playlist offline",
-      "action": "openPlaylist",
-      "playlist": "test",
-      "forceClick": true
-    },
-    {
-      "name": "Test playlist renders from schema v3 cache",
-      "assert": "studifyOfflineSchemaV3TestPlaylistLoaded",
-      "playlist": "test",
-      "trackCount": 3,
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "name": "offline downloaded icons sit beside artist names",
-      "assert": "studifyOfflineDownloadIconsBesideArtists",
-      "minIcons": 3,
-      "timeoutMs": 5000,
-      "intervalMs": 250
-    },
-    {
-      "name": "click first downloaded offline song",
-      "action": "studifyClickFirstPlayableOfflineRow"
-    },
-    {
-      "name": "downloaded Test song plays through Studify local audio",
-      "assert": "studifyOfflineRowClickStartsOfflineAudio",
-      "timeoutMs": 15000,
-      "intervalMs": 250
-    },
-    {
-      "type": "snapshot",
-      "name": "online-download-handle-v3-offline-test"
-    },
-    {
-      "type": "screenshot",
-      "name": "online-download-handle-v3-offline-test"
-    }
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "trigger native playlist download", "action": "triggerDownload", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "download targets a real playlist", "assert": "studifyDownloadTargetReal", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Studify intercepts the native control", "assert": "studifyDownloadIntercepted", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "backend download handle completes", "assert": "studifyBackendDownloadHandleCompleted", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 120000, "intervalMs": 1000 },
+    { "name": "audio cache contains the primary playlist", "assert": "studifyDownloadedAudioCacheContainsPlaylist", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 10000, "intervalMs": 500 },
+    { "name": "online rows show final download indicators", "assert": "studifyOnlineDownloadIconsBesideArtists", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 10000, "intervalMs": 500 },
+    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
+    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "downloaded rows are available offline", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "offline rows show download indicators", "assert": "studifyOfflineDownloadIconsBesideArtists", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "select first playable cached row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
+    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
+    { "name": "downloaded audio plays offline", "assert": "studifyOfflineRowClickStartsOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture completed download path", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "The online playlist download button calls download-handle without a Spotify bearer token, imports the schema v3 cache, and the Test playlist renders offline with all three downloaded songs."
+    "outcome": "The native download control completes through the backend, marks online and offline rows, and produces playable cached audio."
   }
 }

@@ -1,0 +1,9 @@
+{
+  "id": "smoke-online",
+  "name": "Studify online-first launch smoke",
+  "version": "2.0.0",
+  "requiredFlowIds": ["studify-smoke-online-ready"],
+  "flows": [
+    { "id": "studify-smoke-online-ready", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}

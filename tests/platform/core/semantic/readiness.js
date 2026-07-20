@@ -50,6 +50,14 @@
         "Studify drives the browser and Spotify offline signal"
       );
     },
+    studifyNativeOfflineSurfacesReady(payload, state) {
+      return result(
+        state.studifyMode === "offline" && state.studifyAdapterReady === true &&
+          Array.isArray(state.studifyAdapterFailures) && state.studifyAdapterFailures.length === 0 &&
+          state.studifyNativePlaylistRowsSubjugated === true && state.studifyNativeBottomPlayerSubjugatedCount > 0,
+        "every required native Spotify offline surface adapter is ready"
+      );
+    },
     studifyToggleGreenOnline(payload, state) {
       const color = modules.shared.normalize(state.studifyModeToggleBackgroundColor);
       return result(

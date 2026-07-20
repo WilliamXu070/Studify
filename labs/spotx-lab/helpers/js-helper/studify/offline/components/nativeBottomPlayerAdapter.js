@@ -76,6 +76,13 @@
     return Math.max(0, Math.min(max, ((Number(event.clientX) - rect.left) / rect.width) * max));
   }
 
+  function normalizedVolume(node, event) {
+    const inputMax = Number(node && node.max || node && node.getAttribute && node.getAttribute("max") || 0);
+    const ariaMax = Number(node && node.getAttribute && node.getAttribute("aria-valuemax") || 0);
+    const maximum = inputMax > 0 ? inputMax : (ariaMax > 0 ? ariaMax : 100);
+    return Math.max(0, Math.min(1, sliderValue(node, event, maximum) / maximum));
+  }
+
   function installEventBoundary() {
     if (state.wired || !global.document || !global.document.addEventListener) return;
     state.wired = true;
@@ -106,7 +113,7 @@
       const volume = event.target && event.target.closest && event.target.closest("[data-studify-native-bottom-volume]");
       if (volume) {
         stop(event);
-        if (typeof state.callbacks.onVolume === "function") state.callbacks.onVolume(sliderValue(volume, event, 100) / 100);
+        if (typeof state.callbacks.onVolume === "function") state.callbacks.onVolume(normalizedVolume(volume, event));
       }
     }, true);
     ["input", "change"].forEach(function installSlider(type) {
@@ -117,7 +124,7 @@
         if (!progress && !volume) return;
         stop(event);
         if (progress && typeof state.callbacks.onSeek === "function") state.callbacks.onSeek(sliderValue(progress, event, progress.getAttribute("aria-valuemax")));
-        if (volume && typeof state.callbacks.onVolume === "function") state.callbacks.onVolume(sliderValue(volume, event, 100) / 100);
+        if (volume && typeof state.callbacks.onVolume === "function") state.callbacks.onVolume(normalizedVolume(volume, event));
       }, true);
     });
     global.document.addEventListener("keydown", function routeSpace(event) {

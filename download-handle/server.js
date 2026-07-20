@@ -293,7 +293,7 @@ async function route(req, res) {
     return;
   }
   if (req.method === "GET" && parsedUrl.pathname === "/health") {
-    sendJson(res, 200, { ok: true, status: "ok", auth: auth.authStatus() });
+    sendJson(res, 200, { ok: true, status: "ok", service: "studify-download-handle", auth: auth.authStatus() });
     return;
   }
   if (req.method === "GET" && parsedUrl.pathname === "/auth/status") {

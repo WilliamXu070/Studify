@@ -1,0 +1,13 @@
+{
+  "id": "feature-download-cache",
+  "name": "Studify download and cache features",
+  "version": "1.0.0",
+  "requiredFlowIds": [
+    "studify-online-download-button-download-handle-v3",
+    "studify-multiple-playlist-download-cache-isolation"
+  ],
+  "flows": [
+    { "id": "studify-online-download-button-download-handle-v3", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-multiple-playlist-download-cache-isolation", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}

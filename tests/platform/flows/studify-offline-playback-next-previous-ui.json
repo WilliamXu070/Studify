@@ -8,7 +8,7 @@
   },
   "actions": [
     { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
-    { "name": "open primary playlist natively", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
     { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
@@ -28,6 +28,14 @@
     { "name": "return through native previous control", "action": "previous" },
     { "name": "previous track controller and UI are synchronized", "assert": "studifyOfflinePlaybackControllerSyncedToUi", "timeoutMs": 2000, "intervalMs": 100 },
     { "name": "previous restores visible player surfaces", "assert": "studifyOfflinePreviousReturnedVisibleUi", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "set native offline volume", "action": "studifySetOfflineVolume", "value": 0.35 },
+    { "name": "native volume updates local audio", "assert": "studifyOfflineVolume", "value": 0.35, "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "cycle native repeat to all", "action": "studifyCycleOfflineRepeat" },
+    { "name": "repeat all is active", "assert": "studifyOfflineRepeatMode", "mode": "all", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "cycle native repeat to one", "action": "studifyCycleOfflineRepeat" },
+    { "name": "repeat one is active", "assert": "studifyOfflineRepeatMode", "mode": "one", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "reset native repeat", "action": "studifyCycleOfflineRepeat" },
+    { "name": "repeat is reset", "assert": "studifyOfflineRepeatMode", "mode": "off", "timeoutMs": 2000, "intervalMs": 100 },
     { "name": "capture restored track", "type": "screenshot" }
   ],
   "expected": {

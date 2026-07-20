@@ -8,8 +8,7 @@
   }
 
   function preferReactPatch() {
-    const config = runtimeConfig();
-    return !(config.capabilities && config.capabilities.domModeToggle === true);
+    return false;
   }
 
   function ensureStyle() {
@@ -22,7 +21,7 @@
       "[data-studify-mode-toggle][data-studify-mode='offline']{background:#1f6feb;color:#fff;}",
       "[data-studify-mode-toggle]:hover{transform:scale(1.04);}",
       "[data-studify-mode-toggle] svg{width:20px;height:20px;display:block;fill:currentColor;}",
-      "[data-studify-mode-toggle][data-studify-fallback='true']{position:fixed;right:18px;bottom:92px;z-index:2147483600;box-shadow:0 8px 28px rgba(0,0,0,.35);}",
+      "[data-studify-mode-toggle][data-studify-dom-toggle='true']{position:fixed;top:14px;right:238px;z-index:2147483602;box-shadow:0 4px 14px rgba(0,0,0,.32);}",
       "[data-studify-status]{position:fixed;right:18px;bottom:142px;z-index:2147483600;max-width:280px;border-radius:12px;padding:10px 12px;background:rgba(0,0,0,.82);color:#fff;font:600 12px/1.35 sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.35);}"
     ].join("\n");
     document.head.appendChild(style);
@@ -113,12 +112,12 @@
   function ensureButton() {
     if (!document.body || !global.__studifyModeStore) return;
     ensureStyle();
-    let button = document.querySelector("[data-studify-mode-toggle][data-studify-fallback='true']");
+    let button = document.querySelector("[data-studify-mode-toggle][data-studify-dom-toggle='true']");
     if (!button) {
       button = document.createElement("button");
       button.type = "button";
       button.setAttribute("data-studify-mode-toggle", "true");
-      button.setAttribute("data-studify-fallback", "true");
+      button.setAttribute("data-studify-dom-toggle", "true");
       button.addEventListener("pointerdown", function onModePointerDown(event) {
         event.preventDefault();
         event.stopPropagation();

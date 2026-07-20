@@ -5,6 +5,7 @@
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
     [int]$StartupTimeoutSeconds = 90,
     [switch]$NoStopSession,
+    [switch]$ForceRecreate,
     [string]$ArtifactsDir = (Join-Path (Get-Location) 'tests/platform/artifacts'),
     [switch]$ContinueOnFailure
 )
@@ -90,9 +91,9 @@ if ($suiteDefinition -is [System.Collections.IDictionary]) {
 
 $suiteId = Get-JsonProp $suiteDefinition 'id'
 $suiteName = Get-JsonProp $suiteDefinition 'name'
-$suiteFlows = Get-JsonProp $suiteDefinition 'flows'
-$requiredFlowIds = Get-JsonProp $suiteDefinition 'requiredFlowIds'
-$flowCount = if ($suiteFlows) { $suiteFlows.Count } else { 0 }
+$suiteFlows = @(Get-JsonProp $suiteDefinition 'flows')
+$requiredFlowIds = @(Get-JsonProp $suiteDefinition 'requiredFlowIds')
+$flowCount = $suiteFlows.Count
 $requiredCount = if ($requiredFlowIds) { @($requiredFlowIds).Count } else { 0 }
 
 Write-Host "Suite loaded: id=$suiteId name=$suiteName flowCount=$flowCount"
@@ -179,6 +180,9 @@ foreach ($flow in $suiteFlows) {
     }
     if ($NoStopSession) {
         $runArgs['NoStopSession'] = $true
+    }
+    if ($ForceRecreate -and $index -eq 1) {
+        $runArgs['ForceRecreate'] = $true
     }
 
     while (-not $actualSuccess -and $attempt -lt $maxAttempts) {

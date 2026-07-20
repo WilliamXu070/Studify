@@ -1,6 +1,7 @@
 param(
     [string]$Profile = 'default',
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
+    [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
     [int]$RemoteDebugPort = 9223,
     [int]$StartupTimeoutSeconds = 90,
     [switch]$Online,
@@ -229,6 +230,10 @@ $launcherArgs = @(
     '-RemoteDebugPort',
     $RemoteDebugPort
 )
+if ($LocalMediaRoot) {
+    $launcherArgs += '-LocalMediaRoot'
+    $launcherArgs += $LocalMediaRoot
+}
 
 if ($Probe) { $launcherArgs += '-Probe' }
 if ($OfflineMode) { $launcherArgs += '-OfflineMode' }

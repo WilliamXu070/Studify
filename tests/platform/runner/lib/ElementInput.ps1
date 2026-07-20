@@ -411,11 +411,11 @@ function Resolve-RealClickTarget {
   if (!collect.length) {
     ['[role="row"]', '[role="listitem"]', '[role="button"]', '[role="link"]', 'a[href]', 'button', '[data-testid]'].forEach(add);
   }
-  collect.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
-  if (!collect.length) return { success: false, reason: 'No real-click target found', wanted, selectors };
-  const target = requestedIndex >= 0 ? collect[requestedIndex] : collect[0];
-  if (!target) return { success: false, reason: 'Real-click target index out of range', wanted, count: collect.length };
-  return { success: true, target, candidates: collect.slice(0, 10) };
+  const available = collect.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
+  if (!available.length) return { success: false, reason: 'No real-click target found', wanted, selectors };
+  const target = requestedIndex >= 0 ? available[requestedIndex] : available[0];
+  if (!target) return { success: false, reason: 'Real-click target index out of range', wanted, count: available.length };
+  return { success: true, target, candidates: available.slice(0, 10) };
 })()
 "@
 

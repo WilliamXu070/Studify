@@ -1,11 +1,15 @@
 param(
-    [string]$RootPath = 'C:\Users\William\Desktop\Spotify',
+    [string]$RootPath = $env:STUDIFY_LOCAL_MEDIA_ROOT,
     [int]$Port = 43879,
     [string]$CacheRootPath = '',
     [string]$RepoRootPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (-not $RootPath) {
+    $RootPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
+}
 
 function Write-HttpResponse {
     param(

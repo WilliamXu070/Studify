@@ -1,18 +1,9 @@
 (function installStudifyReactPatch(global) {
-  if (!global || global.__studifyReactPatch && global.__studifyReactPatch.version === "1.5.2") {
+  if (!global || global.__studifyReactPatch && global.__studifyReactPatch.version === "1.6.0") {
     return;
   }
 
   const state = {
-    requireFn: null,
-    React: null,
-    ReactDOM: null,
-    root: null,
-    host: null,
-    mounted: false,
-    mountScheduled: false,
-    observer: null,
-    soulseekObserver: null,
     soulseekBannerDismissed: false,
     soulseekAuth: {
       status: "unknown",
@@ -217,7 +208,7 @@
   }
 
   function ensureHost() {
-    const target = findHeaderHost();
+    const target = document.body ? { parent: document.body, before: null } : findHeaderHost();
     if (!target || !target.parent) return null;
 
     let host = document.querySelector("[data-studify-react-toggle-host='true']");
@@ -278,7 +269,6 @@
     state.soulseekAuth = next;
     global.__studifySoulseekAuth = Object.assign({}, next);
     ensureSoulseekBanner();
-    updateSoulseekProfileRows();
     renderSoulseekStatus();
     return next;
   }
@@ -311,13 +301,6 @@
       ".studify-soulseek-banner-action{padding:0 12px;background:#1ed760;color:#000;}",
       ".studify-soulseek-banner-close{width:28px;background:transparent;color:#b3b3b3;font-size:18px;line-height:1;}",
       ".studify-soulseek-banner-close:hover{background:rgba(255,255,255,.08);color:#fff;}",
-      ".studify-soulseek-profile-section{border-top:1px solid rgba(255,255,255,.1);border-bottom:1px solid rgba(255,255,255,.1);margin:4px 0;padding:4px 0;font-family:SpotifyMixUI,CircularSp,Arial,sans-serif;}",
-      ".studify-soulseek-profile-row{width:100%;min-height:48px;border:0;background:transparent;color:#fff;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;gap:14px;text-align:left;cursor:pointer;font:inherit;}",
-      ".studify-soulseek-profile-row:hover{background:rgba(255,255,255,.1);}",
-      ".studify-soulseek-profile-copy{min-width:0;display:flex;flex-direction:column;gap:2px;}",
-      ".studify-soulseek-profile-title{font-size:14px;font-weight:800;line-height:1.2;}",
-      ".studify-soulseek-profile-subtitle{font-size:12px;color:#b3b3b3;line-height:1.2;}",
-      ".studify-soulseek-profile-pill{font-size:11px;font-weight:800;border-radius:999px;padding:4px 8px;background:rgba(30,215,96,.14);color:#1ed760;white-space:nowrap;}",
       ".studify-soulseek-popover{position:fixed;right:24px;top:96px;z-index:2147483603;width:340px;max-width:calc(100vw - 32px);border-radius:8px;background:#282828;color:#fff;box-shadow:0 18px 48px rgba(0,0,0,.56);border:1px solid rgba(255,255,255,.08);font-family:SpotifyMixUI,CircularSp,Arial,sans-serif;}",
       ".studify-soulseek-popover[hidden]{display:none!important;}",
       ".studify-soulseek-popover-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 16px 10px;cursor:move;user-select:none;}",
@@ -567,101 +550,8 @@
     banner.hidden = !onlineModeActive() || soulseekConnected() || state.soulseekBannerDismissed;
   }
 
-  function updateSoulseekProfileRows() {
-    const connected = soulseekConnected();
-    Array.from(document.querySelectorAll("[data-studify-soulseek-profile-row='true']")).forEach(function updateRow(row) {
-      const title = row.querySelector(".studify-soulseek-profile-title");
-      const subtitle = row.querySelector(".studify-soulseek-profile-subtitle");
-      const pill = row.querySelector(".studify-soulseek-profile-pill");
-      if (title) title.textContent = connected ? "Soulseek connected" : "Soulseek sign in";
-      if (subtitle) subtitle.textContent = connected ? ("Ready for high-quality downloads as " + (state.soulseekAuth.username || "user")) : "Required for high-quality downloads";
-      if (pill) pill.textContent = connected ? "Connected" : "Not connected";
-    });
-  }
-
-  function visibleText(node) {
-    return String(node && (node.innerText || node.textContent) || "").replace(/\s+/g, " ").trim();
-  }
-
-  function findProfileMenu() {
-    const candidates = Array.from(document.querySelectorAll("[role='menu'],[data-testid*='menu' i],div"));
-    const matches = candidates.filter(function candidateLooksLikeProfileMenu(node) {
-      if (!isVisibleElement(node)) return false;
-      if (node.closest && node.closest("[data-studify-soulseek-popover='true'],[data-studify-soulseek-banner='true']")) return false;
-      const text = visibleText(node).toLowerCase();
-      return text.indexOf("account") >= 0 &&
-        text.indexOf("profile") >= 0 &&
-        text.indexOf("settings") >= 0 &&
-        text.indexOf("log out") >= 0;
-    });
-    matches.sort(function bySmallestArea(a, b) {
-      const ar = a.getBoundingClientRect();
-      const br = b.getBoundingClientRect();
-      return (ar.width * ar.height) - (br.width * br.height);
-    });
-    return matches[0] || null;
-  }
-
-  function findMenuInsertionTarget(menu) {
-    const nodes = Array.from(menu.querySelectorAll("button,a,[role='menuitem'],div"));
-    const usable = nodes.filter(function usableMenuNode(node) {
-      if (!isVisibleElement(node)) return false;
-      if (node.closest && node.closest("[data-studify-soulseek-profile-section='true']")) return false;
-      const text = visibleText(node).toLowerCase();
-      return text === "log out" || text === "your updates" || text.indexOf("your updates") === 0;
-    });
-    usable.sort(function byTop(a, b) {
-      return a.getBoundingClientRect().top - b.getBoundingClientRect().top;
-    });
-    return usable[0] || null;
-  }
-
-  function ensureSoulseekProfileMenuRow() {
-    ensureSoulseekBanner();
-    const menu = findProfileMenu();
-    if (!menu) return;
-    if (menu.querySelector("[data-studify-soulseek-profile-section='true']")) return;
-    const section = document.createElement("div");
-    section.className = "studify-soulseek-profile-section";
-    section.setAttribute("data-studify-soulseek-profile-section", "true");
-    section.innerHTML = [
-      '<button type="button" class="studify-soulseek-profile-row" data-studify-soulseek-profile-row="true">',
-        '<span class="studify-soulseek-profile-copy">',
-          '<span class="studify-soulseek-profile-title">Soulseek sign in</span>',
-          '<span class="studify-soulseek-profile-subtitle">Required for high-quality downloads</span>',
-        '</span>',
-        '<span class="studify-soulseek-profile-pill">Not connected</span>',
-      '</button>'
-    ].join("");
-    function onSoulseekProfileRow(event) {
-      const row = event.target && event.target.closest && event.target.closest("[data-studify-soulseek-profile-row='true']");
-      if (!row) return;
-      if (event.preventDefault) event.preventDefault();
-      if (event.stopPropagation) event.stopPropagation();
-      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-      openSoulseekPopover(row);
-    }
-    ["pointerdown", "mousedown", "click"].forEach(function bindSoulseekProfileRow(type) {
-      section.addEventListener(type, onSoulseekProfileRow, true);
-    });
-    const target = findMenuInsertionTarget(menu);
-    if (target && target.parentElement) {
-      target.parentElement.insertBefore(section, target);
-    } else {
-      menu.appendChild(section);
-    }
-    updateSoulseekProfileRows();
-  }
-
   function installSoulseekUi() {
     ensureSoulseekBanner();
-    ensureSoulseekProfileMenuRow();
-    if (state.soulseekObserver || !document.body || !global.MutationObserver) return;
-    state.soulseekObserver = new MutationObserver(function onSoulseekUiMutation() {
-      ensureSoulseekBanner();
-      ensureSoulseekProfileMenuRow();
-    });
-    state.soulseekObserver.observe(document.body, { childList: true, subtree: true });
   }
 
   function StudifyModeButton() {
@@ -781,9 +671,13 @@
   }
 
   function start() {
-    hookWebpackChunk();
-    scheduleMount();
-    observeSpotifyUi();
+    if (shouldRun()) {
+      hookWebpackChunk();
+      scheduleMount();
+      observeSpotifyUi();
+      global.setTimeout(scheduleMount, 500);
+      global.setTimeout(scheduleMount, 1500);
+    }
     installSoulseekUi();
     const store = modeStore();
     if (store && typeof store.subscribe === "function" && store.__studifySoulseekUiSubscribed !== true) {
@@ -792,8 +686,6 @@
         ensureSoulseekBanner();
       });
     }
-    global.setTimeout(scheduleMount, 500);
-    global.setTimeout(scheduleMount, 1500);
     global.setTimeout(installSoulseekUi, 500);
     global.setTimeout(installSoulseekUi, 1500);
     refreshSoulseekStatus();
@@ -803,7 +695,7 @@
   }
 
   global.__studifyReactPatch = {
-    version: "1.5.2",
+    version: "1.6.0",
     mount: mount,
     isMounted: function isMounted() { return state.mounted; },
     getHost: function getHost() { return state.host; },

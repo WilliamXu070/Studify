@@ -78,7 +78,7 @@ Use concise statements like:
 
 Example prompt:
 
-`Diagnose why offline mode shows the wrong playlist after downloading Liked Songs and Peak Humanity. Read code only, find the root cause, and return the recovery path plus fix direction.`
+`Diagnose why offline mode shows the wrong playlist after downloading primaryCachedPlaylist and secondaryCachedPlaylist. Read code only, find the root cause, and return the recovery path plus fix direction.`
 
 Example diagnosis:
 

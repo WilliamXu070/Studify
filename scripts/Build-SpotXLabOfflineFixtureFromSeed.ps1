@@ -8,7 +8,7 @@ param(
     [switch]$DeepElementPatch,
     [switch]$PatchNetworkData,
     [switch]$NoForceOffline,
-    [string]$LocalDownloadsPath = 'C:\Users\William\Desktop\Spotify',
+    [string]$LocalDownloadsPath = $env:STUDIFY_LOCAL_MEDIA_ROOT,
     [string]$LocalMediaBaseUrl = 'http://127.0.0.1:43879/media',
     [string]$OutputDirectory,
     [switch]$ReplaceLibrary,
@@ -16,6 +16,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $LocalDownloadsPath) {
+    $LocalDownloadsPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
+}
 $HardcodedLocalDownloadsPath = $LocalDownloadsPath
 $HardcodedLocalMediaBaseUrl = $LocalMediaBaseUrl.TrimEnd('/')
 

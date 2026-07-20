@@ -58,10 +58,9 @@ try {
     Invoke-Cdp -Session $session -Method 'Page.enable' -ParamsJson '{}' | Out-Null
     $consoleListener = Start-CdpConsoleListener -WebSocketUrl $webSocketUrl
     Write-Host '[CDP] Console listener started. logDiag messages will appear below as [CDP] prefixed lines.' -ForegroundColor Cyan
-    $semanticInstall = Install-SemanticRuntime -Session $session -PlatformRoot $platformRoot
-
     $summary.preflightRuntimeMode = if ($flow.metadata -and $flow.metadata.runtimeMode) { [string]$flow.metadata.runtimeMode } else { 'unknown' }
     Wait-FlowRuntimeReady -Session $session -RuntimeMode $summary.preflightRuntimeMode
+    $semanticInstall = Install-SemanticRuntime -Session $session -PlatformRoot $platformRoot
     Add-FlowStepResult -Summary $summary -Type 'runtime-readiness' -Result @{ status = 'ok' }
     Add-FlowStepResult -Summary $summary -Type 'semantic-runtime' -Result $semanticInstall
 

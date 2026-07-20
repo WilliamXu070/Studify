@@ -20,6 +20,7 @@ param(
     [string]$StudifyInitialMode = '',
     [switch]$SkipRuntimeCacheClear,
     [switch]$FastStartup,
+    [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
     [int]$ShellReadyWaitSeconds = 20,
     [int]$RemoteDebugPort = 0
 )

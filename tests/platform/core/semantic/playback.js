@@ -44,6 +44,19 @@
     previous(payload, context) {
       return clickControl("previous", context.shared.selectors.previous, context);
     },
+    studifyCycleOfflineRepeat(payload, context) {
+      return clickControl("studifyCycleOfflineRepeat", ["[data-studify-native-bottom-control='repeat']"], context);
+    },
+    studifySetOfflineVolume(payload, context) {
+      const node = global.document.querySelector("[data-studify-native-bottom-volume='true']");
+      const value = Math.max(0, Math.min(1, Number(payload.value == null ? 0.35 : payload.value)));
+      if (!node) return { success: false, action: "studifySetOfflineVolume", reason: "native-volume-unavailable", probe: context.probe() };
+      const maximum = Number(node.max || node.getAttribute && node.getAttribute("max") || 0) || 100;
+      if ("value" in node) node.value = String(value * maximum);
+      if (node.setAttribute) node.setAttribute("aria-valuenow", String(Math.round(value * 100)));
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      return { success: true, action: "studifySetOfflineVolume", value, probe: context.probe() };
+    },
     studifyPlaySelectedOfflineRow(payload, context) {
       const shell = global.__studifyOfflineShell;
       if (!shell || typeof shell.playSelected !== "function") {
@@ -164,6 +177,14 @@
           state.studifyOfflineBottomPlayerProgressVisible && state.studifyOfflineBottomPlayerVolumeVisible,
         "native bottom-player metadata, controls, and local audio show the selected track playing"
       );
+    },
+    studifyOfflineRepeatMode(payload, state) {
+      const expected = String(payload.mode || "off");
+      return pass(state.studifyOfflinePlaybackRepeatMode === expected, "native repeat control sets Studify repeat mode to " + expected);
+    },
+    studifyOfflineVolume(payload, state) {
+      const expected = Number(payload.value == null ? 0.35 : payload.value);
+      return pass(Math.abs(state.studifyOfflinePlaybackAudioVolume - expected) <= 0.02, "native volume control updates local audio volume");
     }
   };
 

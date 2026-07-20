@@ -1,0 +1,9 @@
+{
+  "id": "smoke-offline",
+  "name": "Studify native offline playlist smoke",
+  "version": "2.0.0",
+  "requiredFlowIds": ["studify-smoke-offline-playlist-ready"],
+  "flows": [
+    { "id": "studify-smoke-offline-playlist-ready", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}

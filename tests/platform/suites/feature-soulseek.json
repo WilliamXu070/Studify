@@ -1,0 +1,9 @@
+{
+  "id": "feature-soulseek",
+  "name": "Studify Soulseek integration feature",
+  "version": "1.0.0",
+  "requiredFlowIds": ["studify-online-soulseek-signin-verify"],
+  "flows": [
+    { "id": "studify-online-soulseek-signin-verify", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}

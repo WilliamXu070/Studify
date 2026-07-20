@@ -23,6 +23,7 @@
     let stopping = false;
     let progressTimer = 0;
     let lastError = null;
+    let loadGeneration = 0;
 
     function emit(type) {
       (listeners[type] || []).slice().forEach(function notify(listener) {
@@ -61,21 +62,30 @@
       if (buffer) return Promise.resolve(buffer);
       if (bufferPromise) return bufferPromise;
       if (!sourceUrl) return Promise.reject(new Error("Audio source is empty."));
-      bufferPromise = Promise.resolve(fetchImpl.call(global, sourceUrl, { cache: "no-store", mode: "cors" }))
+      const requestedUrl = sourceUrl;
+      const requestedGeneration = loadGeneration;
+      bufferPromise = Promise.resolve(fetchImpl.call(global, requestedUrl, { cache: "no-store", mode: "cors" }))
         .then(function read(response) {
           if (!response || response.ok === false) throw new Error("Local audio request failed.");
           return response.arrayBuffer();
         }).then(function decode(bytes) {
           return context.decodeAudioData(bytes.slice(0));
         }).then(function loaded(decoded) {
+          if (requestedGeneration !== loadGeneration || requestedUrl !== sourceUrl) {
+            const stale = new Error("Audio source changed while loading.");
+            stale.code = "studify-stale-audio-load";
+            throw stale;
+          }
           buffer = decoded;
           lastError = null;
           emit("loadedmetadata");
           return decoded;
         }).catch(function failed(error) {
-          lastError = error;
-          bufferPromise = null;
-          emit("error");
+          if (requestedGeneration === loadGeneration && requestedUrl === sourceUrl) {
+            lastError = error;
+            bufferPromise = null;
+            emit("error");
+          }
           throw error;
         });
       return bufferPromise;
@@ -130,6 +140,7 @@
         emit("timeupdate");
       },
       destroy() {
+        loadGeneration += 1;
         transport.pause();
         stopProgress();
         try { context.close(); } catch (_) {}
@@ -138,6 +149,7 @@
       set src(value) {
         const next = String(value || "");
         if (next === sourceUrl) return;
+        loadGeneration += 1;
         transport.pause();
         sourceUrl = next;
         buffer = null;

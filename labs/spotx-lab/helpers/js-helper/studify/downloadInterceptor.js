@@ -1,10 +1,10 @@
 (function installStudifyDownloadInterceptor(global) {
-  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.1.4") {
+  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.1.5") {
     return;
   }
 
   const state = {
-    version: "1.1.4",
+    version: "1.1.5",
     interceptCount: 0,
     lastEvent: null,
     backendStatus: "idle",
@@ -119,15 +119,22 @@
   }
 
   function isPlaylistContext() {
-    const href = String(global.location && global.location.href || "");
+    let href = String(global.location && global.location.href || "");
+    try {
+      const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
+      href += " " + String(history && history.location && (history.location.pathname || history.location.href) || "");
+    }
+    catch (_) {}
     if (/playlist[:/]/i.test(href)) return true;
     const heading = document.querySelector("h1");
-    const body = normalize((heading && heading.textContent) || (document.body && document.body.innerText) || "");
+    const body = normalize(String(document.title || "") + " " + ((heading && heading.textContent) || ""));
     return body.includes("playlist");
   }
 
   function isDownloadButton(node) {
-    if (!node || isStudifyOwned(node)) return false;
+    if (!node) return false;
+    if (node.getAttribute && node.getAttribute("data-studify-download-control") === "true") return true;
+    if (isStudifyOwned(node)) return false;
     const label = normalize(textOf(node));
     if (!label || /\b(go back|back|forward|top-bar-back-button|top-bar-forward-button|home|search)\b/i.test(label)) {
       return false;
@@ -139,6 +146,28 @@
     const svgLabel = normalize(Array.from(node.querySelectorAll ? node.querySelectorAll("svg,path") : []).map(textOf).join(" "));
     if (svgLabel.includes("download") || svgLabel.includes("offline")) return true;
     return false;
+  }
+
+  function ensureDownloadControl() {
+    if (!document || !document.querySelector || !isPlaylistContext()) return null;
+    const existing = document.querySelector("[data-studify-download-control='true']");
+    if (existing && existing.isConnected) return existing;
+    const main = document.querySelector("main,[role='main'],[data-testid='main-view-container']");
+    if (!main) return null;
+    const play = main.querySelector("[data-testid='play-button'],button[aria-label^='Play ']");
+    if (!play) return null;
+    const actionBar = play.closest("[data-testid='action-bar-row'],.main-actionBar-ActionBarRow") || play.parentElement;
+    if (!actionBar) return null;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("data-studify-download-control", "true");
+    button.setAttribute("aria-label", "Download with Studify");
+    button.setAttribute("title", "Download with Studify");
+    button.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;border:0;border-radius:50%;padding:0;margin:0 8px;background:transparent;color:var(--text-subdued,#b3b3b3);cursor:pointer;";
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>';
+    actionBar.appendChild(button);
+    return button;
   }
 
   function suppressNativeDownloadNavigation() {
@@ -298,12 +327,26 @@
   document.addEventListener("mouseup", onNativeGesture, true);
   document.addEventListener("auxclick", onNativeGesture, true);
 
+  let ensureTimer = 0;
+  function scheduleEnsureDownloadControl() {
+    if (ensureTimer) return;
+    ensureTimer = global.setTimeout(function ensureAfterMutation() {
+      ensureTimer = 0;
+      ensureDownloadControl();
+    }, 100);
+  }
+
   if (typeof MutationObserver === "function") {
-    const observer = new MutationObserver(suppressPremiumPopup);
+    const observer = new MutationObserver(function onDocumentMutation() {
+      suppressPremiumPopup();
+      scheduleEnsureDownloadControl();
+    });
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
     }
   }
+  ensureDownloadControl();
+  global.setTimeout(ensureDownloadControl, 750);
 
   global.__studifyDownloadInterceptor = {
     version: state.version,
@@ -326,6 +369,7 @@
       return state.lastSuppressedNavigation;
     },
     isDownloadButton: isDownloadButton,
+    ensureDownloadControl: ensureDownloadControl,
     suppressPremiumPopup: suppressPremiumPopup
   };
 })(window);

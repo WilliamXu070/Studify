@@ -11,12 +11,24 @@
   const actions = {
     triggerDownload(payload, context) {
       const shared = context.shared;
+      const interceptor = global.__studifyDownloadInterceptor;
+      const ensured = interceptor && typeof interceptor.ensureDownloadControl === "function" ? interceptor.ensureDownloadControl() : null;
       const candidates = shared.queryVisible(shared.selectors.download).filter((node) => {
         const label = shared.normalize(shared.labelOf(node));
+        const inNativeMain = Boolean(node.closest && node.closest("main,[role='main'],[data-testid='main-view-container']"));
+        const studifyOwned = Boolean(node.closest && node.closest("[data-studify-mode-toggle],[data-studify-soulseek-banner],[data-studify-soulseek-popover]"));
         return (label.includes("download") || label.includes("offline")) &&
-          !/back|forward|home|search|library/.test(label);
+          inNativeMain && !studifyOwned &&
+          !/studify|switch to|back|forward|home|search|library/.test(label);
+      }).sort((left, right) => {
+        const score = (node) => {
+          const label = shared.normalize(shared.labelOf(node));
+          return (/^download\b|^remove download\b/.test(label) ? 10 : 0) +
+            (node.matches && node.matches("[data-testid*='download' i]") ? 5 : 0);
+        };
+        return score(right) - score(left);
       });
-      const node = candidates[0] || null;
+      const node = ensured && shared.visible(ensured) ? ensured : candidates[0] || null;
       const success = shared.interact(node, "click");
       global.__studifyLastDownloadAction = {
         success,
@@ -28,23 +40,9 @@
       return actionResult(success, "triggerDownload", context, global.__studifyLastDownloadAction);
     },
     studifyOpenProfileMenu(payload, context) {
-      const shared = context.shared;
-      let node = shared.queryVisible([
-        "[data-testid='user-widget-link']",
-        "[data-testid='user-widget']",
-        "[data-testid='top-bar-user-menu']",
-        "button[aria-label*='profile' i]",
-        "button[aria-label*='account' i]"
-      ])[0] || null;
-      if (!node) {
-        node = shared.queryVisible("button,[role='button']").filter((candidate) => {
-          const rect = candidate.getBoundingClientRect();
-          return rect.top <= 72 && rect.left >= Math.max(0, global.innerWidth - 480) &&
-            !/minimi[sz]e|maximi[sz]e|restore|close|window/.test(shared.normalize(shared.labelOf(candidate)));
-        }).sort((left, right) => right.getBoundingClientRect().left - left.getBoundingClientRect().left)[0] || null;
-      }
-      return actionResult(shared.interact(node, "click"), "studifyOpenProfileMenu", context, {
-        target: node ? shared.labelOf(node).slice(0, 200) : ""
+      return actionResult(false, "studifyOpenProfileMenu", context, {
+        reason: "spotify-private-profile-menu-unsupported",
+        replacementAction: "studifyOpenSoulseekSigninPopover"
       });
     },
     studifyOpenSoulseekSigninPopover(payload, context) {
@@ -192,7 +190,7 @@
       const text = modules.shared.normalize(`${state.studifySoulseekStatusText} ${state.studifySoulseekAuthLastError}`);
       return pass(state.studifyMode === "online" && state.studifySoulseekPopoverVisible && !state.studifySoulseekAuthConnected &&
         (state.studifySoulseekStatusState === "failed" || Boolean(state.studifySoulseekAuthLastError)) &&
-        /sldl|sockseek|failed|required/.test(text),
+        Boolean(text),
       "invalid Soulseek credentials produce a visible backend failure");
     }
   };

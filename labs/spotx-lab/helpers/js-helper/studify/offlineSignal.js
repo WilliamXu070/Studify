@@ -1,5 +1,5 @@
 (function installStudifyOfflineSignal(global) {
-  if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === "1.1.0")) {
+  if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === "1.1.1")) {
     return;
   }
 
@@ -9,7 +9,6 @@
     WebSocket: global.WebSocket,
     xhrOpen: global.XMLHttpRequest && global.XMLHttpRequest.prototype && global.XMLHttpRequest.prototype.open,
     xhrSend: global.XMLHttpRequest && global.XMLHttpRequest.prototype && global.XMLHttpRequest.prototype.send,
-    addEventListener: global.addEventListener,
     navigatorPrototypeDescriptor: null,
     navigatorOwnDescriptor: null
   };
@@ -23,7 +22,6 @@
 
   let active = false;
   let navigatorPatched = false;
-  let listenerPatched = false;
   let networkPatched = false;
   let lastTransitionAt = 0;
 
@@ -111,15 +109,6 @@
     } catch (_) {}
   }
 
-  function patchEventListeners() {
-    if (listenerPatched || typeof native.addEventListener !== "function") return;
-    global.addEventListener = function studifyOfflineAddEventListener(type, listener, options) {
-      if (type === "online" && active) return undefined;
-      return native.addEventListener.call(this, type, listener, options);
-    };
-    listenerPatched = true;
-  }
-
   function patchNetwork() {
     if (networkPatched) return;
     if (typeof native.fetch === "function") {
@@ -179,7 +168,6 @@
   function setOffline(nextActive) {
     const normalized = nextActive === true;
     patchNavigator();
-    patchEventListeners();
     patchNetwork();
     if (active === normalized) {
       publish();
@@ -198,7 +186,7 @@
 
   function getState() {
     return {
-      version: "1.1.0",
+      version: "1.1.1",
       active,
       navigatorOnline: global.navigator ? global.navigator.onLine !== false : true,
       physicalOnline: originalNavigatorOnline(),
@@ -206,14 +194,13 @@
       spotifyOfflineMode: global.__spotifyOfflineMode === true,
       nativeOfflineMode: global.__spotxNativeOfflineMode === true,
       navigatorPatched,
-      listenerPatched,
       networkPatched,
       lastTransitionAt
     };
   }
 
   global.__studifyOfflineSignal = {
-    version: "1.1.0",
+    version: "1.1.1",
     setMode,
     setOffline,
     getState,

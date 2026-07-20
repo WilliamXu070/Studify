@@ -1,0 +1,80 @@
+{
+  "id": "studify-online-playing-enter-offline-status-diagnostic",
+  "description": "Start Spotify playback online, enter Studify offline mode, and capture whether native playback was detected and paused.",
+  "metadata": {
+    "component": "StudifyOfflinePlayback",
+    "runtimeMode": "online",
+    "testType": "offline-entry-native-playback-status"
+  },
+  "actions": [
+    {
+      "name": "home is loaded online",
+      "assert": "homeLoaded",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "toggle starts visibly online",
+      "assert": "studifyToggleGreenOnline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "open Kale online",
+      "action": "openPlaylist",
+      "playlist": "Kale wll def like"
+    },
+    {
+      "name": "playlist loaded online",
+      "assert": "playlistLoaded",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "start Spotify playback online",
+      "action": "playTrack",
+      "index": 0
+    },
+    {
+      "name": "Spotify playback started",
+      "assert": "playbackStarted",
+      "timeoutMs": 15000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture online playback before offline",
+      "type": "capture",
+      "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); return { mode: state.studifyMode, currentTrack: state.currentTrack, spotifyPlayPauseAria: state.spotifyPlayPauseAria, isPlaying: state.isPlaying, title: state.title }; })()",
+      "outputFile": "online-playback-before-offline.json"
+    },
+    {
+      "name": "toggle to offline",
+      "action": "toggleStudifyMode"
+    },
+    {
+      "name": "offline mode is active",
+      "assert": "studifyModeOffline",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "offline entry logged and paused native playback",
+      "assert": "studifyOfflineEntryLoggedAndPausedNativePlayback",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture offline entry playback status",
+      "type": "capture",
+      "expression": "(() => { const state = window.__studifySemanticRuntime.probe(); return { mode: state.studifyMode, status: state.studifyOfflineEntryPlaybackStatus, inferredPlaying: state.studifyOfflineEntryPlaybackInferredPlaying, pauseAttempted: state.studifyOfflineEntryPlaybackPauseAttempted, nativeButtonClicked: state.studifyOfflineEntryPlaybackNativeButtonClicked, domMediaPausedCount: state.studifyOfflineEntryPlaybackDomMediaPausedCount, nativeAria: state.studifyOfflineEntryPlaybackNativeAria, nativeAriaAfter: state.studifyOfflineEntryPlaybackNativeAriaAfter, mediaSessionState: state.studifyOfflineEntryPlaybackMediaSessionState, activeNativeMediaCount: state.studifyOfflineEntryPlaybackActiveNativeMediaCount }; })()",
+      "outputFile": "offline-entry-playback-status.json"
+    },
+    {
+      "type": "screenshot",
+      "name": "offline-entry-playback-status"
+    }
+  ],
+  "expected": {
+    "outcome": "Offline entry records that Spotify was playing online and attempts to pause it before Studify clears offline selection state."
+  }
+}

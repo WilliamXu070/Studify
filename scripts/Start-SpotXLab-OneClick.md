@@ -1,10 +1,10 @@
 # One-Click SpotX Launcher
 
-For normal Studify runtime testing, prefer the agent-facing wrapper:
+For normal Studify runtime testing, use the production one-click entrypoint directly:
 
-- `.\scripts\Invoke-StudifyLab.ps1 -Profile default -Mode Offline`
+- `.\scripts\Start-SpotXLab-OneClick.ps1 -Profile default -Online -StudifyHelper -StudifyInitialMode online`
 
-It builds or refreshes the isolated workspace, launches the real patched Spotify runtime, captures initial logs/probe/screenshot artifacts, and leaves the app open.
+Set `STUDIFY_LOCAL_MEDIA_ROOT` or pass `-LocalMediaRoot` when cached audio is not under the current user's `Desktop\Spotify` folder.
 
 Use this command:
 
@@ -55,7 +55,7 @@ UI state probe:
 - The probe captures route, visible rows, buttons, disabled/playability attributes, React props, storage key names, and `window.__spotxOfflineFixtureReport`.
 - Storage values are redacted by default; pass `-IncludeStorageValues` only when you intentionally need them.
 
-Do not run `SpotxLab.ps1` directly from prompt unless you intend to call the underlying runner manually.
+Do not invoke upstream `run.ps1` directly. The one-click launcher validates and adapts a temporary copy before running SpotX.
 
 If you want one physical icon, create a shortcut to:
 

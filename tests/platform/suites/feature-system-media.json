@@ -1,0 +1,9 @@
+{
+  "id": "feature-system-media",
+  "name": "Studify Windows media integration feature",
+  "version": "1.0.0",
+  "requiredFlowIds": ["studify-offline-windows-media-session-sync"],
+  "flows": [
+    { "id": "studify-offline-windows-media-session-sync", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+  ]
+}
