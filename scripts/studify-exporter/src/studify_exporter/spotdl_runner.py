@@ -44,6 +44,13 @@ def ensure_cache_dirs(cache_root: Path) -> dict[str, Path]:
 
 def playlist_track_keys(cache: dict, playlist_key: str) -> list[str]:
     playlist = (cache.get("playlists") or {}).get(playlist_key) or {}
+    tracks = playlist.get("tracks") if isinstance(playlist.get("tracks"), list) else []
+    if tracks:
+        return [
+            str(ref.get("uri") or "")
+            for ref in tracks
+            if isinstance(ref, dict) and ref.get("uri")
+        ]
     keys = playlist.get("trackKeys")
     if isinstance(keys, list) and keys:
         return [str(key) for key in keys if key]
@@ -64,8 +71,7 @@ def missing_audio_urls(cache: dict, playlist_key: str, audio_dir: Path) -> list[
         if not track_id or find_audio_file(audio_dir, track_id):
             continue
         song = (cache.get("songs") or {}).get(song_key) or {}
-        href = str(song.get("spotifyHref") or "")
-        urls.append(href or spotify_track_url(song_key))
+        urls.append(spotify_track_url(str(song.get("uri") or song_key)))
     return urls
 
 

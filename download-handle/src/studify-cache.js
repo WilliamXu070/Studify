@@ -446,10 +446,83 @@ function migrateV2ToV3(cache, options = {}) {
   return migrated;
 }
 
+function migrationError(detail) {
+  const error = new Error(`rebuild-required: ${detail}`);
+  error.code = "STUDIFY_CACHE_REBUILD_REQUIRED";
+  return error;
+}
+
+function requireObject(value, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw migrationError(`${field} must be an object`);
+  }
+  return value;
+}
+
+function migrateV1ToV3(cache, options = {}) {
+  const playlists = requireObject(cache.playlists, "playlists");
+  const tracks = requireObject(cache.tracks, "tracks");
+  const playlistTracks = requireObject(cache.playlistTracks, "playlistTracks");
+  const downloads = cache.downloads === undefined ? {} : requireObject(cache.downloads, "downloads");
+  const syntheticV2 = {
+    schemaVersion: 2,
+    updatedAt: String(cache.profile && cache.profile.builtAt || cache.updatedAt || ""),
+    playlists: {},
+    songs: tracks,
+    songPlaylists: {},
+    downloads
+  };
+  for (const [playlistKey, playlistValue] of Object.entries(playlists)) {
+    const playlist = requireObject(playlistValue, `playlist ${playlistKey}`);
+    const rawRefs = toArray(playlistTracks[playlistKey]).length
+      ? toArray(playlistTracks[playlistKey])
+      : toArray(playlist.trackRefs).length
+        ? toArray(playlist.trackRefs)
+        : toArray(playlist.trackKeys);
+    const refs = rawRefs.map((entry, index) => {
+      if (entry && typeof entry === "object") {
+        return {
+          ...entry,
+          songKey: entry.songKey || entry.trackKey || entry.key || entry.uri,
+          position: Number(entry.position || index + 1)
+        };
+      }
+      return { songKey: String(entry || ""), position: index + 1 };
+    }).filter((entry) => entry.songKey);
+    syntheticV2.playlists[playlistKey] = { ...playlist, trackRefs: refs };
+    for (const ref of refs) {
+      if (!syntheticV2.songPlaylists[ref.songKey]) syntheticV2.songPlaylists[ref.songKey] = [];
+      syntheticV2.songPlaylists[ref.songKey].push({
+        playlistKey,
+        playlistName: playlist.name || "",
+        position: ref.position,
+        dateAdded: ref.dateAdded || ref.dateAddedText || "",
+        dateAddedTimestamp: ref.dateAddedTimestamp
+      });
+    }
+  }
+  return migrateV2ToV3(syntheticV2, options);
+}
+
 function migrateToV3(cache, options = {}) {
-  if (!cache || typeof cache !== "object") return emptyStudifyCache();
-  if (Number(cache.schemaVersion) === 3) return normalizeV3(cache);
-  return migrateV2ToV3(cache, options);
+  requireObject(cache, "cache root");
+  const version = Number(cache.schemaVersion);
+  if (version === 3) {
+    requireObject(cache.playlists, "playlists");
+    requireObject(cache.songs, "songs");
+    return normalizeV3(cache);
+  }
+  if (version === 2) {
+    requireObject(cache.playlists, "playlists");
+    requireObject(cache.songs, "songs");
+    requireObject(cache.songPlaylists, "songPlaylists");
+    requireObject(cache.downloads, "downloads");
+    return migrateV2ToV3(cache, options);
+  }
+  if (version === 1 && cache.tracks && cache.playlistTracks) {
+    return migrateV1ToV3(cache, options);
+  }
+  throw migrationError(`unsupported or unrecognizable cache schemaVersion ${String(cache.schemaVersion)}`);
 }
 
 function mergeStudifyCaches(existing, incoming, options = {}) {
@@ -607,9 +680,10 @@ async function writeStudifyCache({ playlist, items, cacheRoot, artwork = true, d
   let existing = emptyStudifyCache();
   if (fs.existsSync(cachePath)) {
     try {
-      existing = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-    } catch (_) {
-      existing = emptyStudifyCache();
+      existing = readAndMigrateStudifyCache(cachePath, { cacheRoot }).cache;
+    } catch (error) {
+      if (error && error.code === "STUDIFY_CACHE_REBUILD_REQUIRED") throw error;
+      throw migrationError(`cannot read ${cachePath}: ${error && error.message || error}`);
     }
   }
   const existingV3 = migrateToV3(existing, { cacheRoot });
@@ -621,7 +695,7 @@ async function writeStudifyCache({ playlist, items, cacheRoot, artwork = true, d
   }
   const output = mergeStudifyCaches(existingV3, incoming, { cacheRoot });
   output.updatedAt = new Date().toISOString();
-  fs.writeFileSync(cachePath, `${JSON.stringify(output, null, 2)}\n`, "utf8");
+  writeJsonAtomicSync(cachePath, output);
   const playlistUri = canonicalPlaylistUri(playlist && (playlist.uri || playlist.id));
   const playlistRecord = output.playlists[playlistUri] || {};
   return {
@@ -637,6 +711,54 @@ async function writeStudifyCache({ playlist, items, cacheRoot, artwork = true, d
   };
 }
 
+function writeJsonAtomicSync(filePath, value) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
+  );
+  try {
+    const descriptor = fs.openSync(temporaryPath, "wx");
+    try {
+      fs.writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.renameSync(temporaryPath, filePath);
+  } catch (error) {
+    try { fs.unlinkSync(temporaryPath); } catch (_) {}
+    throw error;
+  }
+}
+
+function readAndMigrateStudifyCache(cachePath, options = {}) {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+  } catch (error) {
+    throw migrationError(`cannot parse ${cachePath}: ${error && error.message || error}`);
+  }
+  const sourceVersion = Number(parsed && parsed.schemaVersion);
+  const migrated = migrateToV3(parsed, { ...options, cacheRoot: options.cacheRoot || path.dirname(cachePath) });
+  let backupPath = "";
+  if (sourceVersion === 1 || sourceVersion === 2) {
+    backupPath = path.join(path.dirname(cachePath), "studify-cache.pre-v3.json");
+    if (!fs.existsSync(backupPath)) {
+      const temporaryBackup = `${backupPath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+      try {
+        fs.copyFileSync(cachePath, temporaryBackup, fs.constants.COPYFILE_EXCL);
+        fs.renameSync(temporaryBackup, backupPath);
+      } catch (error) {
+        try { fs.unlinkSync(temporaryBackup); } catch (_) {}
+        throw error;
+      }
+    }
+    writeJsonAtomicSync(cachePath, migrated);
+  }
+  return { cache: migrated, cachePath, backupPath, migrated: sourceVersion === 1 || sourceVersion === 2, sourceVersion };
+}
+
 module.exports = {
   applyAudioFilesToCache,
   buildMetadataCache,
@@ -645,7 +767,9 @@ module.exports = {
   imageCandidates,
   localizeArtwork,
   mergeStudifyCaches,
+  migrateV1ToV3,
   migrateToV3,
+  readAndMigrateStudifyCache,
   safeSegment,
   trackIdFromUri,
   writeStudifyCache

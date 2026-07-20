@@ -181,13 +181,13 @@ def _mark_unmatched_requested_audio(
         for match in [re.search(r"/track/([^/?#]+)", url)]
         if match
     }
-    downloads = cache.get("downloads") or {}
-    for song_key, download in downloads.items():
+    songs = cache.get("songs") or {}
+    for song_key, song in songs.items():
         track_id = track_id_from_uri(song_key)
-        if track_id not in requested_ids or download.get("status") == "audio":
+        music = song.get("music") if isinstance(song, dict) and isinstance(song.get("music"), dict) else {}
+        if track_id not in requested_ids or music.get("status") == "audio":
             continue
-        download["status"] = "metadata"
-        download["unavailableReason"] = f"spotDL did not produce audio in {audio_dir}"
+        song["music"] = {"local": "", "status": "metadata"}
 
 
 def _write_run_artifacts(
@@ -201,17 +201,18 @@ def _write_run_artifacts(
     limit: int | None,
 ) -> None:
     playlist_data = (cache.get("playlists") or {}).get(p_key) or {}
-    track_keys = (
-        playlist_data.get("trackKeys")
-        if isinstance(playlist_data.get("trackKeys"), list)
-        else []
-    )
-    downloads = cache.get("downloads") or {}
+    track_keys = [
+        str(track.get("uri") or "")
+        for track in playlist_data.get("tracks") or []
+        if isinstance(track, dict) and track.get("uri")
+    ]
+    songs = cache.get("songs") or {}
     playlist_audio = [
         key
         for key in track_keys
-        if isinstance(downloads.get(key), dict)
-        and downloads[key].get("status") == "audio"
+        if isinstance(songs.get(key), dict)
+        and isinstance(songs[key].get("music"), dict)
+        and songs[key]["music"].get("status") == "audio"
     ]
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     manifest = {
@@ -247,7 +248,7 @@ def _write_run_artifacts(
         "schemaVersion": 1,
         "generatedAt": now,
         "success": (
-            cache.get("schemaVersion") == 2
+            cache.get("schemaVersion") == 3
             and p_key in (cache.get("playlists") or {})
             and (cache_root / "studify-cache.json").exists()
             and (cache_root / "audio").exists()
@@ -256,7 +257,7 @@ def _write_run_artifacts(
         ),
         "checks": {
             "cacheJsonExists": (cache_root / "studify-cache.json").exists(),
-            "schemaVersion2": cache.get("schemaVersion") == 2,
+            "schemaVersion3": cache.get("schemaVersion") == 3,
             "playlistExists": p_key in (cache.get("playlists") or {}),
             "audioDirExists": (cache_root / "audio").exists(),
             "artworkDirExists": (cache_root / "artwork").exists(),
@@ -343,9 +344,11 @@ def main(argv: list[str] | None = None) -> int:
             cache = update_download_records_from_audio(cache, cache_dirs["audio"])
         if args.download_audio and cache_dirs:
             missing_before = missing_audio_urls(cache, p_key, cache_dirs["audio"])
-            playlist_tracks = ((cache.get("playlists") or {}).get(p_key) or {}).get(
-                "trackKeys"
-            ) or []
+            playlist_tracks = [
+                track.get("uri")
+                for track in ((cache.get("playlists") or {}).get(p_key) or {}).get("tracks") or []
+                if isinstance(track, dict) and track.get("uri")
+            ]
             use_playlist_command = (
                 args.limit is None
                 and len(missing_before) == len(playlist_tracks)
@@ -393,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"spotDL failed with exit code {run_result.returncode}; see {run_result.stderr_path}"
             )
         print(
-            f"Exported {len(tracks)} tracks -> {out_path} (Studify JSON schemaVersion 2)"
+            f"Exported {len(tracks)} tracks -> {out_path} (Studify JSON schemaVersion 3)"
         )
         return 0
 

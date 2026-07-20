@@ -13,55 +13,75 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$MaxFixtureReadBytes = 5MB
+$MaxFixtureReadBytes = 25MB
 $AllowedFixtureFields = @(
     'enabled',
     'forceOffline',
     'showMarkers',
     'probe',
-    'deepElementPatch',
-    'patchNetworkData',
-    'renderSeededPlaylistFallback',
     'playlistName',
     'playlistUri',
-    'seedPath',
-    'seededAt',
-    'builtAt',
     'localDownloadsPath',
     'localMediaBaseUrl',
     'runtimeMode',
     'disableOfflineHome',
     'disableOfflinePlaylists',
-    'studifyRuntimeConfig',
-    'studifyDownloadCacheSeed'
+    'library'
 )
 
-function Get-ExistingProp {
-    param(
-        [object]$Source,
-        [string]$Name,
-        [object]$DefaultValue
-    )
+function Read-StudifyJson {
+    param([Parameter(Mandatory = $true)][string]$Path)
 
-    if ($null -ne $Source -and $Source.PSObject.Properties[$Name]) {
-        return $Source.PSObject.Properties[$Name].Value
+    $item = Get-Item -LiteralPath $Path
+    if ($item.Length -gt $MaxFixtureReadBytes) {
+        throw "Studify runtime input exceeds $MaxFixtureReadBytes bytes: $Path"
     }
 
-    return $DefaultValue
+    $raw = [System.IO.File]::ReadAllText($item.FullName, [System.Text.Encoding]::UTF8)
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return $null
+    }
+
+    return $raw | ConvertFrom-Json
+}
+
+function Assert-StudifySchemaV3 {
+    param(
+        [Parameter(Mandatory = $true)][object]$Library,
+        [Parameter(Mandatory = $true)][string]$Source
+    )
+
+    $valid = $Library.schemaVersion -eq 3 -and
+        $null -ne $Library.playlists -and
+        $null -ne $Library.songs -and
+        $Library.playlists -isnot [System.Array] -and
+        $Library.songs -isnot [System.Array]
+    if (-not $valid) {
+        throw "studify-cache-rebuild-required: '$Source' is not canonical schema v3. Run the backend cache migration or rebuild the cache."
+    }
+
+    foreach ($playlistProperty in $Library.playlists.PSObject.Properties) {
+        $playlist = $playlistProperty.Value
+        if (-not $playlist.uri -or $playlist.tracks -isnot [System.Array]) {
+            throw "studify-cache-rebuild-required: '$Source' contains an invalid playlist record."
+        }
+        foreach ($track in @($playlist.tracks)) {
+            if (-not $track.uri) {
+                throw "studify-cache-rebuild-required: '$Source' contains a playlist track without a URI."
+            }
+        }
+    }
+    foreach ($songProperty in $Library.songs.PSObject.Properties) {
+        $song = $songProperty.Value
+        if (-not $song.uri -or $null -eq $song.music) {
+            throw "studify-cache-rebuild-required: '$Source' contains an invalid song record."
+        }
+    }
 }
 
 $fixture = $null
 if (Test-Path -LiteralPath $FixturePath -PathType Leaf) {
-    $fixtureItem = Get-Item -LiteralPath $FixturePath
-    if ($fixtureItem.Length -le $MaxFixtureReadBytes) {
-        $raw = Get-Content -Raw -LiteralPath $FixturePath
-    if (-not [string]::IsNullOrWhiteSpace($raw)) {
-        $fixture = $raw | ConvertFrom-Json
-    }
-    }
-    else {
-        Write-Warning "Ignoring oversized offline fixture ($($fixtureItem.Length) bytes): $FixturePath"
-    }
+    $fixture = Read-StudifyJson -Path $FixturePath
 }
 
 $properties = [ordered]@{}
@@ -74,63 +94,52 @@ if ($null -ne $fixture) {
 }
 
 $parent = Split-Path -Parent $FixturePath
-$sidecarLibraryPath = if ($parent) { Join-Path $parent 'studify-library.json' } else { $null }
-$sidecarDownloadSeedPath = if ($parent) { Join-Path $parent 'studify-download-cache.seed.json' } else { $null }
 $downloadCacheRoot = if ($parent) { Join-Path $parent 'studify-download-cache' } else { '' }
-if ($ResetPlaylistCaptureCache -and $sidecarLibraryPath -and (Test-Path -LiteralPath $sidecarLibraryPath -PathType Leaf)) {
-    Remove-Item -LiteralPath $sidecarLibraryPath -Force -ErrorAction SilentlyContinue
+$canonicalCachePath = if ($downloadCacheRoot) { Join-Path $downloadCacheRoot 'studify-cache.json' } else { $null }
+$librarySidecarPath = if ($parent) { Join-Path $parent 'studify-library.json' } else { $null }
+
+if ($properties.Contains('library')) {
+    Assert-StudifySchemaV3 -Library $properties['library'] -Source $FixturePath
 }
-if (-not $ResetPlaylistCaptureCache -and $sidecarLibraryPath -and (Test-Path -LiteralPath $sidecarLibraryPath -PathType Leaf)) {
-    $sidecarLibraryRaw = Get-Content -LiteralPath $sidecarLibraryPath -Raw -Encoding UTF8
-    if (-not [string]::IsNullOrWhiteSpace($sidecarLibraryRaw)) {
-        $sidecarLibrary = $sidecarLibraryRaw | ConvertFrom-Json
-        if ($sidecarLibrary -and $sidecarLibrary.schemaVersion -eq 1 -and $sidecarLibrary.playlists -and $sidecarLibrary.tracks -and $sidecarLibrary.playlistTracks) {
-            $properties['library'] = $sidecarLibrary
-        }
+
+if (-not $ResetPlaylistCaptureCache) {
+    $librarySource = @($canonicalCachePath, $librarySidecarPath) |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } |
+        Select-Object -First 1
+    if ($librarySource) {
+        $library = Read-StudifyJson -Path $librarySource
+        Assert-StudifySchemaV3 -Library $library -Source $librarySource
+        $properties['library'] = $library
     }
 }
-if (-not $ResetPlaylistCaptureCache -and $sidecarDownloadSeedPath -and (Test-Path -LiteralPath $sidecarDownloadSeedPath -PathType Leaf)) {
-    $sidecarDownloadSeedRaw = Get-Content -LiteralPath $sidecarDownloadSeedPath -Raw -Encoding UTF8
-    if (-not [string]::IsNullOrWhiteSpace($sidecarDownloadSeedRaw)) {
-        $sidecarDownloadSeed = $sidecarDownloadSeedRaw | ConvertFrom-Json
-        if ($sidecarDownloadSeed -and $sidecarDownloadSeed.schemaVersion -eq 2) {
-            $properties['studifyDownloadCacheSeed'] = $sidecarDownloadSeed
-        }
-    }
+else {
+    $properties.Remove('library')
 }
 
 $isOffline = $Mode -eq 'offline'
 $enableProbe = [bool]$ProbeEnabled -and $isOffline
-$enableSeededUi = $isOffline
 
 $properties['enabled'] = $false
 $properties['runtimeMode'] = $Mode
 $properties['forceOffline'] = $false
 $properties['probe'] = $enableProbe
-$properties['deepElementPatch'] = $false
-$properties['patchNetworkData'] = $false
-$properties['renderSeededPlaylistFallback'] = $enableSeededUi
 $properties['studifyRuntimeConfig'] = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 2
     mode = $Mode
     generatedAt = (Get-Date).ToUniversalTime().ToString('o')
     backendBaseUrl = 'http://127.0.0.1:43879/studify'
     localMediaBaseUrl = 'http://127.0.0.1:43879/media'
     downloadCacheBaseUrl = 'http://127.0.0.1:43879/media-cache'
+    windowsMediaBridgeBaseUrl = 'http://127.0.0.1:43880'
     downloadHandleBaseUrl = 'http://[::1]:8000'
     downloadCacheRoot = $downloadCacheRoot
     capabilities = [ordered]@{
-        offlineFixture = $false
-        networkPatches = $false
-        nativeSpotifyPatches = $false
-        seededPlayback = $false
-        seededUi = $enableSeededUi
-        probe = $enableProbe
-        deepDomPatch = $false
-        downloadMarkers = $false
-        downloadHandle = $true
-        onlineSignalsPatch = $false
+        nativeSpotifySurfaces = $true
+        offlineSignal = $true
         offlineShell = $isOffline
+        playbackCoordinator = $true
+        downloadHandle = $true
+        probe = $enableProbe
         disableOfflineHome = [bool]$DisableOfflineHome
         disableOfflinePlaylists = [bool]$DisableOfflinePlaylists
         resetPlaylistCaptureCache = [bool]$ResetPlaylistCaptureCache
@@ -141,4 +150,5 @@ if ($parent -and -not (Test-Path -LiteralPath $parent -PathType Container)) {
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
 }
 
-[pscustomobject]$properties | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $FixturePath -Encoding UTF8
+$json = [pscustomobject]$properties | ConvertTo-Json -Depth 50
+[System.IO.File]::WriteAllText($FixturePath, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))

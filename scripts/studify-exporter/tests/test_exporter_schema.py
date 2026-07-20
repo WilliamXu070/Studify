@@ -8,7 +8,11 @@ sys.path.insert(0, str((Path(__file__).resolve().parents[1] / "src")))
 from studify_exporter import EXPECTED_HEADER
 from studify_exporter import auth
 from studify_exporter.exporter import normalize_track, write_playlist_csv
-from studify_exporter.studify_library import build_studify_cache
+from studify_exporter.studify_library import (
+    CacheMigrationError,
+    build_studify_cache,
+    read_studify_cache,
+)
 from studify_exporter.spotdl_runner import SpotdlRunResult, write_songs_file
 from studify_exporter.validator import validate_csv
 from studify_exporter import cli
@@ -224,20 +228,19 @@ def test_build_studify_json_cache_downloads_artwork_and_preserves_export_order(t
     )
 
     playlist_key = "spotify:playlist:playlist-id-123"
-    assert cache["schemaVersion"] == 2
+    assert cache["schemaVersion"] == 3
     assert cache["playlists"][playlist_key]["name"] == "test"
-    assert cache["playlists"][playlist_key]["ownerName"] == "William"
-    assert cache["playlists"][playlist_key]["trackKeys"] == [
+    assert cache["playlists"][playlist_key]["owner"] == "William"
+    assert [track["uri"] for track in cache["playlists"][playlist_key]["tracks"]] == [
         "spotify:track:first",
         "spotify:track:second",
         "spotify:track:third",
     ]
-    assert [ref["position"] for ref in cache["playlists"][playlist_key]["trackRefs"]] == [1, 2, 3]
-    assert cache["songs"]["spotify:track:first"]["title"] == "First"
-    assert cache["songs"]["spotify:track:first"]["duration"] == "4:26"
-    assert cache["songs"]["spotify:track:first"]["imageUrl"].startswith("file:///")
-    assert cache["downloads"]["spotify:track:first"]["status"] == "metadata"
-    assert cache["indexes"]["downloadedSongKeys"] == []
+    assert [ref["position"] for ref in cache["playlists"][playlist_key]["tracks"]] == [1, 2, 3]
+    assert cache["songs"]["spotify:track:first"]["name"] == "First"
+    assert cache["songs"]["spotify:track:first"]["lengthText"] == "4:26"
+    assert cache["songs"]["spotify:track:first"]["image"]["local"].endswith("track-first.jpg")
+    assert cache["songs"]["spotify:track:first"]["music"]["status"] == "metadata"
     assert (artwork_dir / "track-first.jpg").exists()
 
 
@@ -293,12 +296,12 @@ def test_cli_exports_first_three_studify_json(monkeypatch, tmp_path: Path):
     assert result == 0
     payload = json.loads(out_path.read_text(encoding="utf-8"))
     playlist = payload["playlists"]["spotify:playlist:playlist-id-123"]
-    assert playlist["trackKeys"] == [
+    assert [track["uri"] for track in playlist["tracks"]] == [
         "spotify:track:first",
         "spotify:track:second",
         "spotify:track:third",
     ]
-    assert payload["songs"]["spotify:track:second"]["title"] == "Second"
+    assert payload["songs"]["spotify:track:second"]["name"] == "Second"
 
 
 def test_cli_cache_root_batches_only_missing_audio_and_reuses_on_second_run(monkeypatch, tmp_path: Path):
@@ -342,7 +345,8 @@ def test_cli_cache_root_batches_only_missing_audio_and_reuses_on_second_run(monk
             sample_track_item("Third", "spotify:track:third"),
         ]
 
-    def fake_run_spotdl_for_song_list(*, urls, songs_file, audio_dir, spotdl_home, logs_dir, dry_run=False):
+    def fake_run_spotdl_for_song_list(*, urls, songs_file, audio_dir, spotdl_home, logs_dir, dry_run=False, tools_dir=None):
+        assert tools_dir is None
         requested_batches.append(list(urls))
         requested = write_songs_file(songs_file, urls)
         logs_dir.mkdir(parents=True, exist_ok=True)
@@ -386,10 +390,10 @@ def test_cli_cache_root_batches_only_missing_audio_and_reuses_on_second_run(monk
         "https://open.spotify.com/track/third",
     ]
     payload = json.loads((cache_root / "studify-cache.json").read_text(encoding="utf-8"))
-    assert payload["downloads"]["spotify:track:first"]["status"] == "audio"
-    assert payload["downloads"]["spotify:track:second"]["status"] == "audio"
-    assert payload["downloads"]["spotify:track:third"]["status"] == "audio"
-    assert payload["playlists"]["spotify:playlist:playlist-id-123"]["trackKeys"] == [
+    assert payload["songs"]["spotify:track:first"]["music"]["status"] == "audio"
+    assert payload["songs"]["spotify:track:second"]["music"]["status"] == "audio"
+    assert payload["songs"]["spotify:track:third"]["music"]["status"] == "audio"
+    assert [track["uri"] for track in payload["playlists"]["spotify:playlist:playlist-id-123"]["tracks"]] == [
         "spotify:track:first",
         "spotify:track:second",
         "spotify:track:third",
@@ -404,6 +408,89 @@ def test_cli_cache_root_batches_only_missing_audio_and_reuses_on_second_run(monk
     assert cli.main(args) == 0
     assert requested_batches[1] == []
     assert (cache_root / "tmp" / "songs.txt").read_text(encoding="utf-8") == ""
+
+
+def test_read_cache_migrates_v2_atomically_once_with_backup(tmp_path: Path):
+    cache_path = tmp_path / "studify-cache.json"
+    playlist_uri = "spotify:playlist:legacy"
+    first_uri = "spotify:track:first"
+    second_uri = "spotify:track:second"
+    source = {
+        "schemaVersion": 2,
+        "updatedAt": "2026-01-01T00:00:00Z",
+        "playlists": {
+            playlist_uri: {
+                "uri": playlist_uri,
+                "name": "Legacy",
+                "imageUrl": str(tmp_path / "artwork" / "playlist.jpg"),
+                "remoteImageUrl": "https://images.example/playlist.jpg",
+                "trackRefs": [
+                    {"songKey": second_uri, "position": 1},
+                    {"songKey": first_uri, "position": 2},
+                ],
+            }
+        },
+        "songs": {
+            first_uri: {"uri": first_uri, "title": "First", "artists": ["One"]},
+            second_uri: {"uri": second_uri, "title": "Second", "artists": ["Two"]},
+        },
+        "songPlaylists": {
+            first_uri: [{"playlistKey": playlist_uri, "playlistName": "Legacy", "position": 2}],
+            second_uri: [{"playlistKey": playlist_uri, "playlistName": "Legacy", "position": 1}],
+        },
+        "downloads": {
+            first_uri: {"status": "audio", "localFilePath": str(tmp_path / "audio" / "first.mp3")},
+            second_uri: {"status": "metadata"},
+        },
+    }
+    original = json.dumps(source, indent=2) + "\n"
+    cache_path.write_text(original, encoding="utf-8")
+
+    migrated = read_studify_cache(cache_path)
+    assert migrated["schemaVersion"] == 3
+    assert [track["uri"] for track in migrated["playlists"][playlist_uri]["tracks"]] == [second_uri, first_uri]
+    assert migrated["songs"][first_uri]["playlists"][0]["position"] == 2
+    assert migrated["playlists"][playlist_uri]["image"]["local"] == "artwork/playlist.jpg"
+    assert migrated["songs"][first_uri]["music"]["local"] == "audio/first.mp3"
+    backup = tmp_path / "studify-cache.pre-v3.json"
+    assert backup.read_text(encoding="utf-8") == original
+
+    read_studify_cache(cache_path)
+    assert backup.read_text(encoding="utf-8") == original
+
+
+def test_read_cache_migrates_v1_manifest_and_preserves_membership(tmp_path: Path):
+    cache_path = tmp_path / "studify-cache.json"
+    playlist_uri = "spotify:playlist:legacy"
+    song_uri = "spotify:track:first"
+    cache_path.write_text(json.dumps({
+        "schemaVersion": 1,
+        "profile": {"builtAt": "2026-01-01T00:00:00Z"},
+        "playlists": {playlist_uri: {"uri": playlist_uri, "name": "Legacy"}},
+        "tracks": {song_uri: {"uri": song_uri, "title": "First", "artists": ["One"]}},
+        "playlistTracks": {playlist_uri: [{"trackKey": song_uri, "position": 1}]},
+        "downloads": {song_uri: {"status": "audio", "localMediaUrl": str(tmp_path / "audio" / "first.mp3")}},
+    }), encoding="utf-8")
+
+    migrated = read_studify_cache(cache_path)
+    assert migrated["schemaVersion"] == 3
+    assert migrated["playlists"][playlist_uri]["tracks"][0]["uri"] == song_uri
+    assert migrated["songs"][song_uri]["playlists"][0]["uri"] == playlist_uri
+    assert migrated["songs"][song_uri]["music"]["status"] == "audio"
+
+
+def test_read_cache_rejects_malformed_cache_without_replacing_it(tmp_path: Path):
+    cache_path = tmp_path / "studify-cache.json"
+    original = '{"schemaVersion":2,"playlists":[]}'
+    cache_path.write_text(original, encoding="utf-8")
+
+    try:
+        read_studify_cache(cache_path)
+        raise AssertionError("malformed cache unexpectedly migrated")
+    except CacheMigrationError as exc:
+        assert "rebuild-required" in str(exc)
+    assert cache_path.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "studify-cache.pre-v3.json").exists()
 
 
 def test_get_access_token_chooses_most_recent_cached_token(tmp_path: Path, monkeypatch):

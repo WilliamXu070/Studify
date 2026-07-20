@@ -8,6 +8,7 @@ const {
   buildMetadataCache,
   mergeStudifyCaches,
   migrateToV3,
+  readAndMigrateStudifyCache,
   writeStudifyCache
 } = require("../src/studify-cache");
 
@@ -252,4 +253,91 @@ test("applyAudioFilesToCache marks matching schema v3 songs as audio", () => {
   assert.equal(updated.songs[FIRST_TRACK].music.status, "audio");
   assert.equal(updated.songs[FIRST_TRACK].music.local, "audio/aaaaaaaaaaaaaaaaaaaaaa.mp3");
   assert.equal(updated.songs[SECOND_TRACK].music.status, "metadata");
+});
+
+test("readAndMigrateStudifyCache atomically migrates v2 once and preserves backup, order, memberships, artwork, and audio", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-cache-v2-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  const source = {
+    schemaVersion: 2,
+    updatedAt: "2026-01-01T00:00:00Z",
+    playlists: {
+      [PLAYLIST_KEY]: {
+        key: PLAYLIST_KEY,
+        name: "Migration Test",
+        ownerName: "Owner",
+        imageUrl: path.join(root, "artwork", "playlist.jpg"),
+        remoteImageUrl: "https://images.example/playlist.jpg",
+        trackRefs: [
+          { songKey: SECOND_TRACK, position: 1 },
+          { songKey: FIRST_TRACK, position: 2 }
+        ]
+      }
+    },
+    songs: {
+      [FIRST_TRACK]: { uri: FIRST_TRACK, title: "First", artists: ["One"], imageUrl: "https://images.example/first.jpg" },
+      [SECOND_TRACK]: { uri: SECOND_TRACK, title: "Second", artists: ["Two"] }
+    },
+    songPlaylists: {
+      [FIRST_TRACK]: [{ playlistKey: PLAYLIST_KEY, playlistName: "Migration Test", position: 2 }],
+      [SECOND_TRACK]: [{ playlistKey: PLAYLIST_KEY, playlistName: "Migration Test", position: 1 }]
+    },
+    downloads: {
+      [FIRST_TRACK]: { status: "audio", localFilePath: path.join(root, "media", "first.mp3") },
+      [SECOND_TRACK]: { status: "metadata" }
+    }
+  };
+  const original = `${JSON.stringify(source, null, 2)}\n`;
+  fs.mkdirSync(path.join(root, "media"), { recursive: true });
+  fs.writeFileSync(path.join(root, "media", "first.mp3"), "audio");
+  fs.writeFileSync(cachePath, original);
+
+  const first = readAndMigrateStudifyCache(cachePath, { cacheRoot: root });
+  assert.equal(first.migrated, true);
+  assert.equal(first.sourceVersion, 2);
+  assert.equal(first.cache.schemaVersion, 3);
+  assert.deepEqual(first.cache.playlists[PLAYLIST_KEY].tracks.map((track) => track.uri), [SECOND_TRACK, FIRST_TRACK]);
+  assert.equal(first.cache.songs[FIRST_TRACK].playlists[0].position, 2);
+  assert.equal(first.cache.playlists[PLAYLIST_KEY].image.local, "artwork/playlist.jpg");
+  assert.equal(first.cache.songs[FIRST_TRACK].music.local, "media/first.mp3");
+  assert.equal(fs.readFileSync(path.join(root, "studify-cache.pre-v3.json"), "utf8"), original);
+
+  const second = readAndMigrateStudifyCache(cachePath, { cacheRoot: root });
+  assert.equal(second.migrated, false);
+  assert.equal(second.sourceVersion, 3);
+  assert.equal(fs.readFileSync(path.join(root, "studify-cache.pre-v3.json"), "utf8"), original);
+});
+
+test("readAndMigrateStudifyCache migrates v1 library manifests", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-cache-v1-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  fs.writeFileSync(cachePath, JSON.stringify({
+    schemaVersion: 1,
+    profile: { builtAt: "2026-01-01T00:00:00Z" },
+    playlists: { [PLAYLIST_KEY]: { uri: PLAYLIST_KEY, name: "Legacy" } },
+    tracks: { [FIRST_TRACK]: { uri: FIRST_TRACK, title: "First", artists: ["One"] } },
+    playlistTracks: { [PLAYLIST_KEY]: [{ trackKey: FIRST_TRACK, position: 1 }] },
+    downloads: { [FIRST_TRACK]: { status: "audio", localMediaUrl: path.join(root, "media", "first.mp3") } },
+    artwork: {},
+    indexes: { defaultPlaylistKey: PLAYLIST_KEY }
+  }));
+
+  const result = readAndMigrateStudifyCache(cachePath, { cacheRoot: root });
+  assert.equal(result.cache.schemaVersion, 3);
+  assert.equal(result.cache.playlists[PLAYLIST_KEY].tracks[0].uri, FIRST_TRACK);
+  assert.equal(result.cache.songs[FIRST_TRACK].playlists[0].uri, PLAYLIST_KEY);
+  assert.equal(result.cache.songs[FIRST_TRACK].music.local, "media/first.mp3");
+});
+
+test("readAndMigrateStudifyCache rejects malformed caches without replacing them", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-cache-bad-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  const original = '{"schemaVersion":2,"playlists":[]}';
+  fs.writeFileSync(cachePath, original);
+  assert.throws(
+    () => readAndMigrateStudifyCache(cachePath, { cacheRoot: root }),
+    (error) => error.code === "STUDIFY_CACHE_REBUILD_REQUIRED" && /rebuild-required/.test(error.message)
+  );
+  assert.equal(fs.readFileSync(cachePath, "utf8"), original);
+  assert.equal(fs.existsSync(path.join(root, "studify-cache.pre-v3.json")), false);
 });

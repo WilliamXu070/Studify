@@ -281,37 +281,36 @@ function Merge-StudifyLibraryManifest {
         [bool]$UseIncomingDefault
     )
 
-    if ($null -eq $Existing -or -not $Existing.playlists -or -not $Existing.tracks -or -not $Existing.playlistTracks) {
+    if ($null -eq $Existing -or $Existing.schemaVersion -ne 3 -or -not $Existing.playlists -or -not $Existing.songs) {
         return $Incoming
     }
 
     $mergedPlaylists = ConvertTo-PropertyMap -Value $Existing.playlists
-    $mergedTracks = ConvertTo-PropertyMap -Value $Existing.tracks
-    $mergedPlaylistTracks = ConvertTo-PropertyMap -Value $Existing.playlistTracks
-    $mergedDownloads = ConvertTo-PropertyMap -Value $Existing.downloads
-    $mergedArtwork = ConvertTo-PropertyMap -Value $Existing.artwork
-    $mergedIndexes = ConvertTo-PropertyMap -Value $Existing.indexes
+    $mergedSongs = ConvertTo-PropertyMap -Value $Existing.songs
 
     Copy-PropertyMapEntries -Target $mergedPlaylists -Source $Incoming.playlists
-    Copy-PropertyMapEntries -Target $mergedTracks -Source $Incoming.tracks
-    Copy-PropertyMapEntries -Target $mergedPlaylistTracks -Source $Incoming.playlistTracks
-    Copy-PropertyMapEntries -Target $mergedDownloads -Source $Incoming.downloads
-    Copy-PropertyMapEntries -Target $mergedArtwork -Source $Incoming.artwork
-
-    $incomingDefault = $Incoming.indexes.defaultPlaylistKey
-    if ($UseIncomingDefault -or -not $mergedIndexes.Contains('defaultPlaylistKey') -or -not $mergedIndexes['defaultPlaylistKey']) {
-        $mergedIndexes['defaultPlaylistKey'] = $incomingDefault
+    foreach ($songKey in (ConvertTo-PropertyMap -Value $Incoming.songs).Keys) {
+        $incomingSong = (ConvertTo-PropertyMap -Value $Incoming.songs)[$songKey]
+        if ($mergedSongs.Contains($songKey)) {
+            $existingSong = $mergedSongs[$songKey]
+            $memberships = @($existingSong.playlists) + @($incomingSong.playlists)
+            $membershipMap = [ordered]@{}
+            foreach ($membership in $memberships) {
+                if ($membership.uri) { $membershipMap[[string]$membership.uri] = $membership }
+            }
+            $incomingSong.playlists = @($membershipMap.Values)
+            if (-not $incomingSong.music.local -and $existingSong.music.local) {
+                $incomingSong.music = $existingSong.music
+            }
+        }
+        $mergedSongs[$songKey] = $incomingSong
     }
 
     return [ordered]@{
-        schemaVersion = 1
-        profile = $Incoming.profile
+        schemaVersion = 3
+        updatedAt = (Get-Date).ToUniversalTime().ToString('o')
         playlists = $mergedPlaylists
-        tracks = $mergedTracks
-        playlistTracks = $mergedPlaylistTracks
-        downloads = $mergedDownloads
-        artwork = $mergedArtwork
-        indexes = $mergedIndexes
+        songs = $mergedSongs
     }
 }
 
@@ -336,8 +335,7 @@ function New-StudifyLibraryManifest {
     }
 
     $playlistKey = Get-PlaylistKey -PlaylistUri $PlaylistUri -PlaylistName $PlaylistName -OwnerName $ownerName
-    $trackMap = [ordered]@{}
-    $downloadMap = [ordered]@{}
+    $songMap = [ordered]@{}
     $playlistTrackRows = @()
     $position = 0
 
@@ -352,99 +350,61 @@ function New-StudifyLibraryManifest {
             })
         }
 
-        if (-not $trackMap.Contains($trackKey)) {
-            $trackMap[$trackKey] = [ordered]@{
-                key = $trackKey
-                uri = $track.uri
-                title = $track.title
-                artists = $artists
+        if (-not $songMap.Contains($trackKey)) {
+            $imageCandidates = @($track.imageCandidates | Where-Object { $_ } | Select-Object -Unique)
+            $songMap[$trackKey] = [ordered]@{
+                uri = $trackKey
+                id = if ($trackKey -match '^spotify:track:(.+)$') { $Matches[1] } else { '' }
+                name = $track.title
+                authors = $artists
                 album = $track.album
-                duration = $track.duration
-                durationMs = $durationMs
-                imageUrl = $track.imageUrl
-                imageCandidates = @($track.imageCandidates | Where-Object { $_ } | Select-Object -Unique)
-                explicit = [bool]$track.explicit
-                sourceRefs = @(
+                image = [ordered]@{
+                    local = ''
+                    remote = if ($track.imageUrl) { [string]$track.imageUrl } else { '' }
+                    candidates = $imageCandidates
+                }
+                music = [ordered]@{
+                    local = if ($track.localDownloadAvailable) { [string]$track.localDownloadUrl } else { '' }
+                    status = if ($track.localDownloadAvailable) { 'audio' } else { 'metadata' }
+                }
+                lengthMs = $durationMs
+                lengthText = [string]$track.duration
+                playlists = @(
                     [ordered]@{
-                        source = 'seed-cache'
-                        seedPath = $SeedPath
-                        playlistKey = $playlistKey
+                        uri = $playlistKey
+                        name = $PlaylistName
+                        position = $position
+                        dateAdded = ''
+                        dateAddedTimestamp = $null
                     }
                 )
             }
         }
 
-        $available = [bool]$track.localDownloadAvailable
-        $downloadMap[$trackKey] = [ordered]@{
-            trackKey = $trackKey
-            available = $available
-            localPath = $track.localDownloadPath
-            localFileName = $track.localDownloadFile
-            localMediaUrl = $track.localDownloadUrl
-            fileSize = $null
-            modifiedAt = $null
-            matchMethod = if ($available) { 'title-filename' } else { 'none' }
-            matchScore = if ($available) { 1.0 } else { 0.0 }
-            unavailableReason = if ($available) { $null } else { $track.unavailableReason }
-        }
-
         $playlistTrackRows += [ordered]@{
-            playlistKey = $playlistKey
-            trackKey = $trackKey
+            uri = $trackKey
             position = $position
-            addedAt = $null
-            availableOffline = $available
-            unavailableReason = if ($available) { $null } else { $track.unavailableReason }
+            dateAdded = ''
+            dateAddedTimestamp = $null
+            addedBy = ''
         }
-    }
-
-    $availableCount = @($playlistTrackRows | Where-Object { $_.availableOffline }).Count
-    $unavailableCount = @($playlistTrackRows | Where-Object { -not $_.availableOffline }).Count
-    $downloadStatus = if ($availableCount -le 0) {
-        'none'
-    }
-    elseif ($unavailableCount -le 0) {
-        'complete'
-    }
-    else {
-        'partial'
     }
 
     $playlists = [ordered]@{}
     $playlists[$playlistKey] = [ordered]@{
-        key = $playlistKey
-        uri = $PlaylistUri
+        uri = $playlistKey
+        id = if ($playlistKey -match '^spotify:playlist:(.+)$') { $Matches[1] } else { '' }
         name = $PlaylistName
-        ownerName = $ownerName
-        ownerType = ''
-        imageUrl = $null
-        imageCandidates = @()
-        source = 'seed-cache'
-        trackCount = $playlistTrackRows.Count
-        downloadStatus = $downloadStatus
-        availableTrackCount = $availableCount
-        unavailableTrackCount = $unavailableCount
+        owner = $ownerName
+        image = [ordered]@{ local = ''; remote = ''; candidates = @() }
+        tracks = $playlistTrackRows
     }
 
-    $playlistTracks = [ordered]@{}
-    $playlistTracks[$playlistKey] = $playlistTrackRows
-
     return [ordered]@{
-        schemaVersion = 1
-        profile = [ordered]@{
-            name = $Profile
-            builtAt = (Get-Date).ToUniversalTime().ToString('o')
-            localDownloadsPath = $HardcodedLocalDownloadsPath
-            localMediaBaseUrl = $HardcodedLocalMediaBaseUrl
-        }
+        schemaVersion = 3
+        updatedAt = (Get-Date).ToUniversalTime().ToString('o')
         playlists = $playlists
-        tracks = $trackMap
-        playlistTracks = $playlistTracks
-        downloads = $downloadMap
-        artwork = [ordered]@{}
-        indexes = [ordered]@{
-            defaultPlaylistKey = $playlistKey
-        }
+        songs = $songMap
     }
 }
 
@@ -618,7 +578,6 @@ $fixture = [ordered]@{
     probe = [bool]$Probe -and -not $NoProbe
     deepElementPatch = [bool]$DeepElementPatch
     patchNetworkData = [bool]$PatchNetworkData
-    renderSeededPlaylistFallback = $true
     playlistName = $sourcePlaylist
     playlistUri = $seed.playlistUri
     seedPath = $resolvedSeedPath
@@ -654,8 +613,8 @@ if (-not $ReplaceLibrary -and (Test-Path -LiteralPath $libraryPath -PathType Lea
 
 if ($existingLibrary) {
     $library = Merge-StudifyLibraryManifest -Existing $existingLibrary -Incoming $library -UseIncomingDefault ([bool]$SetDefaultPlaylist)
-    $fixture['library'] = $library
 }
+$fixture['library'] = $library
 
 $libraryJson = $library | ConvertTo-Json -Depth 30
 [System.IO.File]::WriteAllText($libraryPath, $libraryJson + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))

@@ -47,10 +47,9 @@ function canonicalPlaylistUri(playlist) {
   return id ? `spotify:playlist:${id}` : "";
 }
 
-function expectedCountForPlaylist(playlistName, expectedTrackCount) {
+function expectedCountForPlaylist(_playlistName, expectedTrackCount) {
   const explicit = Number(expectedTrackCount || 0);
   if (Number.isInteger(explicit) && explicit > 0) return explicit;
-  if (String(playlistName || "").trim().toLowerCase() === "kale") return 208;
   return 0;
 }
 

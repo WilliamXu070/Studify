@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-07-20T03:27:37-04:00",
+  "suiteId": "golden-production",
+  "profile": "default",
+  "launch": {
+    "online": true,
+    "studifyHelper": true,
+    "studifyInitialMode": "online",
+    "workspaceState": "reused"
+  },
+  "versions": {
+    "spotify": "1.2.81.264",
+    "spotXBaseCommit": "3284673df69e276c5c0ee90bb1cc9185cecb9ad4"
+  },
+  "resolvedAliases": {
+    "primaryCachedPlaylist": {
+      "minimumPlayableRows": 1
+    }
+  }
+}

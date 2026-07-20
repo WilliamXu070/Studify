@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "golden-production",
+  "status": "passed",
+  "totalFlows": 6,
+  "passedFlows": 6,
+  "acceptance": {
+    "spotifyOnlineReady": true,
+    "spotifyOfflineSignalActive": true,
+    "nativeSpotifySurfacesRequired": true,
+    "nativePlaylistRowsMapped": 4,
+    "playableRows": 3,
+    "unavailableRows": 1,
+    "unavailableRowSelectableWithoutPlayback": true,
+    "spotifyUnavailableToastSuppressed": true,
+    "cachedPlaybackThroughNativeControls": true,
+    "nextPrevious": true,
+    "returnOnlineReleasesNativeBottomPlayer": true,
+    "legacyReplacementSurfaceVisible": false
+  }
+}

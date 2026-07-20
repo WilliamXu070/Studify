@@ -19,6 +19,20 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
+EXPORTER_SRC = Path(__file__).resolve().parent / "studify-exporter" / "src"
+if str(EXPORTER_SRC) not in sys.path:
+    sys.path.insert(0, str(EXPORTER_SRC))
+
+from studify_exporter.spotify_client import Playlist as ExporterPlaylist
+from studify_exporter.studify_library import (
+    build_studify_cache as build_v3_cache,
+    empty_studify_cache as empty_v3_cache,
+    merge_studify_caches as merge_v3_caches,
+    migrate_to_v3,
+    read_studify_cache as read_v3_cache,
+    write_studify_cache as write_v3_cache,
+)
+
 
 EXPORTIFY_CLIENT_ID = "d99b082b01d74d61a100c9a0e056380b"
 EXPORTIFY_SCOPE = "playlist-read-private playlist-read-collaborative user-library-read"
@@ -310,12 +324,12 @@ class MediaHandler(BaseHTTPRequestHandler):
                     raw_body = self.rfile.read(min(length, 1024 * 1024 * 10))
             payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
             incoming = payload.get("cache") if isinstance(payload, dict) else None
-            if not isinstance(incoming, dict) or incoming.get("schemaVersion") != 2:
+            if not isinstance(incoming, dict) or incoming.get("schemaVersion") not in (1, 2, 3):
                 self._send_json(
                     {
                         "ok": False,
                         "status": "failed",
-                        "error": "cache-import requires cache.schemaVersion 2.",
+                        "error": "cache-import requires a supported Studify schemaVersion (1, 2, or 3).",
                     },
                     400,
                 )
@@ -328,12 +342,19 @@ class MediaHandler(BaseHTTPRequestHandler):
                     "cachePath": str(self.server.cache_file),
                     "playlistCount": len(cache.get("playlists") or {}),
                     "songCount": len(cache.get("songs") or {}),
-                    "downloadCount": len(cache.get("downloads") or {}),
+                    "downloadCount": sum(
+                        1
+                        for song in (cache.get("songs") or {}).values()
+                        if isinstance(song, dict)
+                        and isinstance(song.get("music"), dict)
+                        and str(song["music"].get("status") or "").lower() == "audio"
+                    ),
                     "audioCount": sum(
                         1
-                        for download in (cache.get("downloads") or {}).values()
-                        if isinstance(download, dict)
-                        and str(download.get("status") or "").lower() == "audio"
+                        for song in (cache.get("songs") or {}).values()
+                        if isinstance(song, dict)
+                        and isinstance(song.get("music"), dict)
+                        and str(song["music"].get("status") or "").lower() == "audio"
                     ),
                 }
             )
@@ -463,18 +484,7 @@ class MediaHandler(BaseHTTPRequestHandler):
 
 
 def empty_studify_cache():
-    return {
-        "schemaVersion": 2,
-        "playlists": {},
-        "songs": {},
-        "songPlaylists": {},
-        "downloads": {},
-        "indexes": {
-            "playlistAliases": {},
-            "songAliases": {},
-            "downloadedSongKeys": [],
-        },
-    }
+    return empty_v3_cache()
 
 
 def safe_unquote(value):
@@ -657,6 +667,11 @@ def rewrite_cache_urls(cache, cache_root, port):
     base_url = f"http://127.0.0.1:{port}/media-cache"
     for playlist in (cache.get("playlists") or {}).values():
         if isinstance(playlist, dict):
+            if isinstance(playlist.get("image"), dict):
+                playlist["image"]["local"] = as_local_url(
+                    cache_root, base_url, playlist["image"].get("local")
+                ) or playlist["image"].get("local", "")
+                continue
             playlist["imageUrl"] = as_local_url(
                 cache_root, base_url, playlist.get("imageUrl")
             ) or playlist.get("imageUrl", "")
@@ -667,6 +682,16 @@ def rewrite_cache_urls(cache, cache_root, port):
                     ) or candidate.get("url", "")
     for song in (cache.get("songs") or {}).values():
         if isinstance(song, dict):
+            if isinstance(song.get("image"), dict):
+                song["image"]["local"] = as_local_url(
+                    cache_root, base_url, song["image"].get("local")
+                ) or song["image"].get("local", "")
+            if isinstance(song.get("music"), dict):
+                song["music"]["local"] = as_local_url(
+                    cache_root, base_url, song["music"].get("local")
+                ) or song["music"].get("local", "")
+            if isinstance(song.get("image"), dict) or isinstance(song.get("music"), dict):
+                continue
             song["imageUrl"] = as_local_url(
                 cache_root, base_url, song.get("imageUrl")
             ) or song.get("imageUrl", "")
@@ -686,82 +711,6 @@ def rewrite_cache_urls(cache, cache_root, port):
                 download["localMediaUrl"] = local_url
                 download["localDownloadUrl"] = local_url
     return cache
-
-
-def normalize_studify_cache(cache):
-    normalized = empty_studify_cache()
-    if not isinstance(cache, dict):
-        return normalized
-    normalized["updatedAt"] = str(cache.get("updatedAt") or "")
-    for key in ("playlists", "songs", "songPlaylists", "downloads"):
-        value = cache.get(key)
-        normalized[key] = value if isinstance(value, dict) else {}
-    indexes = cache.get("indexes") if isinstance(cache.get("indexes"), dict) else {}
-    normalized["indexes"]["playlistAliases"] = (
-        indexes.get("playlistAliases")
-        if isinstance(indexes.get("playlistAliases"), dict)
-        else {}
-    )
-    normalized["indexes"]["songAliases"] = (
-        indexes.get("songAliases") if isinstance(indexes.get("songAliases"), dict) else {}
-    )
-    downloaded = indexes.get("downloadedSongKeys")
-    normalized["indexes"]["downloadedSongKeys"] = downloaded if isinstance(downloaded, list) else []
-    return normalized
-
-
-def listify(value):
-    return value if isinstance(value, list) else []
-
-
-def merge_memberships(current, incoming):
-    by_playlist = {}
-    for membership in listify(current) + listify(incoming):
-        if not isinstance(membership, dict):
-            continue
-        playlist = str(membership.get("playlistKey") or "")
-        if not playlist:
-            continue
-        existing = by_playlist.get(playlist) or {}
-        merged = dict(existing)
-        merged.update(membership)
-        by_playlist[playlist] = merged
-    return list(by_playlist.values())
-
-
-def refresh_downloaded_song_keys(cache):
-    downloads = cache.get("downloads") if isinstance(cache.get("downloads"), dict) else {}
-    cache.setdefault("indexes", {}).setdefault("downloadedSongKeys", [])
-    cache["indexes"]["downloadedSongKeys"] = [
-        song_key
-        for song_key, download in downloads.items()
-        if isinstance(download, dict) and str(download.get("status") or "").lower() == "audio"
-    ]
-
-
-def merge_studify_caches(existing, incoming):
-    merged = normalize_studify_cache(existing)
-    next_cache = normalize_studify_cache(incoming)
-    merged["updatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    merged["playlists"].update(next_cache["playlists"])
-    merged["songs"].update(next_cache["songs"])
-    for song_key, memberships in next_cache["songPlaylists"].items():
-        merged["songPlaylists"][song_key] = merge_memberships(
-            merged["songPlaylists"].get(song_key), memberships
-        )
-    for song_key, next_download in next_cache["downloads"].items():
-        current_download = merged["downloads"].get(song_key)
-        if (
-            isinstance(current_download, dict)
-            and str(current_download.get("status") or "").lower() == "audio"
-        ):
-            merged["downloads"][song_key] = dict(current_download)
-        else:
-            merged["downloads"][song_key] = dict(next_download)
-    merged["indexes"]["playlistAliases"].update(next_cache["indexes"]["playlistAliases"])
-    merged["indexes"]["songAliases"].update(next_cache["indexes"]["songAliases"])
-    refresh_downloaded_song_keys(merged)
-    return merged
 
 
 class StudifyServer(ThreadingHTTPServer):
@@ -1464,9 +1413,10 @@ class StudifyServer(ThreadingHTTPServer):
                 trackCount=len(items),
                 audioCount=sum(
                     1
-                    for download in (merged.get("downloads") or {}).values()
-                    if isinstance(download, dict)
-                    and str(download.get("status") or "").lower() == "audio"
+                    for song in (merged.get("songs") or {}).values()
+                    if isinstance(song, dict)
+                    and isinstance(song.get("music"), dict)
+                    and str(song["music"].get("status") or "").lower() == "audio"
                 ),
                 error="",
             )
@@ -1568,146 +1518,29 @@ class StudifyServer(ThreadingHTTPServer):
         playlist_id = str(playlist.get("id") or playlist_id_from_ref(playlist.get("uri")) or "")
         if not playlist_id:
             raise RuntimeError("Spotify playlist response did not include an id.")
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        p_key = f"spotify:playlist:{playlist_id}"
-        playlist_uri = str(playlist.get("uri") or p_key)
-        playlist_href = str(((playlist.get("external_urls") or {}).get("spotify")) or playlist.get("href") or f"https://open.spotify.com/playlist/{playlist_id}")
-        playlist_name = str(playlist.get("name") or "Spotify playlist")
         owner = playlist.get("owner") if isinstance(playlist.get("owner"), dict) else {}
-        owner_name = str(owner.get("display_name") or owner.get("id") or "")
-        playlist_images = playlist.get("images") if isinstance(playlist.get("images"), list) else []
-        refs = []
-        cache = empty_studify_cache()
-        cache["updatedAt"] = now
-        for alias in (playlist_name, playlist_uri, playlist_href, playlist_id, p_key):
-            if alias:
-                cache["indexes"]["playlistAliases"][str(alias)] = p_key
-        for index, item in enumerate(items if isinstance(items, list) else [], start=1):
-            if not isinstance(item, dict):
-                continue
-            track = item.get("track") if isinstance(item.get("track"), dict) else {}
-            if not track or str(track.get("type") or "track").lower() != "track":
-                continue
-            uri = str(track.get("uri") or "")
-            if not uri:
-                track_id = str(track.get("id") or "")
-                uri = f"spotify:track:{track_id}" if track_id else ""
-            if not uri:
-                continue
-            song_key = uri
-            album = track.get("album") if isinstance(track.get("album"), dict) else {}
-            artists = track.get("artists") if isinstance(track.get("artists"), list) else []
-            artist_names = [
-                str(artist.get("name") or "")
-                for artist in artists
-                if isinstance(artist, dict) and artist.get("name")
-            ]
-            album_images = album.get("images") if isinstance(album.get("images"), list) else []
-            remote_image = best_image_url(album_images)
-            added_at = str(item.get("added_at") or "")
-            added_ts = timestamp_ms(added_at)
-            duration_ms = track.get("duration_ms")
-            cache["songs"][song_key] = {
-                "songKey": song_key,
-                "key": song_key,
-                "uri": uri,
-                "spotifyHref": str(((track.get("external_urls") or {}).get("spotify")) or track.get("href") or ""),
-                "title": str(track.get("name") or "Untitled track"),
-                "artists": artist_names,
-                "artistList": artist_names,
-                "album": str(album.get("name") or ""),
-                "albumUri": str(album.get("uri") or ""),
-                "duration": duration_text_from_ms(duration_ms),
-                "durationMs": duration_ms,
-                "explicit": bool(track.get("explicit")),
-                "imageUrl": remote_image,
-                "remoteImageUrl": remote_image,
-                "imageCandidates": image_candidates(album_images),
-                "metadataAvailable": True,
-            }
-            ref = {
-                "songKey": song_key,
-                "trackKey": song_key,
-                "playlistKey": p_key,
-                "playlistName": playlist_name,
-                "position": len(refs) + 1,
-                "dateAdded": added_at,
-                "dateAddedText": added_at,
-                "dateAddedTimestamp": added_ts,
-                "addedBy": str(((item.get("added_by") or {}).get("id")) or ((item.get("added_by") or {}).get("uri")) or ""),
-                "capturedAt": now,
-            }
-            refs.append(ref)
-            cache["songPlaylists"][song_key] = [
-                {
-                    "playlistKey": p_key,
-                    "playlistName": playlist_name,
-                    "position": ref["position"],
-                    "dateAddedText": added_at,
-                    "dateAddedTimestamp": added_ts,
-                    "seenAt": now,
-                }
-            ]
-            cache["downloads"][song_key] = {
-                "songKey": song_key,
-                "status": "metadata",
-                "localMediaUrl": "",
-                "localDownloadUrl": "",
-                "localFileName": "",
-                "localDownloadFile": "",
-                "localFilePath": "",
-                "downloadedAt": now,
-                "sourcePlaylistKey": p_key,
-                "sourcePlaylistName": playlist_name,
-                "unavailableReason": "metadata exported; local audio not matched",
-            }
-            cache["indexes"]["songAliases"][song_key] = song_key
-            track_id = track_id_from_uri(song_key)
-            if track_id:
-                cache["indexes"]["songAliases"][track_id] = song_key
-        cache["playlists"][p_key] = {
-            "key": p_key,
-            "playlistKey": p_key,
-            "uri": playlist_uri,
-            "href": playlist_href,
-            "name": playlist_name,
-            "ownerName": owner_name,
-            "imageUrl": best_image_url(playlist_images),
-            "remoteImageUrl": best_image_url(playlist_images),
-            "imageCandidates": image_candidates(playlist_images),
-            "source": "studify-server-exportify",
-            "trackCount": len(refs),
-            "availableTrackCount": 0,
-            "unavailableTrackCount": len(refs),
-            "downloadStatus": "metadata",
-            "trackRefs": refs,
-            "trackKeys": [ref["songKey"] for ref in refs],
-            "capturedAt": now,
-        }
-        return cache
+        images = playlist.get("images") if isinstance(playlist.get("images"), list) else []
+        model = ExporterPlaylist(
+            id=playlist_id,
+            name=str(playlist.get("name") or "Spotify playlist"),
+            tracks_total=len(items if isinstance(items, list) else []),
+            owner_name=str(owner.get("display_name") or owner.get("id") or ""),
+            uri=str(playlist.get("uri") or f"spotify:playlist:{playlist_id}"),
+            href=str(((playlist.get("external_urls") or {}).get("spotify")) or playlist.get("href") or ""),
+            image_url=best_image_url(images),
+        )
+        return build_v3_cache(model, items if isinstance(items, list) else [], download_images=False)
 
     def read_studify_cache(self):
         if not self.cache_file.exists():
             raise FileNotFoundError(str(self.cache_file))
-        with self.cache_file.open("r", encoding="utf-8-sig") as handle:
-            cache = json.load(handle)
-        if not isinstance(cache, dict):
-            return empty_studify_cache()
+        cache = read_v3_cache(self.cache_file)
         return rewrite_cache_urls(cache, self.cache_root, self.server_address[1])
 
     def import_studify_cache(self, incoming):
-        existing = empty_studify_cache()
-        if self.cache_file.exists():
-            with self.cache_file.open("r", encoding="utf-8-sig") as handle:
-                parsed = json.load(handle)
-            if isinstance(parsed, dict):
-                existing = parsed
-        merged = merge_studify_caches(existing, incoming)
-        self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-        self.cache_file.write_text(
-            json.dumps(merged, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        existing = read_v3_cache(self.cache_file) if self.cache_file.exists() else empty_v3_cache()
+        merged = merge_v3_caches(existing, migrate_to_v3(incoming, self.cache_file.parent))
+        write_v3_cache(merged, self.cache_file)
         return merged
 
     def _studify_tools_dir(self):

@@ -13,13 +13,13 @@ const {
 const PLAYLIST_ID = "AbCdEfGhIjKlMnOpQrStUv";
 const PLAYLIST_URI = `spotify:playlist:${PLAYLIST_ID}`;
 
-function mockPlaylist(name = "Kale") {
+function mockPlaylist(name = "Fixture Playlist") {
   return {
     id: PLAYLIST_ID,
     uri: PLAYLIST_URI,
     href: `https://api.spotify.com/v1/playlists/${PLAYLIST_ID}`,
     name,
-    owner: { display_name: "William" },
+    owner: { display_name: "Fixture Owner" },
     external_urls: { spotify: `https://open.spotify.com/playlist/${PLAYLIST_ID}` }
   };
 }
@@ -41,11 +41,9 @@ function mockItem(id, name, position) {
   };
 }
 
-test("expectedCountForPlaylist defaults Kale to 208", () => {
-  assert.equal(expectedCountForPlaylist("Kale", 0), 208);
-  assert.equal(expectedCountForPlaylist("kale", 0), 208);
-  assert.equal(expectedCountForPlaylist("Test", 3), 3);
-  assert.equal(expectedCountForPlaylist("Test", 0), 0);
+test("expectedCountForPlaylist uses only the fixture-defined count", () => {
+  assert.equal(expectedCountForPlaylist("Fixture Playlist", 3), 3);
+  assert.equal(expectedCountForPlaylist("Fixture Playlist", 0), 0);
 });
 
 test("buildDiscoveryManifest preserves Spotify identity and marks every track pending_search", () => {
@@ -70,10 +68,11 @@ test("buildDiscoveryManifest preserves Spotify identity and marks every track pe
   assert.deepEqual(result.report.discovery[0].candidates, []);
 });
 
-test("buildDiscoveryManifest fails when Kale does not resolve to 208 source rows", () => {
+test("buildDiscoveryManifest fails when the fixture-defined row count is not met", () => {
   const result = buildDiscoveryManifest({
-    playlist: mockPlaylist("Kale"),
-    items: [mockItem("aaaaaaaaaaaaaaaaaaaaaa", "First", 1)]
+    playlist: mockPlaylist("Fixture Playlist"),
+    items: [mockItem("aaaaaaaaaaaaaaaaaaaaaa", "First", 1)],
+    expectedTrackCount: 208
   });
 
   assert.equal(result.validation.ok, false);
