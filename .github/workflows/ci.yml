@@ -1,0 +1,91 @@
+name: Studify CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-static:
+    runs-on: windows-latest
+    env:
+      SPOTX_UPSTREAM_REF: 3284673df69e276c5c0ee90bb1cc9185cecb9ad4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Python dependencies
+        run: python -m pip install -r scripts/studify-exporter/requirements.txt pytest
+      - name: JavaScript unit and flow-schema tests
+        run: node --test tests/unit/js/*.test.js
+      - name: Download service tests
+        working-directory: download-handle
+        run: npm test
+      - name: Exporter and prerequisite tests
+        run: python -m pytest scripts/studify-exporter/tests tests/unit/python -q -p no:cacheprovider
+      - name: JavaScript and Python syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem download-handle,labs,scripts,tests -Recurse -Filter *.js -File |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|workspace|artifacts)[\\/]' } |
+            ForEach-Object {
+              node --check $_.FullName
+              if ($LASTEXITCODE -ne 0) { throw "JavaScript syntax failed: $($_.FullName)" }
+            }
+          python -m compileall -q scripts/StudifyLocalMediaServer.py scripts/studify-exporter/src/studify_exporter
+          if ($LASTEXITCODE -ne 0) { throw 'Python syntax validation failed.' }
+      - name: PowerShell parser and Pester
+        shell: pwsh
+        run: |
+          $errors = @()
+          Get-ChildItem scripts,tests -Recurse -Filter *.ps1 -File | ForEach-Object {
+            $tokens = $null
+            $parseErrors = $null
+            $source = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
+            [void][System.Management.Automation.Language.Parser]::ParseInput($source, $_.FullName, [ref]$tokens, [ref]$parseErrors)
+            $errors += $parseErrors
+          }
+          if ($errors.Count) { $errors | Format-List | Out-String | Write-Error }
+          Install-Module Pester -Scope CurrentUser -Force -MinimumVersion 5.5.0
+          Invoke-Pester tests/unit/powershell -CI
+      - name: Reject personal playlist literals in production suites
+        shell: pwsh
+        run: |
+          $suiteNames = 'smoke-online','smoke-offline','golden-production','feature-download-cache','feature-soulseek','feature-system-media'
+          $flowIds = foreach ($suiteName in $suiteNames) {
+            $suite = Get-Content "tests/platform/suites/$suiteName.json" -Raw | ConvertFrom-Json
+            foreach ($entry in $suite.flows) {
+              if ($entry -is [string]) { $entry } elseif ($entry.id) { $entry.id } else { $entry.flow }
+            }
+          }
+          $flowIds = @($flowIds | Where-Object { $_ } | Sort-Object -Unique)
+          if (-not $flowIds.Count) { throw 'No production or feature flow IDs resolved from suite manifests.' }
+          $text = $flowIds | ForEach-Object {
+            $path = "tests/platform/flows/$_.json"
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Suite references missing flow: $_" }
+            Get-Content $path -Raw
+          }
+          if (($text -join "`n") -match '(?i)Kale wll def like|Peak Humanity|"playlist"\s*:\s*"Test"') {
+            throw 'Personal playlist literal found in a retained production or feature flow.'
+          }
+          if ((Get-ChildItem tests/platform/flows -Filter *.json -File).Count -ne 16) {
+            throw 'Retained platform flow count must remain exactly 16.'
+          }
+      - name: Verify pinned upstream SpotX assets
+        shell: pwsh
+        run: |
+          $base = "https://raw.githubusercontent.com/SpotX-Official/SpotX/$env:SPOTX_UPSTREAM_REF"
+          $files = 'run.ps1','patches/patches.json','js-helper/checkVersion.js','js-helper/goofyHistory.js','js-helper/sectionBlock.js'
+          foreach ($file in $files) {
+            $temp = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName())
+            Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile $temp
+            if ((Get-FileHash $file).Hash -ne (Get-FileHash $temp).Hash) { throw "$file differs from pinned SpotX $env:SPOTX_UPSTREAM_REF" }
+          }

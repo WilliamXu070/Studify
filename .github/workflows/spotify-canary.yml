@@ -1,0 +1,109 @@
+name: Spotify Canary
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 7 * * *"
+  pull_request:
+    paths:
+      - "labs/spotx-lab/**"
+      - "scripts/Start-SpotXLab-OneClick.ps1"
+      - "scripts/lib/**"
+      - "tests/platform/**"
+      - "tests/run-*.ps1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studify-spotify-canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    runs-on: [self-hosted, Windows, studify-spotify]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: true
+      - name: Rebuild and validate Spotify suites
+        shell: pwsh
+        run: |
+          ./tests/run-golden-suite.ps1 -Suite smoke-online -Profile default -ForceRecreate -ArtifactsDir tests/platform/artifacts/canary/smoke-online
+          ./tests/run-golden-suite.ps1 -Suite smoke-offline -Profile default -ArtifactsDir tests/platform/artifacts/canary/smoke-offline
+          ./tests/run-golden-suite.ps1 -Suite golden-production -Profile default -ArtifactsDir tests/platform/artifacts/canary/golden-production
+      - name: Prepare scrubbed evidence
+        if: always()
+        shell: pwsh
+        run: |
+          $destination = 'canary-upload'
+          New-Item $destination -ItemType Directory -Force | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          function Save-ScrubbedScreenshot([string]$Source, [string]$Target) {
+            $image = [System.Drawing.Image]::FromFile($Source)
+            try {
+              [int]$x = [math]::Floor($image.Width * 0.19)
+              [int]$y = [math]::Floor($image.Height * 0.32)
+              [int]$width = [math]::Floor($image.Width * 0.62)
+              [int]$height = [math]::Floor($image.Height * 0.64)
+              $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+              $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+              try {
+                $graphics.DrawImage($image, [System.Drawing.Rectangle]::new(0, 0, $width, $height), [System.Drawing.Rectangle]::new($x, $y, $width, $height), [System.Drawing.GraphicsUnit]::Pixel)
+                $bitmap.Save($Target, [System.Drawing.Imaging.ImageFormat]::Png)
+              } finally {
+                $graphics.Dispose()
+                $bitmap.Dispose()
+              }
+            } finally { $image.Dispose() }
+          }
+          Get-ChildItem tests/platform/artifacts/canary -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(run-metadata|flow-summary)\.json$|\.png$|^spotx-launcher\.(stdout|stderr)\.log$' } |
+            ForEach-Object {
+              $relative = $_.FullName.Substring((Resolve-Path 'tests/platform/artifacts/canary').Path.Length).TrimStart('\')
+              $target = Join-Path $destination $relative
+              New-Item (Split-Path $target) -ItemType Directory -Force | Out-Null
+              if ($_.Name -eq 'run-metadata.json') {
+                $data = Get-Content $_.FullName -Raw | ConvertFrom-Json
+                $safe = [ordered]@{
+                  schemaVersion = $data.schemaVersion
+                  flowId = $data.flowId
+                  suiteContext = $data.suiteContext
+                  profile = $data.profile
+                  launchedAt = $data.launchedAt
+                  launch = [ordered]@{ online = $data.online; studifyHelper = $data.studifyHelper; studifyInitialMode = $data.studifyInitialMode }
+                  spotifyVersion = $data.spotifyVersion
+                  git = $data.git
+                  spotX = $data.spotX
+                  workspaceState = $data.workspace.state
+                  resolvedAliasKeys = @($data.resolvedAliases.PSObject.Properties.Name)
+                }
+                [IO.File]::WriteAllText($target, ($safe | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+              } elseif ($_.Name -eq 'flow-summary.json') {
+                $data = Get-Content $_.FullName -Raw | ConvertFrom-Json
+                $safe = [ordered]@{
+                  flowId = $data.flowId
+                  status = $data.status
+                  startedAt = $data.startedAt
+                  completedAt = $data.completedAt
+                  steps = @($data.steps | ForEach-Object { [ordered]@{ name = $_.name; type = $_.type; status = $_.status; pass = $_.result.pass } })
+                }
+                [IO.File]::WriteAllText($target, ($safe | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+              } elseif ($_.Extension -eq '.log') {
+                $text = Get-Content $_.FullName -Raw
+                if ($env:GITHUB_WORKSPACE) { $text = $text.Replace($env:GITHUB_WORKSPACE, '[REPOSITORY]') }
+                if ($env:USERPROFILE) { $text = $text.Replace($env:USERPROFILE, '[USERPROFILE]') }
+                $text = $text -replace '(?i)(access[_-]?token|refresh[_-]?token|authorization)(\s*[=:]\s*|"\s*:\s*")[^\s",}]+', '$1$2[REDACTED]'
+                [IO.File]::WriteAllText($target, $text, [Text.UTF8Encoding]::new($false))
+              } else {
+                Save-ScrubbedScreenshot -Source $_.FullName -Target $target
+              }
+            }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studify-spotify-canary-${{ github.run_id }}
+          path: canary-upload
+          retention-days: 7
+          if-no-files-found: warn
