@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "basePath": "patches/patches.json",
+  "description": "Studify lab-only deltas applied to a workspace copy of upstream SpotX patches.",
+  "operations": [
+    {
+      "path": [
+        "others",
+        "downloadicon",
+        "add"
+      ],
+      "expected": " .BKsbV2Xl786X9a09XROH, .GWCBhKJqeZal3n5tCQwl, .pX3IkLhEry0wVfiU {display:none}",
+      "value": ""
+    },
+    {
+      "path": [
+        "others",
+        "submenudownload",
+        "add"
+      ],
+      "expected": " .pzkhLqffqF_4hucrVVQA, .egE6UQjF_UUoCzvMxREj, .Y98_oiegQgSpY_o7hoKG, .tT_JypfxNakuY1jHgyBN, .zVA1h9TUy8QQBogj {display:none}",
+      "value": ""
+    }
+  ]
+}
