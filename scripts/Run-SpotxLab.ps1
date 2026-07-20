@@ -142,7 +142,10 @@ if (-not (Test-Path -LiteralPath $instanceOfflineFixtures -PathType Leaf)) {
 }
 
 $labHelpersSource = Join-Path $labRoot 'helpers'
-$labPatchSource = Join-Path $labRoot $profileData.runParameters.patchesPath
+$labPatchSource = Join-Path $repoRoot $profileData.runParameters.patchesPath
+if (-not (Test-Path -LiteralPath $labPatchSource -PathType Leaf)) {
+    throw "SpotX patch manifest not found: $labPatchSource"
+}
 $instancePatchDir = Split-Path -Parent $instancePatchSource
 
 if (-not (Test-Path -LiteralPath $instancePatchDir -PathType Container)) {

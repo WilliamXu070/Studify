@@ -15,7 +15,6 @@ function Stop-SpotXLabProcesses {
         Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" | ForEach-Object {
             Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
         }
-        return
     }
 
     if (-not (Test-Path -LiteralPath $WorkspacePath -PathType Container)) {
@@ -30,6 +29,15 @@ function Stop-SpotXLabProcesses {
     foreach ($process in @($processes)) {
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
+
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'Spotify.exe'" | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($resolvedWorkspace, [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($remaining.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 200
+    } while ((Get-Date) -lt $deadline)
 }
 
 $workspaceForMatch = if ($WorkspacePath -and (Test-Path -LiteralPath $WorkspacePath -PathType Container)) {
@@ -39,4 +47,3 @@ $workspaceForMatch = if ($WorkspacePath -and (Test-Path -LiteralPath $WorkspaceP
 }
 
 Stop-SpotXLabProcesses -WorkspacePath $workspaceForMatch -ProcessId $ProcessId
-
