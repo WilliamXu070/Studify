@@ -32,13 +32,44 @@ Describe 'Set-StudifyRuntimeConfig' {
 
         $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $fixture.library.schemaVersion | Should Be 3
-        $fixture.studifyRuntimeConfig.schemaVersion | Should Be 2
+        $fixture.studifyRuntimeConfig.schemaVersion | Should Be 3
         $fixture.studifyRuntimeConfig.capabilities.nativeSpotifySurfaces | Should Be $true
         $fixture.studifyRuntimeConfig.capabilities.offlineSignal | Should Be $true
-        $fixture.studifyRuntimeConfig.capabilities.offlineShell | Should Be $true
+        $fixture.studifyRuntimeConfig.capabilities.nativeConnectivitySimulation | Should Be $true
+        $fixture.studifyRuntimeConfig.capabilities.nativeLocalFilesPlayback | Should Be $true
+        $fixture.studifyRuntimeConfig.capabilities.nativePlaylistRowEnhancement | Should Be $true
+        $fixture.studifyRuntimeConfig.downloadAudioRoot | Should Be (Join-Path $cacheRoot 'audio')
+        $fixture.studifyRuntimeConfig.offlineCatalogSync | Should Be $false
+        $fixture.studifyRuntimeConfig.offlineCatalogIncludeLikedSongs | Should Be $true
+        $fixture.studifyRuntimeConfig.offlineCatalogSyncIntervalMs | Should Be 900000
+        $fixture.studifyRuntimeConfig.capabilities.studifyOfflineSurfaces | Should Be $false
+        $fixture.studifyRuntimeConfig.capabilities.offlineShell | Should Be $false
+        $fixture.studifyRuntimeConfig.capabilities.playbackCoordinator | Should Be $false
         ($fixture.PSObject.Properties.Name -contains 'renderSeededPlaylistFallback') | Should Be $false
         ($fixture.studifyRuntimeConfig.capabilities.PSObject.Properties.Name -contains 'seededUi') | Should Be $false
         ($fixture.studifyRuntimeConfig.capabilities.PSObject.Properties.Name -contains 'seededPlayback') | Should Be $false
+    }
+
+    It 'uses an explicit persistent profile cache outside the recreatable workspace' {
+        $persistentRoot = Join-Path $TestDrive 'state\default\studify-download-cache'
+        $desktopMediaRoot = Join-Path $TestDrive 'Desktop Spotify'
+        New-Item -ItemType Directory -Path $persistentRoot -Force | Out-Null
+        New-Item -ItemType Directory -Path $desktopMediaRoot -Force | Out-Null
+        @{
+            schemaVersion = 3
+            playlists = @{}
+            songs = @{}
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $persistentRoot 'studify-cache.json') -Encoding UTF8
+
+        & $scriptPath -FixturePath $fixturePath -Mode online -DownloadCacheRoot $persistentRoot -LocalMediaRoot $desktopMediaRoot
+
+        $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $fixture.studifyRuntimeConfig.downloadCacheRoot | Should Be ([System.IO.Path]::GetFullPath($persistentRoot))
+        $fixture.studifyRuntimeConfig.downloadAudioRoot | Should Be (Join-Path ([System.IO.Path]::GetFullPath($persistentRoot)) 'audio')
+        $fixture.studifyRuntimeConfig.localMediaRoot | Should Be ([System.IO.Path]::GetFullPath($desktopMediaRoot))
+        (@($fixture.studifyRuntimeConfig.localFilesRoots) -contains ([System.IO.Path]::GetFullPath($desktopMediaRoot))) | Should Be $true
+        (@($fixture.studifyRuntimeConfig.localFilesRoots) -contains (Join-Path ([System.IO.Path]::GetFullPath($persistentRoot)) 'audio')) | Should Be $true
+        $fixture.library.schemaVersion | Should Be 3
     }
 
     It 'rejects legacy caches with a rebuild-required error' {

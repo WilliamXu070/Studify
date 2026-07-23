@@ -38,7 +38,7 @@ function cache(playlists, songs) {
   return { schemaVersion: 3, updatedAt: "2026-06-07T21:40:15.750Z", playlists, songs };
 }
 
-function loadClient(fixture = {}, mode = "offline", storage = new Map()) {
+function loadClient(fixture = {}, mode = "offline", storage = new Map(), fetchImpl = null) {
   const context = {
     window: null,
     URL,
@@ -59,6 +59,7 @@ function loadClient(fixture = {}, mode = "offline", storage = new Map()) {
     dispatchEvent() {},
     setTimeout(callback) { callback(); return 1; }
   };
+  if (fetchImpl) context.fetch = fetchImpl;
   context.window = context;
   vm.createContext(context);
   new vm.Script(source, { filename: sourcePath }).runInContext(context);
@@ -100,6 +101,31 @@ test("backend client materializes canonical v3 fixture data for native playback"
   assert.equal("trackKeys" in listed, false);
 });
 
+test("backend client serves schema-mapped Desktop media from the configured local media root", async () => {
+  const playlistUri = "spotify:playlist:desktop";
+  const songUri = "spotify:track:desktop";
+  const library = cache(
+    { [playlistUri]: playlist(playlistUri, "Desktop", [songUri]) },
+    { [songUri]: song(songUri, "Desktop Song", [playlistUri], "Chopin/Desktop Song.mp3") }
+  );
+  library.songs[songUri].music.localRoot = "C:\\Users\\Fixture\\Desktop\\Spotify";
+  library.songs[songUri].music.durationMs = 266200;
+  library.songs[songUri].music.artworkIdentity = "spotify-image:desktop";
+  const storage = new Map([[cacheKey, JSON.stringify(library)]]);
+  const { client } = loadClient({
+    studifyRuntimeConfig: {
+      localMediaRoot: "C:\\Users\\Fixture\\Desktop\\Spotify",
+      localMediaBaseUrl: "http://127.0.0.1:43879/media"
+    }
+  }, "offline", storage);
+
+  const state = await client.getPlaylistState({ uri: playlistUri });
+  assert.equal(state.tracks[0].localDownloadAvailable, true);
+  assert.equal(state.tracks[0].localDownloadUrl, "http://127.0.0.1:43879/media/Chopin/Desktop%20Song.mp3");
+  assert.equal(client.getDownloadCache().songs[songUri].music.localRoot, "C:\\Users\\Fixture\\Desktop\\Spotify");
+  assert.equal(client.getDownloadCache().songs[songUri].music.durationMs, 266200);
+});
+
 test("backend client rejects v1 and v2 browser caches instead of migrating them", () => {
   for (const schemaVersion of [1, 2]) {
     const storage = new Map([[cacheKey, JSON.stringify({ schemaVersion, playlists: {}, songs: {} })]]);
@@ -139,6 +165,39 @@ test("backend client imports and persists only normalized canonical v3", () => {
   assert.equal("songPlaylists" in persisted, false);
   assert.deepEqual(persisted.playlists[playlistUri].tracks.map((ref) => ref.uri), [songUri]);
   assert.equal(persisted.songs[songUri].music.status, "metadata");
+});
+
+test("backend client demotes retired deterministic v3 fixture audio before exposing playlist state", async () => {
+  const playlistUri = "spotify:playlist:primary";
+  const songUri = "spotify:track:fixture";
+  const sourceCache = cache(
+    { [playlistUri]: playlist(playlistUri, "Primary", [songUri]) },
+    { [songUri]: song(songUri, "Former fixture", [playlistUri], "audio/studify-test-v3-fixture.mp3") }
+  );
+  const { client } = loadClient({ library: sourceCache });
+
+  const state = await client.getPlaylistState({ uri: playlistUri });
+  assert.equal(state.library.songs[songUri].music.local, "");
+  assert.equal(state.library.songs[songUri].music.status, "metadata");
+  assert.match(state.library.songs[songUri].music.error, /obsolete generated fixture/);
+  assert.equal(state.tracks[0].localDownloadAvailable, false);
+});
+
+test("backend client migrates the legacy Liked Songs key during schema-v3 normalization", () => {
+  const legacyUri = "studify:special:liked-songs";
+  const canonicalUri = "spotify:collection:tracks";
+  const songUri = "spotify:track:liked";
+  const sourceCache = cache(
+    { [legacyUri]: playlist(legacyUri, "Liked Songs", [songUri]) },
+    { [songUri]: song(songUri, "Liked", [legacyUri]) }
+  );
+  const storage = new Map([[cacheKey, JSON.stringify(sourceCache)]]);
+  const { client } = loadClient({}, "offline", storage);
+  const normalized = client.getDownloadCache();
+  assert.equal(normalized.playlists[legacyUri], undefined);
+  assert.equal(normalized.playlists[canonicalUri].kind, "liked-songs");
+  assert.deepEqual(JSON.parse(JSON.stringify(normalized.songs[songUri].playlists.map((entry) => entry.uri))), [canonicalUri]);
+  assert.ok(JSON.parse(storage.get(cacheKey)).playlists[canonicalUri]);
 });
 
 test("backend client keeps playlists isolated while sharing global song audio", async () => {
@@ -192,4 +251,110 @@ test("backend client returns an empty unavailable state for unknown selections",
   assert.equal(state.seeded, false);
   assert.equal(state.playlist.name, "Missing");
   assert.equal(state.tracks.length, 0);
+});
+
+test("backend client persists metadata then reconciles local media through production services", async () => {
+  const playlistUri = "spotify:playlist:AbCdEfGhIjKlMnOpQrStUv";
+  const songUri = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa";
+  const sourceCache = cache(
+    { [playlistUri]: playlist(playlistUri, "Production Mapping", [songUri]) },
+    { [songUri]: song(songUri, "Mapped Song", [playlistUri], "audio/aaaaaaaaaaaaaaaaaaaaaa.flac") }
+  );
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    requests.push({ url: String(url), options });
+    let payload;
+    if (String(url).endsWith("/cache-import")) {
+      payload = { ok: true, status: "completed", playlistCount: 1, songCount: 1 };
+    } else if (String(url).endsWith("/cache/reconcile")) {
+      payload = { ok: true, status: "reconciled", records: [{ sourceTrackUri: songUri, imageLocal: "artwork/tracks/a.jpg", musicLocal: "audio/aaaaaaaaaaaaaaaaaaaaaa.flac" }] };
+    } else {
+      payload = { ok: true, cache: sourceCache };
+    }
+    return { ok: true, status: 200, statusText: "OK", text: async () => JSON.stringify(payload) };
+  };
+  const { client } = loadClient({}, "online", new Map(), fetchImpl);
+
+  await client.persistDownloadCache(sourceCache);
+  const result = await client.reconcileDownloadedMedia({ playlistUri });
+
+  assert.equal(result.status, "reconciled");
+  assert.equal(result.cacheImported, true);
+  assert.equal(requests.some((request) => request.url.endsWith("/studify/cache-import")), true);
+  const reconcileRequest = requests.find((request) => request.url.endsWith("/cache/reconcile"));
+  assert.ok(reconcileRequest);
+  assert.equal(JSON.parse(reconcileRequest.options.body).playlistKey, playlistUri);
+});
+
+test("offline catalog synchronization is online-only, single-flight, imports schema v3, and classifies playlists", async () => {
+  const fullUri = "spotify:playlist:AAAAAAAAAAAAAAAAAAAAAA";
+  const partialUri = "spotify:playlist:BBBBBBBBBBBBBBBBBBBBBB";
+  const emptyUri = "spotify:playlist:CCCCCCCCCCCCCCCCCCCCCC";
+  const first = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa";
+  const second = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb";
+  const third = "spotify:track:cccccccccccccccccccccc";
+  const catalogCache = cache(
+    {
+      [fullUri]: playlist(fullUri, "Full", [first]),
+      [partialUri]: playlist(partialUri, "Partial", [first, second]),
+      [emptyUri]: playlist(emptyUri, "Empty", [third]),
+      "spotify:collection:tracks": { ...playlist("spotify:collection:tracks", "Liked Songs", [first]), kind: "liked-songs" }
+    },
+    {
+      [first]: song(first, "One", [fullUri, partialUri, "spotify:collection:tracks"], "audio/one.flac"),
+      [second]: song(second, "Two", [partialUri]),
+      [third]: song(third, "Three", [emptyUri])
+    }
+  );
+  const requests = [];
+  let releaseSync;
+  const syncGate = new Promise((resolve) => { releaseSync = resolve; });
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    requests.push(target);
+    if (target.endsWith("/catalog/sync")) {
+      await syncGate;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, complete: true, status: "completed", playlistCount: 4, likedTrackCount: 1, trackCount: 5, catalogFingerprint: "abc", syncedAt: "2026-07-22T00:00:00Z" }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, cache: catalogCache }) };
+  };
+  const { client } = loadClient({}, "online", new Map(), fetchImpl);
+  const firstCall = client.syncOfflineCatalog({ includeLikedSongs: true });
+  const secondCall = client.syncOfflineCatalog({ includeLikedSongs: true });
+  assert.equal(firstCall, secondCall);
+  releaseSync();
+  const result = await firstCall;
+  assert.equal(result.ok, true);
+  assert.equal(requests.filter((url) => url.endsWith("/catalog/sync")).length, 1);
+  assert.equal(client.getOfflineCatalogState().fullPlaylistCount, 2);
+  assert.equal(client.getOfflineCatalogState().partialPlaylistCount, 1);
+  assert.equal(client.getOfflineCatalogState().emptyPlaylistCount, 1);
+  client.setMode("offline");
+  const skipped = await client.syncOfflineCatalog();
+  assert.equal(skipped.skipped, true);
+  assert.equal(requests.filter((url) => url.endsWith("/catalog/sync")).length, 1);
+});
+
+test("background catalog synchronization stays disabled unless explicitly auto-sync enabled", async () => {
+  const requests = [];
+  const fetchImpl = async (url) => {
+    requests.push(String(url));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  const { client } = loadClient({
+    studifyRuntimeConfig: {
+      offlineCatalogSync: true,
+      offlineCatalogAutoSync: false
+    }
+  }, "online", new Map(), fetchImpl);
+
+  assert.equal(requests.some((url) => url.endsWith("/catalog/sync") || url.endsWith("/cache/reconcile")), false);
+  assert.equal(client.getOfflineCatalogState().autoSyncEnabled, false);
+  client.setMode("offline");
+  client.setMode("online");
+  assert.equal(
+    requests.some((url) => url.endsWith("/catalog/sync") || url.endsWith("/cache/reconcile")),
+    false,
+    "mode transitions must not auto-sync or reconcile"
+  );
 });

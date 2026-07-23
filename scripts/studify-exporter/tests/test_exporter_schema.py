@@ -11,6 +11,7 @@ from studify_exporter.exporter import normalize_track, write_playlist_csv
 from studify_exporter.studify_library import (
     CacheMigrationError,
     build_studify_cache,
+    merge_studify_caches,
     read_studify_cache,
 )
 from studify_exporter.spotdl_runner import SpotdlRunResult, write_songs_file
@@ -242,6 +243,30 @@ def test_build_studify_json_cache_downloads_artwork_and_preserves_export_order(t
     assert cache["songs"]["spotify:track:first"]["image"]["local"].endswith("track-first.jpg")
     assert cache["songs"]["spotify:track:first"]["music"]["status"] == "metadata"
     assert (artwork_dir / "track-first.jpg").exists()
+
+
+def test_cache_merge_preserves_local_artwork_when_live_capture_has_only_remote_images():
+    playlist = Playlist(
+        id="playlist-id-123",
+        name="test",
+        tracks_total=1,
+        owner_name="William",
+        uri="spotify:playlist:playlist-id-123",
+        image_url="https://images.example/playlist.jpg",
+    )
+    existing = build_studify_cache(playlist, [sample_track_item()], download_images=False)
+    incoming = build_studify_cache(playlist, [sample_track_item()], download_images=False)
+    playlist_uri = "spotify:playlist:playlist-id-123"
+    song_uri = "spotify:track:2MSgFefjK0T7Iwjvr3OKqV"
+    existing["playlists"][playlist_uri]["image"]["local"] = "artwork/playlists/playlist-id-123.jpg"
+    existing["songs"][song_uri]["image"]["local"] = "artwork/tracks/2MSgFefjK0T7Iwjvr3OKqV.jpg"
+    incoming["playlists"][playlist_uri]["image"]["local"] = ""
+    incoming["songs"][song_uri]["image"]["local"] = ""
+
+    merged = merge_studify_caches(existing, incoming)
+
+    assert merged["playlists"][playlist_uri]["image"]["local"] == "artwork/playlists/playlist-id-123.jpg"
+    assert merged["songs"][song_uri]["image"]["local"] == "artwork/tracks/2MSgFefjK0T7Iwjvr3OKqV.jpg"
 
 
 def test_cli_exports_first_three_studify_json(monkeypatch, tmp_path: Path):

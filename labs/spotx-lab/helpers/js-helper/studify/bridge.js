@@ -1,5 +1,5 @@
 (function installStudifyBridge(global) {
-  if (!global || global.__studifyBridge && global.__studifyBridge.version === "1.2.1") {
+  if (!global || global.__studifyBridge && global.__studifyBridge.version === "1.3.0") {
     return;
   }
 
@@ -70,18 +70,11 @@
       global.setTimeout(function clear() { setStatus(""); }, 1800);
       return Promise.resolve(lockedMode);
     }
-    const client = global.__studifyBackendClient;
-    const apply = client && typeof client.setMode === "function"
-      ? client.setMode(normalized)
-      : Promise.resolve({ mode: global.__studifyModeStore.set(normalized) });
-    return Promise.resolve(apply).then(function done(result) {
-      const mode = result && (result.mode === "offline" || result.mode === "online")
-        ? result.mode
-        : normalized;
-      global.__studifyModeStore.set(mode);
+    const mode = global.__studifyModeStore.set(normalized);
+    return Promise.resolve(mode).then(function done(appliedMode) {
       setStatus("Studify mode: " + mode);
       global.setTimeout(function clear() { setStatus(""); }, 1600);
-      return mode;
+      return appliedMode;
     });
   }
 
@@ -154,7 +147,7 @@
   }
 
   global.__studifyBridge = {
-    version: "1.2.1",
+    version: "1.3.0",
     ensureButton: ensureButton,
     ensureStyle: ensureStyle,
     probeContext: probeContext,

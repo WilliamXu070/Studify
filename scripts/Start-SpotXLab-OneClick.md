@@ -38,12 +38,14 @@ Offline behavior:
 - Firewall rules are scoped to `labs\spotx-lab\workspace\<profile>\spotify\Spotify.exe`.
 - Use `cleanup` from an elevated terminal to remove stale lab firewall rules.
 
-Offline fixtures:
+Offline library:
 
-- Edit `labs\spotx-lab\workspace\<profile>\offline-fixtures.json`.
-- Set `enabled` to `true` and add track `uri` / `id` values.
-- Run `repatch` so the fixture config is baked into the injected lab helper.
-- Fixtures are UI-state only; they do not download, decrypt, or bypass Spotify playback.
+- The authoritative schema-v3 cache is under `labs\spotx-lab\state\<profile>\studify-download-cache`.
+- Real audio defaults to `%USERPROFILE%\Desktop\Spotify`; pass `-LocalMediaRoot` to override it.
+- Import an existing Desktop library once with:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Import-StudifyDesktopLibrary.ps1 -Profile default -LocalMediaRoot "$env:USERPROFILE\Desktop\Spotify"`
+- Offline entry never scans files, reconciles media, runs `ffprobe`, or generates samples. It only changes Spotify connectivity and uses persisted schema mappings.
+- Use `Start-SpotXLab-Dev.ps1` for helper edits. Do not run `repatch` in the normal development loop.
 
 UI state probe:
 

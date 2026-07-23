@@ -1,0 +1,51 @@
+{
+  "id": "studify-native-local-files-offline-playlist-button",
+  "description": "Verify native playlist-header Play/Pause/Resume and a later exact downloaded-row transition using persisted Desktop media.",
+  "metadata": {
+    "component": "StudifyNativeLocalFiles",
+    "runtimeMode": "online",
+    "testType": "native-local-files-offline-playlist-button"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "Spotify indexes at least two persisted Local Files mappings", "assert": "studifyNativeLocalFilesReady", "minPlayableRows": 2, "minValidatedMappings": 2, "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "select two persisted real Desktop mappings", "action": "selectPreparedNativeLocalFilesTracks", "minimumDownloads": 2 },
+    { "name": "capture expected first title", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].title)()" },
+    { "name": "capture expected first artist", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].artists.join(', '))()" },
+    { "name": "capture expected second title", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[1].title)()" },
+    { "name": "capture expected second artist", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[1].artists.join(', '))()" },
+    { "name": "mark native Local Files transport baseline", "action": "markNativeLocalFilesPlaybackBaseline", "label": "before-playlist-button-offline-playback" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer enters native offline connectivity with playlist retained", "assert": "studifyNativeLocalConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "persisted downloaded rows are native and visible", "assert": "studifyNativeOfflineDownloadedRowsVisible", "minRows": 2, "minPlayableRows": 2, "minUnavailableRows": 0, "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "capture playlist before native header activation", "type": "screenshot" },
+    { "name": "press native playlist-header Play", "action": "clickMountedPlaylistPrimaryPlay" },
+    { "name": "header starts canonical first Desktop song once", "assert": "studifyNativeLocalExactPlayback", "trackIndex": 0, "expectedSurface": "playlist-header", "expectedPlayDelta": 1, "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "native header and row show Playing", "assert": "studifyNativeLocalHeaderPlaybackActive", "expectedPlayDelta": 1, "expectedPauseDelta": 0, "expectedResumeDelta": 0, "expectedDedupDelta": 0, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "Windows metadata matches canonical first song", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected first title}}", "expectedArtist": "{{capture expected first artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "capture header-started first song", "type": "screenshot" },
+    { "name": "press same native playlist-header Pause", "action": "clickMountedPlaylistPrimaryPlay" },
+    { "name": "header pauses exact first song without replay", "assert": "studifyNativeLocalExactPaused", "trackIndex": 0, "expectedPlayDelta": 1, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "native header exposes Play while paused", "assert": "studifyNativeLocalHeaderPlaybackPaused", "expectedPlayDelta": 1, "expectedPauseDelta": 1, "expectedResumeDelta": 0, "expectedDedupDelta": 0, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "capture header-paused first song", "type": "screenshot" },
+    { "name": "press same native playlist-header Play to resume", "action": "clickMountedPlaylistPrimaryPlay" },
+    { "name": "header resumes exact first song without replay", "assert": "studifyNativeLocalExactResumed", "trackIndex": 0, "expectedPlayDelta": 1, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "native header exposes Pause after resume", "assert": "studifyNativeLocalHeaderPlaybackResumed", "expectedPlayDelta": 1, "expectedPauseDelta": 1, "expectedResumeDelta": 1, "expectedDedupDelta": 0, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "hover deterministic second downloaded row", "type": "realHover", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']", "index": 1, "strictTarget": true },
+    { "name": "real-click deterministic second downloaded row", "type": "realClick", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] button[aria-label*='play' i]", "index": 1, "strictTarget": true },
+    { "name": "second Desktop song replaces first exactly once", "assert": "studifyNativeLocalExactPlayback", "trackIndex": 1, "expectedSurface": "row", "expectedPlayDelta": 2, "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "row accent moves to the selected second song", "assert": "studifyNativeLocalRowPlaybackActive", "expectedPlayDelta": 2, "expectedPauseDelta": 1, "expectedResumeDelta": 1, "expectedDedupDelta": 0, "timeoutMs": 4000, "intervalMs": 100 },
+    { "name": "Windows metadata changes to exact second song", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected second title}}", "expectedArtist": "{{capture expected second artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "playlist route remains stable for header and row playback", "assert": "studifyNativeLocalRouteStable", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "capture exact row-selected second song", "type": "screenshot" },
+    { "name": "Studify owns no replacement playlist player or audio element", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "The native header starts canonical first media, pauses and resumes without rebuilding, then an exact second row updates Spotify bottom and Windows metadata with no online playback fallthrough."
+  }
+}

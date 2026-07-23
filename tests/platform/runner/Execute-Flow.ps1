@@ -18,6 +18,7 @@ $moduleRoot = Join-Path $runnerRoot 'lib'
     'NativeInput.ps1',
     'SemanticExecution.ps1',
     'ElementInput.ps1',
+    'CatalogActions.ps1',
     'StepExecution.ps1'
 ) | ForEach-Object {
     . (Join-Path $moduleRoot $_)
@@ -109,6 +110,54 @@ finally {
         try { [SpotXLabCdpClient]::ConsoleListenerStop.Set() } catch {}
         try { $consoleListener.PowerShell.Stop() } catch {}
         try { $consoleListener.PowerShell.Dispose() } catch {}
+    }
+    try {
+        $connectivityExpression = @'
+(() => JSON.stringify({
+  reports: Array.isArray(window.__studifyConnectivityReports) ? window.__studifyConnectivityReports : [],
+  fallback: {
+    mode: String(window.__studifyModeStore && window.__studifyModeStore.get() || ""),
+    navigatorOnline: navigator.onLine !== false,
+    route: String(location.href || ""),
+    helperFingerprint: String(window.__studifyHelperFingerprint || ""),
+    signal: window.__studifyOfflineSignal && window.__studifyOfflineSignal.getState ? window.__studifyOfflineSignal.getState() : {},
+    localFiles: window.__studifyNativeLocalFiles && window.__studifyNativeLocalFiles.getState ? window.__studifyNativeLocalFiles.getState() : {},
+    studifyOwnedReplacementSurfaceCount: document.querySelectorAll("#studify-offline-root,[data-studify-offline-root],[data-studify-offline-shell='true'],[data-studify-seeded-playlist],[data-studify-track-row='true'],[data-studify-native-playlist-rows='true'],[data-studify-native-bottom-player='true'],[data-studify-native-right-panel='true']").length,
+    studifyNativeEnhancedRowCount: document.querySelectorAll("[data-studify-native-local-row='true']").length
+  }
+}))()
+'@
+        $connectivityRaw = Invoke-CdpEvaluate -Session $session -Expression $connectivityExpression -TimeoutMs 5000
+        $rendererConnectivity = if ($connectivityRaw) { $connectivityRaw | ConvertFrom-Json } else { $null }
+        $connectivityArtifact = [ordered]@{
+            schemaVersion = 1
+            capturedAt = (Get-Date).ToUniversalTime().ToString('o')
+            flowId = $flow.id
+            sessionMode = if ($runMetadata -and $runMetadata.sessionMode) { [string]$runMetadata.sessionMode } else { 'launched' }
+            profile = if ($runMetadata -and $runMetadata.profile) { [string]$runMetadata.profile } else { '' }
+            spotifyVersion = if ($runMetadata -and $runMetadata.spotifyVersion) { [string]$runMetadata.spotifyVersion } else { '' }
+            helperFingerprint = if ($runMetadata -and $runMetadata.helperFingerprint) { [string]$runMetadata.helperFingerprint } elseif ($rendererConnectivity) { [string]$rendererConnectivity.fallback.helperFingerprint } else { '' }
+            reports = if ($rendererConnectivity) { @($rendererConnectivity.reports) } else { @() }
+            fallback = if ($rendererConnectivity) { $rendererConnectivity.fallback } else { $null }
+        }
+        [System.IO.File]::WriteAllText((Join-Path $ArtifactsDir 'connectivity-report.json'), (([pscustomobject]$connectivityArtifact | ConvertTo-Json -Depth 40) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
+        $localFilesArtifact = [ordered]@{
+            schemaVersion = 1
+            capturedAt = (Get-Date).ToUniversalTime().ToString('o')
+            flowId = $flow.id
+            sessionMode = if ($runMetadata -and $runMetadata.sessionMode) { [string]$runMetadata.sessionMode } else { 'launched' }
+            profile = if ($runMetadata -and $runMetadata.profile) { [string]$runMetadata.profile } else { '' }
+            spotifyVersion = if ($runMetadata -and $runMetadata.spotifyVersion) { [string]$runMetadata.spotifyVersion } else { '' }
+            helperFingerprint = if ($runMetadata -and $runMetadata.helperFingerprint) { [string]$runMetadata.helperFingerprint } elseif ($rendererConnectivity) { [string]$rendererConnectivity.fallback.helperFingerprint } else { '' }
+            route = if ($rendererConnectivity) { [string]$rendererConnectivity.fallback.route } else { '' }
+            localFiles = if ($rendererConnectivity) { $rendererConnectivity.fallback.localFiles } else { $null }
+            studifyOwnedReplacementSurfaceCount = if ($rendererConnectivity) { [int]$rendererConnectivity.fallback.studifyOwnedReplacementSurfaceCount } else { 0 }
+            studifyNativeEnhancedRowCount = if ($rendererConnectivity) { [int]$rendererConnectivity.fallback.studifyNativeEnhancedRowCount } else { 0 }
+        }
+        [System.IO.File]::WriteAllText((Join-Path $ArtifactsDir 'native-local-files-report.json'), (([pscustomobject]$localFilesArtifact | ConvertTo-Json -Depth 40) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
+    }
+    catch {
+        $summary.connectivityReportError = $_.ToString()
     }
     $hookFile = Join-Path $ArtifactsDir 'hooks.jsonl'
     $session.Hooks | ForEach-Object {

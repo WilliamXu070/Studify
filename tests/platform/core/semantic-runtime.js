@@ -8,21 +8,27 @@
   const owners = [
     modules.readiness,
     modules.navigationMode,
+    modules.catalog,
+    modules.connectivity,
+    modules.nativeLocalFiles,
     modules.playback,
     modules.downloadCacheSoulseek,
     modules.diagnostics
   ].filter(Boolean);
 
-  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === "2.0.0") {
-    return { success: true, status: "already-installed", version: "2.0.0" };
+  if (window.__studifySemanticRuntime && window.__studifySemanticRuntime.version === "2.2.0") {
+    return { success: true, status: "already-installed", version: "2.2.0" };
   }
-  if (!dispatcher || !shared || !stateProbe || owners.length !== 5) {
+  if (!dispatcher || !shared || !stateProbe || owners.length !== 8) {
     const missing = [
       "runtimeDispatcher",
       "shared",
       "stateProbe",
       "readiness",
       "navigationMode",
+      "catalog",
+      "connectivity",
+      "nativeLocalFiles",
       "playback",
       "downloadCacheSoulseek",
       "diagnostics"
@@ -74,7 +80,7 @@
   };
 
   dispatcher.register({
-    version: "2.0.0",
+    version: "2.2.0",
     selectors: shared.selectors,
     probe,
     action,

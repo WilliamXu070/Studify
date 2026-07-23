@@ -13,12 +13,156 @@
     }
   }
 
+  function numericOpacity(style) {
+    const value = Number(style && style.opacity);
+    return Number.isFinite(value) ? value : 1;
+  }
+
+  function canonicalColor(value) {
+    const text = String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+    const short = text.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+    if (short) {
+      return `rgb(${parseInt(short[1] + short[1], 16)},${parseInt(short[2] + short[2], 16)},${parseInt(short[3] + short[3], 16)})`;
+    }
+    const full = text.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (full) {
+      return `rgb(${parseInt(full[1], 16)},${parseInt(full[2], 16)},${parseInt(full[3], 16)})`;
+    }
+    return text.replace(/^rgba\((\d+),(\d+),(\d+),1\)$/, "rgb($1,$2,$3)");
+  }
+
+  function controlState(node) {
+    const label = String(node && (node.getAttribute("aria-label") || node.getAttribute("title")) || "").toLowerCase();
+    if (label.includes("pause")) return "pause";
+    if (label.includes("play")) return "play";
+    return "unknown";
+  }
+
+  function normalizedArtists(item) {
+    const artists = item && (item.artists || item.artist) || [];
+    return (Array.isArray(artists) ? artists : [artists]).map((artist) =>
+      typeof artist === "string" ? artist : String(artist && artist.name || "")
+    ).filter(Boolean);
+  }
+
+  function itemArtwork(item) {
+    const candidates = [
+      item && item.imageUrl,
+      item && item.image_url,
+      item && item.metadata && (item.metadata.image_url || item.metadata.imageUrl),
+      item && item.images && item.images[0] && item.images[0].url,
+      item && item.covers && item.covers[0] && item.covers[0].url,
+      item && item.album && item.album.images && item.album.images[0] && item.album.images[0].url
+    ];
+    return String(candidates.find(Boolean) || "");
+  }
+
+  function itemDurationMs(item) {
+    const value = Number(item && (item.durationMs || item.duration || item.lengthMs) ||
+      item && item.metadata && (item.metadata.duration_ms || item.metadata.durationMs) || 0);
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  function nativeToggleState(node, kind) {
+    if (!node) return "missing";
+    const label = String(node.getAttribute("aria-label") || node.getAttribute("title") || "").toLowerCase();
+    const pressed = node.getAttribute("aria-pressed");
+    const checked = node.getAttribute("aria-checked");
+    if (kind === "shuffle") {
+      if (/disable shuffle|shuffle on/.test(label) || pressed === "true" || checked === "true") return "on";
+      if (/enable shuffle|shuffle off/.test(label) || pressed === "false" || checked === "false") return "off";
+    }
+    if (kind === "repeat") {
+      if (/disable repeat one|repeat one on/.test(label)) return "one";
+      if (/disable repeat|repeat context/.test(label)) return "context";
+      if (/enable repeat one/.test(label)) return "context";
+      if (/enable repeat/.test(label)) return "off";
+    }
+    return "unknown";
+  }
+
+  function mountedPlaylistPrimaryButtons(document, shared) {
+    const main = document.querySelector("[data-testid='playlist-page'],[data-testid='main-view-container'],main,[role='main']");
+    if (!main || !main.querySelectorAll) return [];
+    const candidates = Array.from(main.querySelectorAll([
+      ".main-playButton-PlayButton > button[data-encore-id='buttonPrimary'][data-is-icon-only='true']",
+      ".main-actionBar-ActionBarRow button[data-encore-id='buttonPrimary'][data-is-icon-only='true']"
+    ].join(",")));
+    return candidates.filter((button, index) => {
+      if (candidates.indexOf(button) !== index || !shared.visible(button)) return false;
+      if (button.closest("[data-testid='tracklist-row'],[role='row'][aria-rowindex],footer,nav,[data-testid='now-playing-bar']")) return false;
+      if (!button.closest(".main-playButton-PlayButton,.main-actionBar-ActionBarRow")) return false;
+      return /\b(play|pause)\b/i.test(String(button.getAttribute("aria-label") || button.getAttribute("title") || ""));
+    });
+  }
+
+  function nativeRowPresentation(row) {
+    const presentationSelector = [
+      ".main-trackList-rowSectionStart > :not([data-encore-id='buttonTertiary'])",
+      ".main-trackList-rowSectionIndex > :not([data-encore-id='buttonTertiary'])",
+      ".main-trackList-rowSectionVariable > :not([data-encore-id='buttonTertiary'])",
+      ".main-trackList-rowSectionEnd > :not([data-encore-id='buttonTertiary'])"
+    ].join(",");
+    const descendants = Array.from(row.querySelectorAll(presentationSelector));
+    const styles = descendants.map((node) => global.getComputedStyle ? global.getComputedStyle(node) : null);
+    const rowStyle = global.getComputedStyle ? global.getComputedStyle(row) : null;
+    const control = row.querySelector("button[aria-label*='play' i],button[aria-label*='pause' i]");
+    const controlStyle = control && global.getComputedStyle ? global.getComputedStyle(control) : null;
+    const title = row.querySelector(".main-trackList-rowMainContentTitle,a[href*='/track/'],[data-testid='internal-track-link']");
+    const marker = row.querySelector(".main-trackList-rowMarker");
+    const titleStyle = title && global.getComputedStyle ? global.getComputedStyle(title) : null;
+    const markerStyle = marker && global.getComputedStyle ? global.getComputedStyle(marker) : null;
+    // Spotify scopes theme variables below documentElement in some desktop
+    // builds. Read the inherited value from the row first, where the rule is
+    // actually applied, and retain the root lookup only as a fallback.
+    const rowAccentRaw = rowStyle && typeof rowStyle.getPropertyValue === "function"
+      ? rowStyle.getPropertyValue("--text-bright-accent")
+      : "";
+    const rootStyle = global.getComputedStyle ? global.getComputedStyle(global.document.documentElement) : null;
+    let accentRaw = rowAccentRaw;
+    if (!accentRaw && rootStyle && typeof rootStyle.getPropertyValue === "function") {
+      accentRaw = rootStyle.getPropertyValue("--text-bright-accent");
+    }
+    const accentColor = canonicalColor(accentRaw);
+    const titleColor = canonicalColor(titleStyle && titleStyle.color);
+    const markerColor = canonicalColor(markerStyle && markerStyle.color);
+    const fullyVisible = descendants.length > 0 && styles.every((style) =>
+      numericOpacity(style) >= 0.95 && (!style || (style.visibility !== "hidden" && style.display !== "none"))
+    );
+    const dim = numericOpacity(rowStyle) <= 0.55 || styles.some((style) => numericOpacity(style) <= 0.55);
+    const inert = !control || control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true" ||
+      Boolean(controlStyle && controlStyle.pointerEvents === "none");
+    return {
+      sourceTrackUri: String(row.getAttribute("data-studify-native-local-source-uri") || ""),
+      playable: row.getAttribute("data-studify-native-local-playable") === "true",
+      playing: row.getAttribute("data-studify-native-local-playing") === "true",
+      paused: row.getAttribute("data-studify-native-local-paused") === "true",
+      descendantCount: descendants.length,
+      visibleDescendantCount: styles.filter((style) => numericOpacity(style) >= 0.95).length,
+      fullyVisible,
+      dim,
+      inert,
+      controlAria: String(control && (control.getAttribute("aria-label") || control.getAttribute("title")) || ""),
+      controlState: controlState(control),
+      titleColor,
+      markerColor,
+      accentColor,
+      accent: Boolean(accentColor && titleColor === accentColor && markerColor === accentColor)
+    };
+  }
+
   function probe() {
     const shared = modules.shared;
     const document = global.document;
     const shell = global.__studifyOfflineShell || null;
     const modeStore = global.__studifyModeStore || null;
     const signal = safeCall(global.__studifyOfflineSignal, "getState", {});
+    const signalCounts = signal.counts || {};
+    const localFiles = safeCall(global.__studifyNativeLocalFiles, "getState", {});
+    const validatedMappings = Array.isArray(localFiles.validatedMappings) ? localFiles.validatedMappings : [];
+    const validatedMappingCount = Number(localFiles.validatedMappingCount == null
+      ? validatedMappings.length
+      : localFiles.validatedMappingCount);
     const playback = safeCall(shell, "getPlaybackSnapshot", {});
     const shellState = safeCall(shell, "getState", { playlist: {}, tracks: [] });
     const rowsStatus = safeCall(shell, "getNativePlaylistRowsStatus", {});
@@ -47,6 +191,7 @@
     const interceptor = global.__studifyDownloadInterceptor || null;
     const downloadEvent = interceptor && interceptor.lastEvent || global.__studifyDownloadInterceptorLastEvent || null;
     const backend = global.__studifyBackendClient || null;
+    const catalog = safeCall(backend, "getOfflineCatalogState", {});
     const download = safeCall(backend, "getDownloadJobState", {});
     const soulseek = safeCall(backend, "getSoulseekAuthState", global.__studifySoulseekAuth || {});
     const cacheSummaries = shared.cacheSummaries();
@@ -66,9 +211,87 @@
     const rightTitle = rightHost && rightHost.getAttribute("data-studify-current-track-title") || "";
     const nextPreviousBaseline = global.__studifyNextPrevBaseline || {};
     const progressBaseline = global.__studifyProgressBaseline || {};
+    const currentRoute = (() => {
+      try {
+        const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
+        return String(history && history.location && (history.location.pathname || history.location.href) || global.location && global.location.href || "");
+      }
+      catch (_) {
+        return String(global.location && global.location.href || "");
+      }
+    })();
+    const studifyOwnedReplacementSurfaceSelector = [
+      "#studify-offline-root",
+      "[data-studify-offline-root]",
+      "[data-studify-offline-shell='true']",
+      "[data-studify-seeded-playlist]",
+      "[data-studify-track-row='true']",
+      "[data-studify-native-playlist-rows='true']",
+      "[data-studify-native-bottom-player='true']",
+      "[data-studify-native-right-panel='true']"
+    ].join(",");
+    const studifyOwnedReplacementSurfaceCount = document.querySelectorAll(studifyOwnedReplacementSurfaceSelector).length;
+    const nativeEnhancedRows = Array.from(document.querySelectorAll("[data-studify-native-local-row='true']"));
+    const nativeLocalPlayableRows = nativeEnhancedRows.filter((row) => row.getAttribute("data-studify-native-local-playable") === "true");
+    const nativeLocalUnavailableRows = nativeEnhancedRows.filter((row) => row.getAttribute("data-studify-native-local-playable") === "false");
+    const nativeLocalPlayingRows = nativeEnhancedRows.filter((row) => row.getAttribute("data-studify-native-local-playing") === "true");
+    const nativeLocalPausedRows = nativeEnhancedRows.filter((row) => row.getAttribute("data-studify-native-local-paused") === "true");
+    const nativeLocalRowPresentation = nativeEnhancedRows.map(nativeRowPresentation);
+    const playablePresentation = nativeLocalRowPresentation.filter((row) => row.playable);
+    const unavailablePresentation = nativeLocalRowPresentation.filter((row) => !row.playable);
+    const activePresentation = nativeLocalRowPresentation.find((row) => row.sourceTrackUri === localFiles.activeSourceTrackUri) || null;
+    const playlistHeaderButtons = mountedPlaylistPrimaryButtons(document, shared);
+    const playlistHeaderButton = playlistHeaderButtons.length === 1 ? playlistHeaderButtons[0] : null;
+    const spotifyPlayer = global.Spicetify && global.Spicetify.Player || null;
+    let playerItem = null;
+    let playerIsPlaying = false;
+    try { playerItem = spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.item || null; } catch (_) {}
+    try {
+      playerIsPlaying = Boolean(spotifyPlayer && typeof spotifyPlayer.isPlaying === "function"
+        ? spotifyPlayer.isPlaying()
+        : spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.isPaused === false);
+    }
+    catch (_) {}
+    const playerItemUri = String(playerItem && (playerItem.uri || playerItem.link) || localFiles.activeLocalUri || "");
+    const activeSourceRow = nativeEnhancedRows.find((row) => row.getAttribute("data-studify-native-local-source-uri") === localFiles.activeSourceTrackUri) || null;
+    const activeSourceTitleNode = activeSourceRow && activeSourceRow.querySelector("a[href*='/track/'],[data-testid='internal-track-link'],[dir='auto']");
+    const nativeNowPlayingNode = shared.choose(shared.selectors.nowPlaying);
+    const spotifyBottomTitleNode = spotifyBottom && spotifyBottom.querySelector("[data-testid='context-item-info-title'],[data-testid='nowplaying-track-link'],a[href*='/track/']");
+    const spotifyBottomArtistNode = spotifyBottom && spotifyBottom.querySelector("[data-testid='context-item-info-artist'],[data-testid='nowplaying-artist'],a[href*='/artist/']");
+    const spotifyBottomArtworkNode = spotifyBottom && spotifyBottom.querySelector("img");
+    const spotifyBottomDurationNode = spotifyBottom && spotifyBottom.querySelector("[data-testid='playback-duration'],[data-testid='playback-position'] + div,.playback-bar__progress-time:last-child");
+    const spotifyBottomProgressNode = spotifyBottom && spotifyBottom.querySelector("[data-testid='playback-progressbar'],[data-testid='progress-bar'],[role='slider'][aria-label*='seek' i]");
+    const spotifyShuffleControls = spotifyBottom ? shared.queryVisible([
+      "[data-testid='control-button-shuffle']",
+      "button[aria-label*='shuffle' i]"
+    ], spotifyBottom) : [];
+    const spotifyRepeatControls = spotifyBottom ? shared.queryVisible([
+      "[data-testid='control-button-repeat']",
+      "button[aria-label*='repeat' i]"
+    ], spotifyBottom) : [];
+    let playerProgressMs = 0;
+    try {
+      playerProgressMs = Number(spotifyPlayer && typeof spotifyPlayer.getProgress === "function"
+        ? spotifyPlayer.getProgress()
+        : spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.progress || 0);
+    }
+    catch (_) {}
+    const nativeAvailabilityNodes = Array.from(document.querySelectorAll("[aria-disabled='true'],button:disabled,[data-testid='tracklist-row'],[role='row'][aria-rowindex],nav a[href*='/playlist/']"));
+    const nativeAvailabilitySignature = nativeAvailabilityNodes.slice(0, 100).map((node) => {
+      const style = global.getComputedStyle ? global.getComputedStyle(node) : null;
+      return {
+        tag: String(node.tagName || "").toLowerCase(),
+        disabled: node.hasAttribute("disabled") || node.getAttribute("aria-disabled") === "true",
+        opacity: style && style.opacity || "",
+        pointerEvents: style && style.pointerEvents || "",
+        href: String(node.getAttribute("href") || "").replace(/[?#].*$/, "")
+      };
+    });
 
     return {
       readyState: document.readyState,
+      currentRoute: currentRoute,
+      helperFingerprint: String(global.__studifyHelperFingerprint || ""),
       runtimeMode: global.__spotxLabRuntimeMode || "",
       studifyMode: mode,
       title: document.title || "",
@@ -89,6 +312,21 @@
       studifyOfflineSignalInstalled: Boolean(global.__studifyOfflineSignal),
       studifyOfflineSignalActive: signal.active === true,
       studifyOfflineSignalNavigatorOnline: signal.navigatorOnline,
+      studifyOfflineSignalPhysicalOnline: signal.physicalOnline,
+      studifyOfflineSignalTransitionSequence: Number(signal.transitionSequence || 0),
+      studifyNativeOfflineEventCount: Number(signalCounts.nativeOfflineEvents || 0),
+      studifyNativeOnlineEventCount: Number(signalCounts.nativeOnlineEvents || 0),
+      studifySuppressedOfflineEventCount: Number(signalCounts.suppressedOfflineEvents || 0),
+      studifyOfflineEventSuppressionReason: String(signal.lastOfflineEventSuppressionReason || ""),
+      studifyBlockedFetchCount: Number(signalCounts.blockedFetch || 0),
+      studifyBlockedXhrCount: Number(signalCounts.blockedXhr || 0),
+      studifyBlockedWebSocketCount: Number(signalCounts.blockedWebSocket || 0),
+      studifyActiveRemoteFetchCount: Number(signal.activeRemoteFetchCount || 0),
+      studifyActiveRemoteXhrCount: Number(signal.activeRemoteXhrCount || 0),
+      studifyActiveRemoteSocketCount: Number(signal.activeRemoteSocketCount || 0),
+      studifyRemoteUrlBlockedByPolicy: Boolean(global.__studifyOfflineSignal && global.__studifyOfflineSignal.isBlockedRemoteUrl("https://example.invalid/studify-probe")),
+      studifyLocalUrlBlockedByPolicy: Boolean(global.__studifyOfflineSignal && global.__studifyOfflineSignal.isBlockedRemoteUrl("http://127.0.0.1:43879/health")),
+      studifyXpuiShellBlockedByPolicy: Boolean(global.__studifyOfflineSignal && global.__studifyOfflineSignal.isBlockedRemoteUrl("https://xpui.app.spotify.com/assets/app.js")),
       navigatorOnline: global.navigator ? global.navigator.onLine !== false : true,
       spotifyOfflineMode: signal.spotifyOfflineMode === true || global.__spotifyOfflineMode === true,
       spotxNativeOfflineMode: signal.nativeOfflineMode === true || global.__spotxNativeOfflineMode === true,
@@ -99,6 +337,87 @@
       studifyNativePlaylistRowsMappedCount: Number(rowsStatus.mappedCount || rows.length || 0),
       studifyNativePlaylistRowsSubjugatedCount: rows.length,
       legacyReplacementSurfaceVisible: Boolean(document.querySelector("#studify-offline-root,[data-studify-offline-root],[data-studify-seeded-playlist],[data-studify-offline-shell='true']")),
+      studifyOwnedOfflineSurfaceCount: studifyOwnedReplacementSurfaceCount,
+      studifyOwnedReplacementSurfaceCount: studifyOwnedReplacementSurfaceCount,
+      studifyNativeEnhancedRowCount: nativeEnhancedRows.length,
+      studifyNativeLocalPlayableRowCount: nativeLocalPlayableRows.length,
+      studifyNativeLocalUnavailableRowCount: nativeLocalUnavailableRows.length,
+      studifyNativeLocalPlayingRowCount: nativeLocalPlayingRows.length,
+      studifyNativeLocalPausedRowCount: nativeLocalPausedRows.length,
+      studifyNativeLocalFullyVisiblePlayableRowCount: playablePresentation.filter((row) => row.fullyVisible).length,
+      studifyNativeLocalDimUnavailableRowCount: unavailablePresentation.filter((row) => row.dim).length,
+      studifyNativeLocalInertUnavailableRowCount: unavailablePresentation.filter((row) => row.inert).length,
+      studifyNativeLocalActiveAccentRowCount: activePresentation && activePresentation.accent ? 1 : 0,
+      studifyNativeLocalActiveRowControlAria: activePresentation && activePresentation.controlAria || "",
+      studifyNativeLocalActiveRowControlState: activePresentation && activePresentation.controlState || "unknown",
+      studifyNativeLocalRowPresentation: nativeLocalRowPresentation,
+      studifyNativeLocalPlaylistHeaderControlCount: playlistHeaderButtons.length,
+      studifyNativeLocalPlaylistHeaderControlAria: playlistHeaderButton && (playlistHeaderButton.getAttribute("aria-label") || playlistHeaderButton.getAttribute("title")) || "",
+      studifyNativeLocalPlaylistHeaderControlState: controlState(playlistHeaderButton),
+      studifyNativeLocalAdapterFullyVisiblePlayableRowCount: Number(localFiles.fullyVisiblePlayableRowCount || 0),
+      studifyNativeLocalAdapterActiveAccentRowCount: Number(localFiles.activeAccentRowCount || 0),
+      studifyNativeLocalAdapterPlaylistHeaderState: String(localFiles.playlistHeaderState || ""),
+      studifyLocalFilesInstalled: Boolean(global.__studifyNativeLocalFiles),
+      studifyLocalFilesStatus: String(localFiles.status || ""),
+      studifyLocalFilesFolderPath: String(localFiles.folderPath || ""),
+      studifyLocalFilesFolderRegistered: localFiles.folderRegistered === true,
+      studifyLocalFilesEnabled: localFiles.localFilesEnabled === true,
+      studifyLocalFilesEnabledByStudify: localFiles.localFilesEnabledByStudify === true,
+      studifyLocalFilesIndexedCount: Number(localFiles.indexedCount || 0),
+      studifyLocalFilesMappedCount: Number(localFiles.mappedCount || 0),
+      studifyLocalFilesValidatedMappingCount: validatedMappingCount,
+      studifyLocalFilesValidatedMappings: validatedMappings,
+      studifyLocalFilesMappingInvalidatedCount: Number(localFiles.mappingInvalidatedCount || 0),
+      studifyLocalFilesFolderRescanCount: Number(localFiles.folderRescanCount || 0),
+      studifyLocalFilesRestrictionObservedAt: String(localFiles.restrictionObservedAt || ""),
+      studifyLocalFilesPresentationAppliedAt: String(localFiles.presentationAppliedAt || ""),
+      studifyLocalFilesCurrentPlaylistUri: String(localFiles.currentPlaylistUri || ""),
+      studifyLocalFilesCurrentPlaylistKind: String(localFiles.currentPlaylistKind || ""),
+      studifyLocalFilesCurrentTrackCount: Number(localFiles.currentTrackCount || 0),
+      studifyLocalFilesQueueSourceUris: Array.isArray(localFiles.queueSourceUris) ? localFiles.queueSourceUris.slice() : [],
+      studifyLocalFilesNativeRoutePrepared: localFiles.nativeRoutePrepared === true,
+      studifyLocalFilesActivePlaylistUri: String(localFiles.activePlaylistUri || ""),
+      studifyLocalFilesActiveSourceTrackUri: String(localFiles.activeSourceTrackUri || ""),
+      studifyLocalFilesActiveSourceTitle: activeSourceTitleNode && activeSourceTitleNode.textContent || "",
+      studifyLocalFilesActiveLocalUri: String(localFiles.activeLocalUri || ""),
+      studifyLocalFilesContextUri: String(localFiles.lastContextUri || ""),
+      studifyLocalFilesFailureReason: String(localFiles.lastFailureReason || ""),
+      studifyLocalFilesLastActivationFailureReason: String(localFiles.lastActivationFailureReason || ""),
+      studifyLocalFilesRefreshCount: Number(localFiles.refreshCount || 0),
+      studifyLocalFilesIndexRequestCount: Number(localFiles.indexRequestCount || 0),
+      studifyLocalFilesPlayRequestCount: Number(localFiles.playRequestCount || 0),
+      studifyLocalFilesPauseRequestCount: Number(localFiles.pauseRequestCount || 0),
+      studifyLocalFilesResumeRequestCount: Number(localFiles.resumeRequestCount || 0),
+      studifyLocalFilesRemotePreflightPauseCount: Number(localFiles.remotePreflightPauseCount || 0),
+      studifyLocalFilesDuplicateSuppressionCount: Number(localFiles.duplicateSuppressionCount || localFiles.duplicateSuppressedCount || 0),
+      studifyLocalFilesLastActivationSurface: String(localFiles.lastActivationSurface || localFiles.activationSurface || ""),
+      studifyLocalFilesLastTransportAction: String(localFiles.lastTransportAction || localFiles.lastActivationAction || ""),
+      studifyLocalFilesLastActivationRouteBefore: String(localFiles.routeBeforeActivation || localFiles.lastActivationRouteBefore || ""),
+      studifyLocalFilesLastActivationRouteAfter: String(localFiles.routeAfterActivation || localFiles.lastActivationRouteAfter || ""),
+      studifyLocalFilesPlayerItemUri: playerItemUri,
+      studifyLocalFilesPlayerItemTitle: String(playerItem && (playerItem.name || playerItem.title) || ""),
+      studifyLocalFilesPlayerItemArtists: normalizedArtists(playerItem),
+      studifyLocalFilesPlayerItemAlbum: String(playerItem && (typeof playerItem.album === "string" ? playerItem.album : playerItem.album && playerItem.album.name) || ""),
+      studifyLocalFilesPlayerItemArtwork: itemArtwork(playerItem),
+      studifyLocalFilesPlayerItemDurationMs: itemDurationMs(playerItem),
+      studifyLocalFilesPlayerProgressMs: Number.isFinite(playerProgressMs) ? playerProgressMs : 0,
+      studifyLocalFilesPlayerAvailabilityRestriction: String(playerItem && playerItem.metadata && playerItem.metadata.availability_restrictions || ""),
+      studifyLocalFilesPlayerIsPlaying: playerIsPlaying,
+      spotifyNativeNowPlayingText: nativeNowPlayingNode && shared.labelOf(nativeNowPlayingNode) || "",
+      spotifyNativeBottomTitle: String(spotifyBottomTitleNode && spotifyBottomTitleNode.textContent || ""),
+      spotifyNativeBottomArtist: String(spotifyBottomArtistNode && spotifyBottomArtistNode.textContent || ""),
+      spotifyNativeBottomArtworkSrc: String(spotifyBottomArtworkNode && (spotifyBottomArtworkNode.currentSrc || spotifyBottomArtworkNode.src) || ""),
+      spotifyNativeBottomArtworkNaturalWidth: Number(spotifyBottomArtworkNode && spotifyBottomArtworkNode.naturalWidth || 0),
+      spotifyNativeBottomArtworkNaturalHeight: Number(spotifyBottomArtworkNode && spotifyBottomArtworkNode.naturalHeight || 0),
+      spotifyNativeBottomDurationText: String(spotifyBottomDurationNode && spotifyBottomDurationNode.textContent || ""),
+      spotifyNativeBottomProgressValue: Number(spotifyBottomProgressNode && (spotifyBottomProgressNode.getAttribute("aria-valuenow") || spotifyBottomProgressNode.value) || 0),
+      spotifyNativeShuffleControlCount: spotifyShuffleControls.length,
+      spotifyNativeShuffleState: nativeToggleState(spotifyShuffleControls.length === 1 ? spotifyShuffleControls[0] : null, "shuffle"),
+      spotifyNativeRepeatControlCount: spotifyRepeatControls.length,
+      spotifyNativeRepeatState: nativeToggleState(spotifyRepeatControls.length === 1 ? spotifyRepeatControls[0] : null, "repeat"),
+      studifyOwnedHtmlAudioCount: document.querySelectorAll("audio[data-studify],audio[id*='studify' i],[data-studify-offline-root] audio").length,
+      spotifyNativeUnavailableElementCount: nativeAvailabilitySignature.filter((entry) => entry.disabled || Number(entry.opacity) < 0.7 || entry.pointerEvents === "none").length,
+      spotifyNativeAvailabilitySignature: nativeAvailabilitySignature,
       studifyNativeMappedRowCount: rows.length,
       studifyNativePlayableRowCount: playableRows.length,
       studifyNativeUnavailableRowCount: unavailableRows.length,
@@ -147,6 +466,18 @@
       studifyDownloadCachePlaylistKeys: cacheSummaries.map((item) => item.key),
       studifyDownloadCachePlaylistCount: cacheSummaries.length,
       studifyDownloadCacheAudioTrackCount: cacheSummaries.reduce((sum, item) => sum + item.audioTrackCount, 0),
+      studifyOfflineCatalogStatus: String(catalog.status || ""),
+      studifyOfflineCatalogFingerprint: String(catalog.fingerprint || ""),
+      studifyOfflineCatalogPlaylistCount: Number(catalog.playlistCount || 0),
+      studifyOfflineCatalogLikedSongsTrackCount: Number(catalog.likedSongsTrackCount || 0),
+      studifyOfflineCatalogTrackCount: Number(catalog.trackCount || 0),
+      studifyOfflineCatalogFullPlaylistCount: Number(catalog.fullPlaylistCount || 0),
+      studifyOfflineCatalogPartialPlaylistCount: Number(catalog.partialPlaylistCount || 0),
+      studifyOfflineCatalogEmptyPlaylistCount: Number(catalog.emptyPlaylistCount || 0),
+      studifyOfflineCatalogLastSuccessfulSyncAt: String(catalog.lastSuccessfulSyncAt || ""),
+      studifyOfflineCatalogFailureReason: String(catalog.failureReason || ""),
+      studifyOfflineCatalogCases: Object.assign({}, global.__studifyOfflineCatalogCases || {}),
+      studifyNativeLibraryCatalogSnapshots: Object.assign({}, global.__studifyNativeLibraryCatalogSnapshots || {}),
       studifyPlaylistScrollCaptureInstalled: Boolean(scrollCapture),
       studifyPlaylistScrollCaptureStatus: scrollCapture && scrollCapture.status || "",
       studifyPlaylistScrollCaptureRowCount: Number(scrollCapture && scrollCapture.rowCount || scrollSnapshot && scrollSnapshot.rowCount || 0),

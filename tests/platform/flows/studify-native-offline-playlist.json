@@ -1,0 +1,29 @@
+{
+  "id": "studify-native-offline-playlist",
+  "description": "Open a live Spotify playlist online, enter renderer-native offline mode, and preserve Spotify-owned playlist availability behavior.",
+  "metadata": {
+    "component": "NativeSpotifyConnectivity",
+    "runtimeMode": "online",
+    "testType": "native-offline"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "mark playlist route before toggle", "action": "markConnectivityRoute", "label": "playlist" },
+    { "name": "capture online playlist", "type": "screenshot" },
+    { "name": "press visible Studify offline toggle", "action": "toggleStudifyMode" },
+    { "name": "renderer has playlist-safe offline connectivity", "assert": "nativeSpotifyPlaylistConnectivityOffline", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "allow Spotify playlist offline state to settle", "type": "wait", "milliseconds": 3000 },
+    { "name": "Studify owns no playlist or player surface", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "capture offline playlist connectivity", "action": "captureConnectivityReport", "label": "offline-playlist" },
+    { "name": "capture Spotify-owned offline playlist", "type": "screenshot" },
+    { "name": "press visible Studify online toggle", "action": "toggleStudifyMode" },
+    { "name": "renderer recovers online without route restoration", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "capture playlist online recovery", "action": "captureConnectivityReport", "label": "online-recovery-playlist" }
+  ],
+  "expected": {
+    "outcome": "Spotify alone controls playlist greying, errors, route changes, and online recovery."
+  }
+}

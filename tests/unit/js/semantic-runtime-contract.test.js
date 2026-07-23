@@ -14,7 +14,7 @@ function retainedVocabulary() {
   for (const name of fs.readdirSync(flowRoot).filter((file) => file.endsWith(".json"))) {
     const flow = JSON.parse(fs.readFileSync(path.join(flowRoot, name), "utf8"));
     for (const step of flow.actions || []) {
-      if (step.action) actions.add(step.action);
+      if (step.action && (!step.type || step.type === "semanticAction")) actions.add(step.action);
       if (step.assert) assertions.add(step.assert);
     }
   }
@@ -33,7 +33,7 @@ function loadOwnershipModules() {
 test("retained flows are fully owned by split semantic modules", () => {
   const vocabulary = retainedVocabulary();
   const modules = loadOwnershipModules();
-  const owners = [modules.readiness, modules.navigationMode, modules.playback, modules.downloadCacheSoulseek, modules.diagnostics];
+  const owners = [modules.readiness, modules.navigationMode, modules.catalog, modules.connectivity, modules.nativeLocalFiles, modules.playback, modules.downloadCacheSoulseek, modules.diagnostics];
   const actions = new Set(owners.flatMap((owner) => Object.keys(owner.actions || {})));
   const assertions = new Set(owners.flatMap((owner) => Object.keys(owner.assertions || {})));
 
@@ -53,10 +53,173 @@ test("semantic entrypoint installs the stable window facade", () => {
   }
   vm.runInContext(fs.readFileSync(path.join(root, "tests", "platform", "core", "semantic-runtime.js"), "utf8"), context);
 
-  assert.equal(window.__studifySemanticRuntime.version, "2.0.0");
+  assert.equal(window.__studifySemanticRuntime.version, "2.2.0");
   assert.equal(typeof window.__studifySemanticRuntime.probe, "function");
   assert.equal(typeof window.__studifySemanticRuntime.action, "function");
   assert.equal(typeof window.__studifySemanticRuntime.assert, "function");
+});
+
+test("native Local Files semantics strictly target the mounted playlist primary control", () => {
+  const source = fs.readFileSync(path.join(semanticRoot, "nativeLocalFiles.js"), "utf8");
+  const interactions = [];
+  const container = {};
+  const makeButton = (kind, label) => ({
+    kind,
+    getAttribute(name) {
+      if (name === "aria-label") return label;
+      if (name === "data-encore-id") return "buttonPrimary";
+      if (name === "data-is-icon-only") return "true";
+      return "";
+    },
+    closest(selector) {
+      if (/tracklist-row|footer|nav|now-playing-bar/.test(selector)) return kind === "header" ? null : container;
+      if (/main-playButton-PlayButton|main-actionBar-ActionBarRow/.test(selector)) return kind === "header" ? container : null;
+      return null;
+    }
+  });
+  const header = makeButton("header", "Play Test");
+  const row = makeButton("row", "Play Chopin");
+  const bottom = makeButton("bottom", "Pause");
+  const main = { querySelectorAll: () => [row, header, bottom] };
+  const window = {
+    __studifySemanticModules: {
+      shared: {
+        visible: () => true,
+        interact(node) {
+          interactions.push(node);
+          return true;
+        }
+      }
+    },
+    document: { querySelector: () => main },
+    location: { href: "https://xpui.app.spotify.com/playlist/1234567890123456789012" }
+  };
+  vm.runInContext(source, vm.createContext({ window, globalThis: window }));
+  const action = window.__studifySemanticModules.nativeLocalFiles.actions.clickMountedPlaylistPrimaryPlay;
+  const state = {
+    studifyMode: "offline",
+    studifyLocalFilesCurrentPlaylistUri: "spotify:playlist:1234567890123456789012",
+    studifyNativeLocalPlayableRowCount: 3
+  };
+  const result = action({}, { shared: window.__studifySemanticModules.shared, probe: () => state });
+
+  assert.equal(result.success, true);
+  assert.equal(result.candidateCount, 1);
+  assert.deepEqual(interactions, [header]);
+  assert.match(source, /\.main-playButton-PlayButton/);
+  assert.match(source, /playlist-primary-play-button-ambiguous/);
+});
+
+test("native Local Files probe and assertions expose deterministic transport and computed presentation contracts", () => {
+  const probeSource = fs.readFileSync(path.join(semanticRoot, "stateProbe.js"), "utf8");
+  const nativeSource = fs.readFileSync(path.join(semanticRoot, "nativeLocalFiles.js"), "utf8");
+  for (const field of [
+    "studifyLocalFilesActivePlaylistUri",
+    "studifyLocalFilesLastActivationSurface",
+    "studifyLocalFilesLastTransportAction",
+    "studifyLocalFilesPauseRequestCount",
+    "studifyLocalFilesResumeRequestCount",
+    "studifyLocalFilesDuplicateSuppressionCount",
+    "studifyLocalFilesValidatedMappingCount",
+    "studifyLocalFilesValidatedMappings",
+    "studifyLocalFilesMappingInvalidatedCount",
+    "studifyLocalFilesFolderRescanCount",
+    "studifyLocalFilesRestrictionObservedAt",
+    "studifyLocalFilesPresentationAppliedAt",
+    "studifyNativeLocalFullyVisiblePlayableRowCount",
+    "studifyNativeLocalDimUnavailableRowCount",
+    "studifyNativeLocalInertUnavailableRowCount",
+    "studifyNativeLocalActiveAccentRowCount",
+    "studifyNativeLocalActiveRowControlState",
+    "studifyNativeLocalPlaylistHeaderControlState"
+  ]) {
+    assert.match(probeSource, new RegExp(field), `state probe should expose ${field}`);
+  }
+  for (const contract of [
+    "markNativeLocalFilesPlaybackBaseline",
+    "markNativeLocalFilesOnlineCleanupBaseline",
+    "studifyNativeLocalHeaderPlaybackActive",
+    "studifyNativeLocalHeaderPlaybackPaused",
+    "studifyNativeLocalHeaderPlaybackResumed",
+    "studifyNativeLocalRowPlaybackActive",
+    "studifyNativeLocalRouteStable"
+  ]) {
+    assert.match(nativeSource, new RegExp(contract), `native Local Files semantics should own ${contract}`);
+  }
+  assert.match(nativeSource, /expectedPlayDelta/);
+  assert.match(nativeSource, /expectedDedupDelta/);
+  assert.match(nativeSource, /spotify:internal:local-files/);
+  assert.match(nativeSource, /successfulPlaybackPresentation/);
+  assert.match(probeSource, /rowStyle\.getPropertyValue\("--text-bright-accent"\)/,
+    "accent diagnostics should resolve Spotify's inherited row-scoped theme variable");
+  assert.ok((nativeSource.match(/successfulPlaybackPresentation\(state\)/g) || []).length >= 9,
+    "every active, paused, resumed, moved, and returned playback contract should require failure-safe presentation evidence");
+});
+
+test("native Local Files readiness requires the enabled setting and four explicit public/raw playability flags", () => {
+  const source = fs.readFileSync(path.join(semanticRoot, "nativeLocalFiles.js"), "utf8");
+  const window = {
+    __studifySemanticModules: { shared: { normalize: (value) => String(value || "").trim().toLowerCase() } },
+    location: { href: "https://xpui.app.spotify.com/playlist/1234567890123456789012" }
+  };
+  vm.runInContext(source, vm.createContext({ window, globalThis: window }));
+  const assertions = window.__studifySemanticModules.nativeLocalFiles.assertions;
+  const mapping = {
+    publicPlayable: true,
+    rawPlayable: true,
+    playableLocalTrack: true,
+    locallyPlayable: true
+  };
+  const readyState = {
+    studifyLocalFilesStatus: "ready",
+    studifyLocalFilesEnabled: true,
+    studifyLocalFilesFolderRegistered: true,
+    studifyLocalFilesIndexedCount: 3,
+    studifyLocalFilesMappedCount: 3,
+    studifyLocalFilesValidatedMappingCount: 3,
+    studifyLocalFilesValidatedMappings: [mapping, mapping, mapping],
+    studifyLocalFilesFolderRescanCount: 1
+  };
+  const payload = { minPlayableRows: 3, minValidatedMappings: 3 };
+
+  assert.equal(assertions.studifyNativeLocalFilesReady(payload, readyState).pass, true);
+  assert.equal(assertions.studifyNativeLocalFilesReady(payload, { ...readyState, studifyLocalFilesEnabled: false }).pass, false);
+  assert.equal(assertions.studifyNativeLocalFilesReady(payload, {
+    ...readyState,
+    studifyLocalFilesValidatedMappings: [mapping, mapping, { ...mapping, locallyPlayable: false }]
+  }).pass, false);
+});
+
+test("native Local Files playback cannot report successful UI before presentation or with an availability restriction", () => {
+  const source = fs.readFileSync(path.join(semanticRoot, "nativeLocalFiles.js"), "utf8");
+  const window = {
+    __studifySemanticModules: { shared: { normalize: (value) => String(value || "").trim().toLowerCase() } },
+    location: { href: "https://xpui.app.spotify.com/playlist/1234567890123456789012" }
+  };
+  vm.runInContext(source, vm.createContext({ window, globalThis: window }));
+  const assertion = window.__studifySemanticModules.nativeLocalFiles.assertions.studifyNativeLocalPlaybackActive;
+  const successfulState = {
+    studifyLocalFilesPlayerIsPlaying: true,
+    studifyLocalFilesPlayerItemUri: "spotify:local:artist:album:title:12000",
+    studifyLocalFilesContextUri: "spotify:internal:local-files",
+    studifyLocalFilesActiveSourceTrackUri: "spotify:track:1234567890123456789012",
+    studifyLocalFilesActiveSourceTitle: "Fixture",
+    spotifyNativeNowPlayingText: "Fixture",
+    studifyNativeLocalPlayingRowCount: 1,
+    studifyLocalFilesPlayRequestCount: 1,
+    studifyNativeLocalActiveAccentRowCount: 1,
+    studifyNativeLocalActiveRowControlState: "pause",
+    studifyLocalFilesPlayerAvailabilityRestriction: "",
+    studifyLocalFilesPresentationAppliedAt: "2026-07-22T12:00:00.000Z"
+  };
+
+  assert.equal(assertion({}, successfulState).pass, true);
+  assert.equal(assertion({}, { ...successfulState, studifyLocalFilesPresentationAppliedAt: "" }).pass, false);
+  assert.equal(assertion({}, {
+    ...successfulState,
+    studifyLocalFilesPlayerAvailabilityRestriction: "local_file_not_found",
+    studifyLocalFilesRestrictionObservedAt: "2026-07-22T12:00:01.000Z"
+  }).pass, false);
 });
 
 test("semantic runtime detects but never owns legacy replacement surfaces", () => {

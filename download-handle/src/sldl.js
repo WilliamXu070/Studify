@@ -1,9 +1,20 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn, spawnSync } = require("child_process");
-const { migrateToV3, trackIdFromUri } = require("./studify-cache");
+const {
+  applyAudioFilesToCache,
+  migrateToV3,
+  trackIdFromUri,
+  writeJsonAtomicSync
+} = require("./studify-cache");
+const {
+  matchProbeToSong,
+  probeMediaFile,
+  walkAudioFiles: walkLegacyAudioFiles
+} = require("./legacy-import");
 
 const AUDIO_EXTENSIONS = new Set([".mp3", ".m4a", ".opus", ".ogg", ".flac", ".wav", ".aac", ".webm"]);
+const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 const DEFAULT_SOULSEEK_USERNAME = "william_xu";
 const DEFAULT_SOULSEEK_PASSWORD = "wILLiam9750@";
 
@@ -19,9 +30,9 @@ function defaultDownloadSldlDir() {
   return path.join(process.env.USERPROFILE || process.env.HOME || "", "Downloads", "sldl_win-x86_self-contained");
 }
 
-function ensureSldlDirs(cacheRoot) {
+function ensureSldlDirs(cacheRoot, mediaRoot = "") {
   const dirs = {
-    audio: path.join(cacheRoot, "audio"),
+    audio: path.resolve(mediaRoot || path.join(cacheRoot, "audio")),
     logs: path.join(cacheRoot, "logs"),
     tmp: path.join(cacheRoot, "tmp"),
     sldlHome: path.join(cacheRoot, "sldl-home")
@@ -93,20 +104,180 @@ function walkAudioFiles(root) {
   return found;
 }
 
-function relativeToCache(cacheRoot, filePath) {
-  return path.relative(path.resolve(cacheRoot), path.resolve(filePath)).replace(/\\/g, "/");
+function relativeToRoot(root, filePath) {
+  return path.relative(path.resolve(root), path.resolve(filePath)).replace(/\\/g, "/");
 }
 
-function scanAudioFiles(cacheRoot) {
-  const audioDir = path.join(cacheRoot, "audio");
+function scanAudioFiles(cacheRoot, options = {}) {
+  const audioDir = path.resolve(options.mediaRoot || path.join(cacheRoot, "audio"));
+  const localRoot = path.resolve(options.localRoot || (options.mediaRoot ? audioDir : cacheRoot));
   const found = {};
   for (const filePath of walkAudioFiles(audioDir)) {
     const normalized = filePath.replace(/\\/g, "/");
+    if (/(?:^|\/)studify-test-[^/]*\.(?:wav|mp3|flac|m4a|ogg|opus|aac|webm)$/i.test(normalized)) continue;
     const match = normalized.match(/(?:spotify[^A-Za-z0-9]+track[^A-Za-z0-9]+)?([A-Za-z0-9]{22})(?=\.[A-Za-z0-9]+$|[^A-Za-z0-9])/i);
     if (!match) continue;
-    found[match[1]] = relativeToCache(cacheRoot, filePath);
+    if (options.records === true) {
+      const stat = fs.statSync(filePath);
+      found[match[1]] = {
+        local: relativeToRoot(localRoot, filePath),
+        localRoot,
+        status: "audio",
+        size: stat.size,
+        mtime: stat.mtime.toISOString(),
+        mtimeMs: Math.round(stat.mtimeMs),
+        artworkIdentity: `spotify:track:${match[1]}`,
+        provenance: {
+          source: String(options.source || "soulseek-download"),
+          method: "canonical-track-id",
+          importedAt: String(options.importedAt || new Date().toISOString()),
+          downloader: String(options.downloader || "sldl")
+        }
+      };
+    } else {
+      found[match[1]] = relativeToRoot(localRoot, filePath);
+    }
   }
   return found;
+}
+
+function audioFileSignatures(mediaRoot) {
+  const result = {};
+  for (const filePath of walkLegacyAudioFiles(mediaRoot)) {
+    const stat = fs.statSync(filePath);
+    result[path.resolve(filePath).toLowerCase()] = `${stat.size}|${Math.round(stat.mtimeMs)}`;
+  }
+  return result;
+}
+
+function mediaMapping(filePath, mediaRoot, songUri, options = {}) {
+  const stat = fs.statSync(filePath);
+  const durationMs = Number.isFinite(Number(options.durationMs)) ? Number(options.durationMs) : null;
+  return {
+    local: relativeToRoot(mediaRoot, filePath),
+    localRoot: path.resolve(mediaRoot),
+    status: "audio",
+    duration: durationMs === null ? null : durationMs / 1000,
+    durationMs,
+    size: stat.size,
+    mtime: stat.mtime.toISOString(),
+    mtimeMs: Math.round(stat.mtimeMs),
+    artworkIdentity: songUri,
+    provenance: {
+      source: "soulseek-download",
+      method: String(options.method || "canonical-track-id"),
+      importedAt: String(options.importedAt || new Date().toISOString()),
+      downloader: "sldl"
+    },
+    error: ""
+  };
+}
+
+function mapFinalizedAudioFiles({ cache, mediaRoot, trackIds = [], beforeSignatures = {}, probe } = {}) {
+  const importedAt = new Date().toISOString();
+  const allowedUris = new Set(trackIds.map((id) => `spotify:track:${id}`));
+  const mappings = scanAudioFiles("", {
+    mediaRoot,
+    localRoot: mediaRoot,
+    records: true,
+    source: "soulseek-download",
+    importedAt,
+    downloader: "sldl"
+  });
+  for (const [trackId, mapping] of Object.entries(mappings)) {
+    const song = cache.songs && cache.songs[`spotify:track:${trackId}`];
+    const durationMs = Number(song && song.lengthMs);
+    if (Number.isFinite(durationMs)) {
+      mapping.durationMs = durationMs;
+      mapping.duration = durationMs / 1000;
+    }
+  }
+
+  const metadataMatches = new Map();
+  const probeFile = typeof probe === "function" ? probe : probeMediaFile;
+  for (const filePath of walkLegacyAudioFiles(mediaRoot)) {
+    const resolved = path.resolve(filePath);
+    const stat = fs.statSync(resolved);
+    const key = resolved.toLowerCase();
+    const signature = `${stat.size}|${Math.round(stat.mtimeMs)}`;
+    if (beforeSignatures[key] === signature) continue;
+    if (canonicalTrackIdFromPath(resolved)) continue;
+    const mediaProbe = probeFile(resolved);
+    const matched = matchProbeToSong(cache, resolved, mediaProbe);
+    if (!matched.songUri || (allowedUris.size && !allowedUris.has(matched.songUri))) continue;
+    if (!metadataMatches.has(matched.songUri)) metadataMatches.set(matched.songUri, []);
+    metadataMatches.get(matched.songUri).push({ filePath: resolved, mediaProbe, method: matched.method });
+  }
+  const ambiguousSongUris = [];
+  for (const [songUri, matches] of metadataMatches.entries()) {
+    const trackId = trackIdFromUri(songUri);
+    if (mappings[trackId]) continue;
+    if (matches.length !== 1) {
+      ambiguousSongUris.push(songUri);
+      continue;
+    }
+    const match = matches[0];
+    const song = cache.songs && cache.songs[songUri];
+    mappings[trackId] = mediaMapping(match.filePath, mediaRoot, songUri, {
+      durationMs: Number.isFinite(Number(match.mediaProbe.durationMs))
+        ? Number(match.mediaProbe.durationMs)
+        : song && song.lengthMs,
+      method: match.method,
+      importedAt
+    });
+  }
+  return { mappings, ambiguousSongUris };
+}
+
+function canonicalTrackIdFromPath(filePath) {
+  const normalized = String(filePath || "").replace(/\\/g, "/");
+  const match = normalized.match(/(?:spotify[^A-Za-z0-9]+track[^A-Za-z0-9]+)?([A-Za-z0-9]{22})(?=\.[A-Za-z0-9]+$|[^A-Za-z0-9])/i);
+  return match ? match[1] : "";
+}
+
+function walkFiles(root) {
+  const found = [];
+  if (!fs.existsSync(root)) return found;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const fullPath = path.join(root, entry.name);
+    if (entry.isDirectory()) found.push(...walkFiles(fullPath));
+    else if (entry.isFile()) found.push(fullPath);
+  }
+  return found;
+}
+
+function scanArtworkFiles(cacheRoot) {
+  const scan = (root) => {
+    const found = {};
+    for (const filePath of walkFiles(root)) {
+      if (!IMAGE_EXTENSIONS.has(path.extname(filePath).toLowerCase())) continue;
+      const match = path.basename(filePath).match(/(?:^|[^A-Za-z0-9])([A-Za-z0-9]{22})(?=[^A-Za-z0-9]|\.)/i);
+      if (!match) continue;
+      found[match[1]] = relativeToRoot(cacheRoot, filePath);
+    }
+    return found;
+  };
+  return {
+    playlists: scan(path.join(cacheRoot, "artwork", "playlists")),
+    tracks: scan(path.join(cacheRoot, "artwork", "tracks"))
+  };
+}
+
+function applyArtworkFilesToCache(cache, artworkByIdentity) {
+  const next = migrateToV3(cache);
+  const playlistArtwork = artworkByIdentity && artworkByIdentity.playlists || {};
+  const trackArtwork = artworkByIdentity && artworkByIdentity.tracks || {};
+  for (const playlist of Object.values(next.playlists || {})) {
+    const playlistId = String(playlist && playlist.id || playlist && playlist.uri || "").split(":").pop();
+    const local = playlistArtwork[playlistId];
+    if (local) playlist.image = { ...(playlist.image || {}), local };
+  }
+  for (const [songUri, song] of Object.entries(next.songs || {})) {
+    const local = trackArtwork[trackIdFromUri(songUri)];
+    if (local) song.image = { ...(song.image || {}), local };
+  }
+  next.updatedAt = new Date().toISOString();
+  return next;
 }
 
 function playlistTrackIds(cache, playlistKey) {
@@ -116,10 +287,32 @@ function playlistTrackIds(cache, playlistKey) {
     .filter((id) => /^[A-Za-z0-9]{22}$/.test(id));
 }
 
-function planSldl({ cache, cacheRoot, playlistKey, csvPath, sldlBin = "sldl", credentials = soulseekCredentials() }) {
+function schemaAudioMappings(cache, cacheRoot) {
+  const found = {};
+  for (const [songUri, song] of Object.entries(cache && cache.songs || {})) {
+    const trackId = trackIdFromUri(songUri);
+    const music = song && song.music || {};
+    if (!trackId || music.status !== "audio" || !music.local) continue;
+    const localRoot = path.resolve(String(music.localRoot || cacheRoot));
+    const filePath = path.isAbsolute(music.local) ? path.resolve(music.local) : path.resolve(localRoot, music.local);
+    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) continue;
+    found[trackId] = {
+      ...music,
+      local: path.isAbsolute(music.local) ? filePath.replace(/\\/g, "/") : String(music.local).replace(/\\/g, "/"),
+      localRoot,
+      status: "audio"
+    };
+  }
+  return found;
+}
+
+function planSldl({ cache, cacheRoot, mediaRoot = "", playlistKey, csvPath, sldlBin = "sldl", credentials = soulseekCredentials() }) {
   if (!csvPath) throw new Error("planSldl requires csvPath.");
-  const dirs = ensureSldlDirs(cacheRoot);
-  const audioBefore = scanAudioFiles(cacheRoot);
+  const dirs = ensureSldlDirs(cacheRoot, mediaRoot);
+  const audioBefore = {
+    ...scanAudioFiles(cacheRoot, { mediaRoot: dirs.audio, localRoot: dirs.audio }),
+    ...schemaAudioMappings(cache, cacheRoot)
+  };
   const trackIds = playlistTrackIds(cache, playlistKey);
   const missingTrackIds = trackIds.filter((id) => !audioBefore[id]);
   const commands = [];
@@ -208,36 +401,115 @@ function runCommand(command, options = {}) {
   });
 }
 
-function applyAudioFilesToCache(cache, audioByTrackId) {
-  const next = migrateToV3(cache);
-  for (const [songUri, song] of Object.entries(next.songs || {})) {
-    const trackId = trackIdFromUri(songUri) || trackIdFromUri(song && song.uri);
-    const local = trackId && audioByTrackId[trackId];
-    if (!local) continue;
-    song.music = {
-      ...(song.music || {}),
-      local,
-      status: "audio"
-    };
+function localAssetState(cacheRoot, relativePath) {
+  const relative = String(relativePath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!relative || /^[a-z]+:/i.test(relative)) return { relativePath: relative, exists: false };
+  const root = path.resolve(cacheRoot);
+  const absolutePath = path.resolve(root, relative);
+  const insideRoot = absolutePath === root || absolutePath.startsWith(root + path.sep);
+  return {
+    relativePath: relative,
+    exists: insideRoot && fs.existsSync(absolutePath) && fs.statSync(absolutePath).isFile()
+  };
+}
+
+function playlistMediaRecords(cache, cacheRoot, playlistKey = "") {
+  const normalized = migrateToV3(cache, { cacheRoot });
+  const keys = playlistKey ? [playlistKey] : Object.keys(normalized.playlists || {});
+  const records = [];
+  for (const key of keys) {
+    const playlist = normalized.playlists && normalized.playlists[key];
+    if (!playlist) continue;
+    const playlistImage = localAssetState(cacheRoot, playlist.image && playlist.image.local);
+    for (const reference of Array.isArray(playlist.tracks) ? playlist.tracks : []) {
+      const song = normalized.songs && normalized.songs[reference.uri];
+      if (!song) continue;
+      const audioRoot = String(song.music && song.music.localRoot || cacheRoot);
+      const audio = localAssetState(audioRoot, song.music && song.music.local);
+      const image = localAssetState(cacheRoot, song.image && song.image.local);
+      records.push({
+        playlistUri: String(playlist.uri || key),
+        playlistName: String(playlist.name || ""),
+        playlistPosition: Number(reference.position || records.length + 1),
+        playlistImageLocal: playlistImage.relativePath,
+        playlistImageExists: playlistImage.exists,
+        sourceTrackUri: String(song.uri || reference.uri),
+        sourceTrackId: trackIdFromUri(song.uri || reference.uri),
+        title: String(song.name || ""),
+        artists: Array.isArray(song.authors) ? song.authors.map(String) : [],
+        album: String(song.album || ""),
+        imageLocal: image.relativePath,
+        imageRemote: String(song.image && song.image.remote || ""),
+        imageExists: image.exists,
+        musicLocal: audio.relativePath,
+        musicLocalRoot: audioRoot,
+        musicStatus: String(song.music && song.music.status || "metadata"),
+        audioExists: audio.exists
+      });
+    }
   }
-  next.updatedAt = new Date().toISOString();
-  return next;
+  return records;
 }
 
-function writeCache(cachePath, cache) {
-  fs.writeFileSync(cachePath, `${JSON.stringify(cache, null, 2)}\n`, "utf8");
+function reconcileDownloadedMedia({ cachePath, cacheRoot, mediaRoot = "", playlistKey = "" } = {}) {
+  if (!cachePath || !cacheRoot) {
+    throw new Error("reconcileDownloadedMedia requires cachePath and cacheRoot.");
+  }
+  if (!fs.existsSync(cachePath)) {
+    throw new Error(`Studify cache does not exist: ${cachePath}`);
+  }
+  const cache = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+  const resolvedMediaRoot = path.resolve(mediaRoot || path.join(cacheRoot, "audio"));
+  const mappingRoot = mediaRoot ? resolvedMediaRoot : path.resolve(cacheRoot);
+  const audioByTrackId = scanAudioFiles(cacheRoot, {
+    mediaRoot: resolvedMediaRoot,
+    localRoot: mappingRoot,
+    records: true,
+    source: "explicit-reconciliation"
+  });
+  const artworkByIdentity = scanArtworkFiles(cacheRoot);
+  const audioCache = applyAudioFilesToCache(cache, audioByTrackId, { clearMissingAudio: true, clearAllMissing: true });
+  const updatedCache = applyArtworkFilesToCache(audioCache, artworkByIdentity);
+  writeJsonAtomicSync(cachePath, updatedCache);
+  const records = playlistMediaRecords(updatedCache, cacheRoot, playlistKey);
+  return {
+    ok: true,
+    status: "reconciled",
+    schemaVersion: 3,
+    cachePath,
+    cacheRoot,
+    mediaRoot: resolvedMediaRoot,
+    playlistKey,
+    scannedAudioCount: Object.keys(audioByTrackId).length,
+    scannedArtworkCount: Object.keys(artworkByIdentity.playlists).length + Object.keys(artworkByIdentity.tracks).length,
+    mappedAudioCount: records.filter((record) => record.musicStatus === "audio" && record.audioExists).length,
+    mappedArtworkCount: records.filter((record) => record.imageExists).length,
+    records
+  };
 }
 
-async function runSldlForCache({ cachePath, cacheRoot, playlistKey, csvPath, dryRun = false, timeoutMs, mockFilesDir } = {}) {
+async function runSldlForCache({
+  cachePath,
+  cacheRoot,
+  mediaRoot = "",
+  playlistKey,
+  csvPath,
+  dryRun = false,
+  timeoutMs,
+  mockFilesDir,
+  sldlBin: configuredSldlBin = "",
+  credentials: configuredCredentials = null
+} = {}) {
   if (!cachePath || !cacheRoot || !playlistKey || !csvPath) {
     throw new Error("runSldlForCache requires cachePath, cacheRoot, playlistKey, and csvPath.");
   }
   const cache = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-  const dirs = ensureSldlDirs(cacheRoot);
+  const dirs = ensureSldlDirs(cacheRoot, mediaRoot);
   const { env, toolsDir, downloadDir } = buildSldlEnv({ dirs });
-  const sldlBin = resolveSldlBin(env);
-  const credentials = soulseekCredentials(env);
-  const plan = planSldl({ cache, cacheRoot, playlistKey, csvPath, sldlBin, credentials });
+  const sldlBin = configuredSldlBin || resolveSldlBin(env);
+  const credentials = configuredCredentials || soulseekCredentials(env);
+  const plan = planSldl({ cache, cacheRoot, mediaRoot: dirs.audio, playlistKey, csvPath, sldlBin, credentials });
+  const beforeSignatures = audioFileSignatures(dirs.audio);
   if (mockFilesDir) {
     for (const command of plan.commands) {
       command.args.push("--mock-files-dir", mockFilesDir, "--mock-files-no-read-tags");
@@ -258,9 +530,19 @@ async function runSldlForCache({ cachePath, cacheRoot, playlistKey, csvPath, dry
       if (last.returncode !== 0) break;
     }
   }
-  const audioAfter = scanAudioFiles(cacheRoot);
-  const updatedCache = applyAudioFilesToCache(cache, audioAfter);
-  writeCache(cachePath, updatedCache);
+  const finalized = mapFinalizedAudioFiles({
+    cache,
+    mediaRoot: dirs.audio,
+    trackIds: plan.trackIds,
+    beforeSignatures
+  });
+  const audioAfter = {
+    ...schemaAudioMappings(cache, cacheRoot),
+    ...finalized.mappings
+  };
+  const audioCache = applyAudioFilesToCache(cache, audioAfter);
+  const updatedCache = applyArtworkFilesToCache(audioCache, scanArtworkFiles(cacheRoot));
+  writeJsonAtomicSync(cachePath, updatedCache);
   const audioTrackIds = plan.trackIds.filter((id) => audioAfter[id]);
   const missingAfterDownload = plan.trackIds.filter((id) => !audioAfter[id]);
   const failed = commandResults.some((result) => result.returncode !== 0);
@@ -272,12 +554,14 @@ async function runSldlForCache({ cachePath, cacheRoot, playlistKey, csvPath, dry
     requestedDownloadCount: plan.missingTrackIds.length,
     audioCount: audioTrackIds.length,
     missingAfterDownload,
+    ambiguousAfterDownload: finalized.ambiguousSongUris,
     commands: plan.commands.map((command) => displayArgs(command.args)),
     commandResults,
     stdoutLog,
     stderrLog,
     toolsDir,
     downloadDir,
+    mediaRoot: dirs.audio,
     sldlBin,
     cachePath,
     csvPath
@@ -286,12 +570,20 @@ async function runSldlForCache({ cachePath, cacheRoot, playlistKey, csvPath, dry
 
 module.exports = {
   AUDIO_EXTENSIONS,
+  IMAGE_EXTENSIONS,
+  applyArtworkFilesToCache,
+  audioFileSignatures,
   applyAudioFilesToCache,
   buildSldlEnv,
   ensureSldlDirs,
+  mapFinalizedAudioFiles,
   planSldl,
+  playlistMediaRecords,
+  reconcileDownloadedMedia,
   playlistTrackIds,
   runSldlForCache,
   scanAudioFiles,
+  scanArtworkFiles,
+  schemaAudioMappings,
   soulseekCredentials
 };

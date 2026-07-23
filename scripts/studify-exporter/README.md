@@ -89,7 +89,7 @@ downloading duplicates.
 
 ```powershell
 $env:PYTHONPATH="$($env:USERPROFILE)\Desktop\Projects\Studify_App\scripts\studify-exporter\src"
-python -m studify_exporter --playlist "test" --format studify-json --limit 3 --cache-root "$($env:USERPROFILE)\Desktop\Projects\Studify_App\labs\spotx-lab\workspace\default\studify-download-cache" --download-audio
+python -m studify_exporter --playlist "test" --format studify-json --limit 3 --cache-root "$($env:USERPROFILE)\Desktop\Projects\Studify_App\labs\spotx-lab\state\default\studify-download-cache" --download-audio
 ```
 
 The cache root layout is stable:

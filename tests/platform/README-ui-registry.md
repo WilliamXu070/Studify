@@ -1,6 +1,6 @@
 # Spotify UI registry extraction
 
-This registry captures the real Spotify DOM, styles, bounding boxes, and icons so Studify offline UI can match Spotify instead of approximating row spacing, playlist headers, sidebars, right panels, and bottom player controls by hand.
+This registry captures the real Spotify DOM, styles, bounding boxes, and icons for diagnostics. Native offline connectivity must not recreate, annotate, or take over these Spotify surfaces.
 
 ## Run
 
@@ -26,6 +26,6 @@ The flow also saves screenshots before and after extraction.
 
 ## How to use
 
-Compare the online registry to Studify offline UI before changing runtime code. If row spacing is wrong, use `components.playlistTrackRows[0].box`, `style.gridTemplateColumns`, child boxes, and icon boxes as the target contract.
+Use the registry to detect accidental Studify DOM ownership. Offline acceptance requires Spotify-owned rows, sidebars, right panels, and player controls with zero Studify offline-surface annotations.
 
 Do not commit large per-run artifacts unless explicitly requested. Keep `spotify-ui-registry.example.json` small and representative.

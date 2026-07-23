@@ -1,6 +1,6 @@
 {
   "id": "studify-multiple-playlist-download-cache-isolation",
-  "description": "Download two canonical playlists online and verify each playlist retains its own membership and rendered cache state offline.",
+  "description": "Download two canonical playlists online and verify each schema-v3 cache retains independent membership without using connectivity mode as a renderer.",
   "metadata": {
     "component": "StudifyPlaylistDownload",
     "runtimeMode": "online",
@@ -19,15 +19,9 @@
     { "name": "download secondary playlist", "action": "triggerDownload", "playlistAlias": "secondaryCachedPlaylist" },
     { "name": "secondary playlist capture completes", "assert": "studifyPlaylistScrollCaptureCompleted", "playlistAlias": "secondaryCachedPlaylist", "timeoutMs": 30000, "intervalMs": 500 },
     { "name": "cache contains both canonical playlists", "assert": "studifyDownloadCacheHasPlaylists", "playlistAliases": ["primaryCachedPlaylist", "secondaryCachedPlaylist"], "timeoutMs": 10000, "intervalMs": 500 },
-    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
-    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "open primary cached playlist", "action": "openPlaylist", "playlistAlias": "primaryCachedPlaylist", "forceClick": true, "allowOfflineShellRoute": true },
-    { "name": "primary offline render matches its cache", "assert": "studifyOfflineRenderedPlaylistMatchesDownloadCache", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "open secondary cached playlist", "action": "openPlaylist", "playlistAlias": "secondaryCachedPlaylist", "forceClick": true, "allowOfflineShellRoute": true },
-    { "name": "secondary offline render matches its cache", "assert": "studifyOfflineRenderedPlaylistMatchesDownloadCache", "playlistAlias": "secondaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "capture isolated offline caches", "type": "screenshot" }
+    { "name": "capture isolated online caches", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "Both playlists are captured independently and each offline route renders only its own cached membership."
+    "outcome": "Both playlists are captured independently while Spotify connectivity rendering remains native-only."
   }
 }

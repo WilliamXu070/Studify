@@ -144,6 +144,19 @@ def _music(local: Any = "", status: Any = "metadata", cache_root: Path | None = 
     return {"local": local_text, "status": "audio" if local_text else "metadata"}
 
 
+def _merge_images(current: Any, incoming: Any) -> dict[str, Any]:
+    current_image = current if isinstance(current, dict) else {}
+    incoming_image = incoming if isinstance(incoming, dict) else {}
+    local = incoming_image.get("local") or current_image.get("local") or ""
+    remote = incoming_image.get("remote") or current_image.get("remote") or ""
+    candidates = _unique_strings(
+        _list(incoming_image.get("candidates"))
+        + _list(current_image.get("candidates"))
+        + ([remote] if remote else [])
+    )
+    return _image(local, remote, candidates)
+
+
 def _membership(uri: str, name: Any, position: Any, date_added: Any = "", timestamp: Any = None) -> dict[str, Any]:
     try:
         normalized_position = int(position)
@@ -470,12 +483,17 @@ def merge_studify_caches(existing: dict[str, Any], incoming: dict[str, Any]) -> 
     next_cache = migrate_to_v3(incoming)
     merged["updatedAt"] = _now()
     for uri, playlist in next_cache["playlists"].items():
-        merged["playlists"][uri] = playlist
+        current = merged["playlists"].get(uri) or {}
+        merged["playlists"][uri] = {
+            **playlist,
+            "image": _merge_images(current.get("image"), playlist.get("image")),
+        }
     for uri, song in next_cache["songs"].items():
         current = merged["songs"].get(uri) or {}
         music = current.get("music") if isinstance(current.get("music"), dict) else {}
         merged["songs"][uri] = {
             **song,
+            "image": _merge_images(current.get("image"), song.get("image")),
             "music": music if music.get("local") else song["music"],
             "playlists": _merge_memberships(current.get("playlists"), song.get("playlists")),
         }

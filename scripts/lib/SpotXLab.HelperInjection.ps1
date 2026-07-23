@@ -19,27 +19,13 @@ function Update-SpotXLabOfflineHelper {
     $studifyModulePaths = @(
         (Join-Path $LabRoot 'helpers\js-helper\studify\offlineSignal.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\modeStore.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\networkMonitor.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\backendClient.js'),
+        (Join-Path $LabRoot 'helpers\js-helper\studify\nativeLocalFilesPlayback.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\playlistIconCache.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\bridge.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\reactPatch.js'),
         (Join-Path $LabRoot 'helpers\js-helper\studify\downloadInterceptor.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistScrollCapture.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackQueue.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackStore.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackSelectors.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\webAudioTransport.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackController.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\core\lifecycle.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\core\routingState.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\nativeSurfaceAdapters.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\playback\playbackCoordinator.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\media\mediaBridge.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\core\domReadiness.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\nativeBottomPlayerAdapter.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offline\components\nativePlaylistRowsAdapter.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offlineShell.js')
+        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistScrollCapture.js')
     )
     $archivePath = Join-Path (Join-Path $SpotifyPath 'Apps') 'xpui.spa'
 
@@ -74,18 +60,14 @@ function Update-SpotXLabOfflineHelper {
             }
         }) -join ',')
 
-        return ($templateHash + '|' + $offlineFixtureModuleHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v16')
-    }
-
-    $fingerprint = Get-OfflineHelperFingerprint -TemplatePath $templatePath -FixturePath $FixturePath -StudifyModulePaths $studifyModulePaths
-    if ($SkipIfUnchanged -and (Test-Path -LiteralPath $offlineHelperFingerprintPath -PathType Leaf)) {
+        $fingerprintSource = $templateHash + '|' + $offlineFixtureModuleHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v18'
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($fingerprintSource)
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
         try {
-            $previous = Get-Content -LiteralPath $offlineHelperFingerprintPath -Raw -Encoding UTF8
-            if (($previous -replace '\\r','').Trim() -eq $fingerprint) {
-                return
-            }
+            return ([System.BitConverter]::ToString($sha256.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
         }
-        catch {
+        finally {
+            $sha256.Dispose()
         }
     }
 
@@ -95,8 +77,54 @@ function Update-SpotXLabOfflineHelper {
     if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) {
         throw "Patched xpui.spa not found: $archivePath"
     }
-
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    $fingerprint = Get-OfflineHelperFingerprint -TemplatePath $templatePath -FixturePath $FixturePath -StudifyModulePaths $studifyModulePaths
+    $scriptVersion = if ($fingerprint.Length -gt 16) { $fingerprint.Substring(0, 16) } else { $fingerprint }
+
+    function Test-OfflineHelperArchiveCurrent {
+        $archive = $null
+        try {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+            $helperEntry = $archive.GetEntry('spotx-helper/offlineFixture.js')
+            $indexEntry = $archive.GetEntry('index.html')
+            if (-not $indexEntry) { return $false }
+
+            $indexReader = [System.IO.StreamReader]::new($indexEntry.Open())
+            try { $indexContent = $indexReader.ReadToEnd() } finally { $indexReader.Dispose() }
+            if ($DisableOfflineHelper) {
+                return -not $helperEntry -and $indexContent -notmatch '/spotx-helper/offlineFixture\.js'
+            }
+            if (-not $helperEntry -or $indexContent -notmatch ("/spotx-helper/offlineFixture\.js\?v=" + [regex]::Escape($scriptVersion))) {
+                return $false
+            }
+            $helperReader = [System.IO.StreamReader]::new($helperEntry.Open())
+            try { $helperContent = $helperReader.ReadToEnd() } finally { $helperReader.Dispose() }
+            return $helperContent.Contains("window.__studifyHelperFingerprint = '$fingerprint';")
+        }
+        catch {
+            return $false
+        }
+        finally {
+            if ($archive) { $archive.Dispose() }
+        }
+    }
+
+    if ($SkipIfUnchanged -and (Test-Path -LiteralPath $offlineHelperFingerprintPath -PathType Leaf)) {
+        try {
+            $previous = Get-Content -LiteralPath $offlineHelperFingerprintPath -Raw -Encoding UTF8
+            if (($previous -replace '\\r','').Trim() -eq $fingerprint -and (Test-OfflineHelperArchiveCurrent)) {
+                return [pscustomobject]@{
+                    Changed = $false
+                    Fingerprint = $fingerprint
+                    ArchiveWriteCount = 0
+                    Disabled = [bool]$DisableOfflineHelper
+                }
+            }
+        }
+        catch {
+        }
+    }
 
     function Repair-SpotXLabSpicetifyWrapperReactGuard {
         param(
@@ -152,7 +180,6 @@ function Update-SpotXLabOfflineHelper {
     Repair-SpotXLabSpicetifyWrapperReactGuard -ArchivePath $archivePath
 
     $entryName = 'spotx-helper/offlineFixture.js'
-    $scriptVersion = if ($fingerprint.Length -gt 16) { $fingerprint.Substring(0, 16) } else { $fingerprint }
     $scriptTag = '<script defer="defer" src="/spotx-helper/offlineFixture.js?v=' + $scriptVersion + '"></script>'
 
     function Update-SpotXLabIndexHelperReference {
@@ -217,7 +244,12 @@ function Update-SpotXLabOfflineHelper {
         }
 
         Set-Content -LiteralPath $offlineHelperFingerprintPath -Value $fingerprint -Encoding UTF8
-        return
+        return [pscustomobject]@{
+            Changed = $true
+            Fingerprint = $fingerprint
+            ArchiveWriteCount = 2
+            Disabled = $true
+        }
     }
 
     $fixtureJson = '{"enabled":false,"tracks":[]}'
@@ -235,7 +267,7 @@ function Update-SpotXLabOfflineHelper {
         $moduleSource = (($studifyModulePaths | ForEach-Object {
             Get-Content -LiteralPath $_ -Raw -Encoding UTF8
         }) -join [Environment]::NewLine)
-        $helper = "window.__studifyEmbeddedFixture = $fixtureJson;" + [Environment]::NewLine + $offlineFixtureModuleSource + [Environment]::NewLine + $helper + [Environment]::NewLine + $moduleSource
+        $helper = "window.__studifyHelperFingerprint = '$fingerprint';" + [Environment]::NewLine + "window.__studifyEmbeddedFixture = $fixtureJson;" + [Environment]::NewLine + $offlineFixtureModuleSource + [Environment]::NewLine + $helper + [Environment]::NewLine + $moduleSource
     }
     else {
         $helper = $offlineFixtureModuleSource + [Environment]::NewLine + $helper
@@ -268,4 +300,10 @@ function Update-SpotXLabOfflineHelper {
     }
 
     Set-Content -LiteralPath $offlineHelperFingerprintPath -Value $fingerprint -Encoding UTF8
+    return [pscustomobject]@{
+        Changed = $true
+        Fingerprint = $fingerprint
+        ArchiveWriteCount = 2
+        Disabled = $false
+    }
 }

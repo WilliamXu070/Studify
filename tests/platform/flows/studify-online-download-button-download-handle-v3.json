@@ -1,6 +1,6 @@
 {
   "id": "studify-online-download-button-download-handle-v3",
-  "description": "Download the canonical playlist through the real online Spotify control, verify backend completion and row indicators, then confirm cached playback offline.",
+  "description": "Download the canonical playlist through the real online Spotify control and verify schema-v3 backend completion and row indicators without coupling the cache to connectivity mode.",
   "metadata": {
     "component": "StudifyPlaylistDownload",
     "runtimeMode": "online",
@@ -17,16 +17,9 @@
     { "name": "backend download handle completes", "assert": "studifyBackendDownloadHandleCompleted", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 120000, "intervalMs": 1000 },
     { "name": "audio cache contains the primary playlist", "assert": "studifyDownloadedAudioCacheContainsPlaylist", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 10000, "intervalMs": 500 },
     { "name": "online rows show final download indicators", "assert": "studifyOnlineDownloadIconsBesideArtists", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 10000, "intervalMs": 500 },
-    { "name": "toggle to offline through Studify UI", "action": "toggleStudifyMode" },
-    { "name": "Spotify offline signal is active", "assert": "spotifyOfflineSignalActive", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "downloaded rows are available offline", "assert": "studifyOfflinePlaylistAvailabilityStateVisible", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "offline rows show download indicators", "assert": "studifyOfflineDownloadIconsBesideArtists", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "select first playable cached row", "type": "realClick", "selector": "[data-studify-track-row][data-studify-track-playable='true']", "index": 0 },
-    { "name": "play selected cached row", "action": "studifyPlaySelectedOfflineRow" },
-    { "name": "downloaded audio plays offline", "assert": "studifyOfflineRowClickStartsOfflineAudio", "timeoutMs": 2000, "intervalMs": 100 },
     { "name": "capture completed download path", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "The native download control completes through the backend, marks online and offline rows, and produces playable cached audio."
+    "outcome": "The native download control completes through the backend and marks online rows while the connectivity toggle remains independent."
   }
 }

@@ -161,3 +161,24 @@ test('bridge renders offline icon when external runtime forces offline', () => {
   assert.equal(button.getAttribute('data-studify-online-locked'), 'true');
   assert.notEqual(button.innerHTML, onlineIcon);
 });
+
+test('bridge toggle changes only the mode store and never invokes seed, routing, playback, or DOM adapters', async () => {
+  const app = loadBridge({ configuredMode: 'online', online: true });
+  const forbiddenCalls = [];
+  const forbidden = new Proxy({}, {
+    get(_target, property) {
+      return () => forbiddenCalls.push(String(property));
+    }
+  });
+  app.context.__studifyBackendClient = { setMode: forbidden.setMode };
+  app.context.__studifyOfflineShell = forbidden;
+  app.context.__studifyPlaylistScrollCapture = forbidden;
+  app.context.__studifyPlaybackCoordinator = forbidden;
+  app.context.__studifyNativePlaylistRowsAdapter = forbidden;
+
+  const mode = await app.bridge.setStudifyMode('offline');
+
+  assert.equal(mode, 'offline');
+  assert.equal(app.store.get(), 'offline');
+  assert.deepEqual(forbiddenCalls, []);
+});

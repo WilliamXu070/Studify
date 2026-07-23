@@ -47,7 +47,9 @@ function Set-SpotXLabRuntimeConfiguration {
         [bool]$ProbeEnabled = $false,
         [bool]$DisableOfflineHome = $false,
         [bool]$DisableOfflinePlaylists = $false,
-        [bool]$ResetPlaylistCaptureCache = $false
+        [bool]$ResetPlaylistCaptureCache = $false,
+        [string]$DownloadCacheRoot = '',
+        [string]$LocalMediaRoot = ''
     )
 
     Set-SpotXLabFixtureProbeMode -FixturePath $FixturePath -Enabled $ProbeEnabled
@@ -58,7 +60,7 @@ function Set-SpotXLabRuntimeConfiguration {
         return
     }
 
-    & $runtimeConfigScript -FixturePath $FixturePath -Mode $Mode -ProbeEnabled $ProbeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetPlaylistCaptureCache
+    & $runtimeConfigScript -FixturePath $FixturePath -Mode $Mode -ProbeEnabled $ProbeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetPlaylistCaptureCache -DownloadCacheRoot $DownloadCacheRoot -LocalMediaRoot $LocalMediaRoot
 
     Write-Host "Studify runtime config: $Mode"
     if ($ResetPlaylistCaptureCache) {

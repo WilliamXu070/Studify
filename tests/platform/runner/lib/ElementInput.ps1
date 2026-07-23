@@ -55,7 +55,7 @@ function Invoke-ElementAction {
         [int]$Index = -1
     )
 
-    $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
+    $selectorsJson = ConvertTo-Json -InputObject ([object[]]@($Selectors)) -Depth 20 -Compress
     $playlistNameJson = if ($PlaylistName) { $PlaylistName | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
     $textJson = if ($Text) { $Text | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
     $indexJson = [string]$Index
@@ -345,18 +345,21 @@ function Resolve-RealClickTarget {
         [Parameter(Mandatory = $true)] [string[]]$Selectors,
         [string]$PlaylistName,
         [string]$Text,
-        [int]$Index = -1
+        [int]$Index = -1,
+        [bool]$AllowFallback = $true
     )
 
-    $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
+    $selectorsJson = ConvertTo-Json -InputObject ([object[]]@($Selectors)) -Depth 20 -Compress
     $wantedJson = if ($PlaylistName) { $PlaylistName | ConvertTo-Json -Depth 20 -Compress } elseif ($Text) { $Text | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
     $indexJson = [string]$Index
+    $allowFallbackJson = if ($AllowFallback) { 'true' } else { 'false' }
 
     $expression = @"
 (() => {
   const selectors = $selectorsJson;
   const wanted = String($wantedJson || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : -1;
+  const allowFallback = $allowFallbackJson;
   const normalize = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const labelOf = (node) => [
     node.getAttribute && node.getAttribute('aria-label'),
@@ -408,11 +411,11 @@ function Resolve-RealClickTarget {
     catch (_) {}
   };
   (Array.isArray(selectors) ? selectors : [selectors]).forEach(add);
-  if (!collect.length) {
+  if (!collect.length && allowFallback) {
     ['[role="row"]', '[role="listitem"]', '[role="button"]', '[role="link"]', 'a[href]', 'button', '[data-testid]'].forEach(add);
   }
   const available = collect.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
-  if (!available.length) return { success: false, reason: 'No real-click target found', wanted, selectors };
+  if (!available.length) return { success: false, reason: 'No real-click target found', wanted, selectors, fallbackAttempted: allowFallback };
   const target = requestedIndex >= 0 ? available[requestedIndex] : available[0];
   if (!target) return { success: false, reason: 'Real-click target index out of range', wanted, count: available.length };
   return { success: true, target, candidates: available.slice(0, 10) };
@@ -428,10 +431,11 @@ function Invoke-RealElementClick {
         [Parameter(Mandatory = $true)] [string[]]$Selectors,
         [string]$PlaylistName,
         [string]$Text,
-        [int]$Index = -1
+        [int]$Index = -1,
+        [bool]$StrictTarget = $false
     )
 
-    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -Text $Text -Index $Index
+    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -Text $Text -Index $Index -AllowFallback:(-not $StrictTarget)
     if (-not $resolved -or $resolved.success -ne $true -or -not $resolved.target) {
         return $resolved
     }
@@ -450,6 +454,37 @@ function Invoke-RealElementClick {
     return [ordered]@{
         success = $true
         action = 'realClick'
+        x = $x
+        y = $y
+        target = $resolved.target
+        candidates = $resolved.candidates
+    }
+}
+
+function Invoke-RealElementHover {
+    param(
+        [Parameter(Mandatory = $true)] $Session,
+        [Parameter(Mandatory = $true)] [string[]]$Selectors,
+        [string]$PlaylistName,
+        [string]$Text,
+        [int]$Index = -1,
+        [bool]$StrictTarget = $true
+    )
+
+    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -Text $Text -Index $Index -AllowFallback:(-not $StrictTarget)
+    if (-not $resolved -or $resolved.success -ne $true -or -not $resolved.target) {
+        return $resolved
+    }
+
+    $x = [double]$resolved.target.x
+    $y = [double]$resolved.target.y
+    $moveParams = @{ type = 'mouseMoved'; x = $x; y = $y; button = 'none' } | ConvertTo-Json -Depth 10 -Compress
+    Invoke-Cdp -Session $Session -Method 'Input.dispatchMouseEvent' -ParamsJson $moveParams -TimeoutMs 5000 | Out-Null
+    Start-Sleep -Milliseconds 250
+
+    return [ordered]@{
+        success = $true
+        action = 'realHover'
         x = $x
         y = $y
         target = $resolved.target

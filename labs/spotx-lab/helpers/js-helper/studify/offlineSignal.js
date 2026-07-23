@@ -1,5 +1,8 @@
 (function installStudifyOfflineSignal(global) {
-  if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === "1.1.1")) {
+  "use strict";
+
+  const VERSION = "2.6.0";
+  if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === VERSION)) {
     return;
   }
 
@@ -20,12 +23,7 @@
     native.navigatorOwnDescriptor = global.navigator && Object.getOwnPropertyDescriptor(global.navigator, "onLine");
   } catch (_) {}
 
-  let active = false;
-  let navigatorPatched = false;
-  let networkPatched = false;
-  let lastTransitionAt = 0;
-
-  function originalNavigatorOnline() {
+  function rawNavigatorOnline() {
     try {
       if (native.navigatorOwnDescriptor && typeof native.navigatorOwnDescriptor.get === "function") {
         return native.navigatorOwnDescriptor.get.call(global.navigator) !== false;
@@ -40,44 +38,69 @@
     return true;
   }
 
+  let active = false;
+  let physicalOnline = rawNavigatorOnline();
+  let dispatchingSimulatedConnectivityEvent = false;
+  let navigatorPatched = false;
+  let networkPatched = false;
+  let lastTransitionAt = 0;
+  let transitionSequence = 0;
+  let simulatedOfflineEventDispatched = false;
+  const remoteFetches = new Set();
+  const remoteXhrs = new Set();
+  const remoteSockets = new Set();
+  const counts = {
+    blockedFetch: 0,
+    blockedXhr: 0,
+    blockedWebSocket: 0,
+    abortedFetch: 0,
+    abortedXhr: 0,
+    closedWebSocket: 0,
+    nativeOfflineEvents: 0,
+    nativeOnlineEvents: 0,
+    suppressedOfflineEvents: 0
+  };
+  let lastOfflineEventSuppressionReason = "";
+
+  function originalNavigatorOnline() {
+    return physicalOnline;
+  }
+
+  function parsedUrl(url) {
+    try {
+      return new URL(String(url || ""), global.location && global.location.href || "https://xpui.app.spotify.com/index.html");
+    } catch (_) {
+      return null;
+    }
+  }
+
   function isLocalOrBrowserUrl(url) {
     if (!url) return true;
-    try {
-      const parsed = new URL(String(url), global.location && global.location.href || "https://xpui.app.spotify.com/");
-      const protocol = parsed.protocol.toLowerCase();
-      const host = parsed.hostname.toLowerCase();
-      if (protocol === "about:" || protocol === "blob:" || protocol === "chrome-extension:" || protocol === "data:" || protocol === "file:") {
-        return true;
-      }
-      return host === "localhost" || host === "127.0.0.1" || host === "::1" || host.endsWith(".localhost");
-    } catch (_) {
-      return false;
+    const parsed = parsedUrl(url);
+    if (!parsed) return false;
+    const protocol = parsed.protocol.toLowerCase();
+    const host = parsed.hostname.toLowerCase();
+    if (["about:", "blob:", "chrome:", "chrome-extension:", "chrome-untrusted:", "data:", "devtools:", "edge:", "file:", "resource:", "spotify:"].indexOf(protocol) >= 0) {
+      return true;
     }
+    return host === "localhost" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      /^127(?:\.\d{1,3}){3}$/.test(host) ||
+      host.endsWith(".localhost");
   }
 
   function isAllowedSpotifyShellUrl(url) {
-    try {
-      const parsed = new URL(String(url), global.location && global.location.href || "https://xpui.app.spotify.com/");
-      return parsed.hostname.toLowerCase() === "xpui.app.spotify.com";
-    } catch (_) {
-      return false;
-    }
+    const parsed = parsedUrl(url);
+    return Boolean(parsed && parsed.hostname.toLowerCase() === "xpui.app.spotify.com");
+  }
+
+  function isRemoteUrl(url) {
+    return !isLocalOrBrowserUrl(url) && !isAllowedSpotifyShellUrl(url);
   }
 
   function isBlockedRemoteUrl(url) {
-    if (!active || isLocalOrBrowserUrl(url) || isAllowedSpotifyShellUrl(url)) return false;
-    try {
-      const host = new URL(String(url), global.location && global.location.href || "https://xpui.app.spotify.com/").hostname.toLowerCase();
-      return host === "spotify.com" ||
-        host.endsWith(".spotify.com") ||
-        host === "scdn.co" ||
-        host.endsWith(".scdn.co") ||
-        host === "spotifycdn.com" ||
-        host.endsWith(".spotifycdn.com") ||
-        host.endsWith(".akamaized.net");
-    } catch (_) {
-      return false;
-    }
+    return active && isRemoteUrl(url);
   }
 
   function requestUrl(input) {
@@ -87,7 +110,7 @@
   }
 
   function offlineError(url) {
-    return new TypeError("Studify offline signal blocked remote Spotify network request: " + String(url || ""));
+    return new TypeError("Studify offline signal blocked remote network request: " + String(url || ""));
   }
 
   function patchNavigator() {
@@ -109,37 +132,136 @@
     } catch (_) {}
   }
 
+  function trackedFetch(input, init, url) {
+    if (typeof global.AbortController !== "function") {
+      return native.fetch.call(this, input, init);
+    }
+    const controller = new global.AbortController();
+    const originalSignal = init && init.signal || input && input.signal;
+    let removeAbortListener = function noop() {};
+    if (originalSignal && typeof originalSignal.addEventListener === "function") {
+      const mirrorAbort = function mirrorAbort() {
+        try { controller.abort(originalSignal.reason); } catch (_) { try { controller.abort(); } catch (_) {} }
+      };
+      if (originalSignal.aborted) mirrorAbort();
+      else {
+        originalSignal.addEventListener("abort", mirrorAbort, { once: true });
+        removeAbortListener = function removeAbortListener() {
+          try { originalSignal.removeEventListener("abort", mirrorAbort); } catch (_) {}
+        };
+      }
+    }
+    const record = { controller: controller, url: url, removeAbortListener: removeAbortListener };
+    remoteFetches.add(record);
+    const nextInit = Object.assign({}, init || {}, { signal: controller.signal });
+    let pending;
+    try {
+      pending = native.fetch.call(this, input, nextInit);
+    } catch (error) {
+      remoteFetches.delete(record);
+      removeAbortListener();
+      throw error;
+    }
+    return Promise.resolve(pending).finally(function cleanupFetch() {
+      remoteFetches.delete(record);
+      removeAbortListener();
+    });
+  }
+
+  function finishXhr(xhr) {
+    remoteXhrs.delete(xhr);
+  }
+
+  function trackXhr(xhr) {
+    if (!xhr || remoteXhrs.has(xhr)) return;
+    remoteXhrs.add(xhr);
+    if (typeof xhr.addEventListener === "function") {
+      ["abort", "error", "loadend"].forEach(function addCleanup(type) {
+        try { xhr.addEventListener(type, function cleanupXhr() { finishXhr(xhr); }, { once: true }); } catch (_) {}
+      });
+    }
+  }
+
+  function trackSocket(socket, url) {
+    if (!socket) return socket;
+    socket.__studifyOfflineSignalUrl = String(url || "");
+    remoteSockets.add(socket);
+    if (typeof socket.addEventListener === "function") {
+      try { socket.addEventListener("close", function cleanupSocket() { remoteSockets.delete(socket); }, { once: true }); } catch (_) {}
+    }
+    return socket;
+  }
+
   function patchNetwork() {
     if (networkPatched) return;
     if (typeof native.fetch === "function") {
       global.fetch = function studifyOfflineFetch(input, init) {
         const url = requestUrl(input);
-        if (isBlockedRemoteUrl(url)) return Promise.reject(offlineError(url));
+        if (isBlockedRemoteUrl(url)) {
+          counts.blockedFetch += 1;
+          return Promise.reject(offlineError(url));
+        }
+        if (isRemoteUrl(url)) return trackedFetch.call(this, input, init, url);
         return native.fetch.call(this, input, init);
       };
     }
     if (global.XMLHttpRequest && global.XMLHttpRequest.prototype && typeof native.xhrOpen === "function" && typeof native.xhrSend === "function") {
       global.XMLHttpRequest.prototype.open = function studifyOfflineXhrOpen(method, url) {
         this.__studifyOfflineSignalUrl = String(url || "");
+        this.__studifyOfflineSignalRemote = isRemoteUrl(url);
         return native.xhrOpen.apply(this, arguments);
       };
       global.XMLHttpRequest.prototype.send = function studifyOfflineXhrSend() {
         if (isBlockedRemoteUrl(this.__studifyOfflineSignalUrl)) {
+          counts.blockedXhr += 1;
           throw offlineError(this.__studifyOfflineSignalUrl);
         }
-        return native.xhrSend.apply(this, arguments);
+        if (this.__studifyOfflineSignalRemote) trackXhr(this);
+        try {
+          return native.xhrSend.apply(this, arguments);
+        } catch (error) {
+          finishXhr(this);
+          throw error;
+        }
       };
     }
     if (typeof native.WebSocket === "function") {
       const OriginalWebSocket = native.WebSocket;
       global.WebSocket = function StudifyOfflineWebSocket(url, protocols) {
-        if (isBlockedRemoteUrl(url)) throw offlineError(url);
-        return protocols === undefined ? new OriginalWebSocket(url) : new OriginalWebSocket(url, protocols);
+        if (isBlockedRemoteUrl(url)) {
+          counts.blockedWebSocket += 1;
+          throw offlineError(url);
+        }
+        const socket = protocols === undefined ? new OriginalWebSocket(url) : new OriginalWebSocket(url, protocols);
+        return isRemoteUrl(url) ? trackSocket(socket, url) : socket;
       };
       global.WebSocket.prototype = OriginalWebSocket.prototype;
-      Object.assign(global.WebSocket, OriginalWebSocket);
+      ["CONNECTING", "OPEN", "CLOSING", "CLOSED"].forEach(function copySocketConstant(name) {
+        try { Object.defineProperty(global.WebSocket, name, { value: OriginalWebSocket[name] }); } catch (_) {}
+      });
     }
     networkPatched = true;
+  }
+
+  function closeRemoteActivity() {
+    Array.from(remoteFetches).forEach(function abortFetch(record) {
+      try { record.controller.abort(offlineError(record.url)); counts.abortedFetch += 1; } catch (_) {}
+      try { record.removeAbortListener(); } catch (_) {}
+      remoteFetches.delete(record);
+    });
+    Array.from(remoteXhrs).forEach(function abortXhr(xhr) {
+      try { if (typeof xhr.abort === "function") { xhr.abort(); counts.abortedXhr += 1; } } catch (_) {}
+      remoteXhrs.delete(xhr);
+    });
+    Array.from(remoteSockets).forEach(function closeSocket(socket) {
+      try {
+        if (typeof socket.close === "function") {
+          socket.close(1001, "Studify offline simulation");
+          counts.closedWebSocket += 1;
+        }
+      } catch (_) {}
+      remoteSockets.delete(socket);
+    });
   }
 
   function publish() {
@@ -153,14 +275,30 @@
     }
   }
 
-  function dispatchModeEvents() {
-    // XPUI treats the browser's native offline event as a full application
-    // transition and may replace an already-mounted playlist with its error
-    // boundary. Studify owns this simulated transition, so notify only its
-    // runtime listeners and leave Spotify's mounted React tree intact.
+  function nativeEvent(type) {
+    try {
+      const event = typeof global.Event === "function" ? new global.Event(type) : { type: type };
+      dispatchingSimulatedConnectivityEvent = true;
+      try { global.dispatchEvent(event); }
+      finally { dispatchingSimulatedConnectivityEvent = false; }
+      if (type === "offline") counts.nativeOfflineEvents += 1;
+      if (type === "online") counts.nativeOnlineEvents += 1;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function studifyEvent() {
     try {
       global.dispatchEvent(new CustomEvent("studify:offlinechange", {
-        detail: { offline: active, source: "studify-offline-signal" }
+        detail: {
+          offline: active,
+          navigatorOnline: global.navigator ? global.navigator.onLine !== false : true,
+          physicalOnline: originalNavigatorOnline(),
+          source: "studify-offline-signal",
+          transitionSequence: transitionSequence
+        }
       }));
     } catch (_) {}
   }
@@ -175,8 +313,27 @@
     }
     active = normalized;
     lastTransitionAt = Date.now();
-    publish();
-    dispatchModeEvents();
+    transitionSequence += 1;
+    if (active) {
+      // `active` is the network gate and navigator getter source. Set it before
+      // notifying Spotify so every listener observes blocked transports and
+      // navigator.onLine=false.
+      closeRemoteActivity();
+      publish();
+      lastOfflineEventSuppressionReason = "";
+      simulatedOfflineEventDispatched = nativeEvent("offline");
+    } else {
+      // The patched transports remain installed but become transparent as soon
+      // as `active` is false. Publish the restored physical navigator state
+      // before Spotify receives the matching online event.
+      publish();
+      lastOfflineEventSuppressionReason = "";
+      if (simulatedOfflineEventDispatched && originalNavigatorOnline()) {
+        nativeEvent("online");
+      }
+      simulatedOfflineEventDispatched = false;
+    }
+    studifyEvent();
     return getState();
   }
 
@@ -186,29 +343,47 @@
 
   function getState() {
     return {
-      version: "1.1.1",
-      active,
+      version: VERSION,
+      active: active,
       navigatorOnline: global.navigator ? global.navigator.onLine !== false : true,
       physicalOnline: originalNavigatorOnline(),
       runtimeMode: global.__spotxLabRuntimeMode || "",
       spotifyOfflineMode: global.__spotifyOfflineMode === true,
       nativeOfflineMode: global.__spotxNativeOfflineMode === true,
-      navigatorPatched,
-      networkPatched,
-      lastTransitionAt
+      navigatorPatched: navigatorPatched,
+      networkPatched: networkPatched,
+      lastTransitionAt: lastTransitionAt,
+      transitionSequence: transitionSequence,
+      simulatedOfflineEventDispatched: simulatedOfflineEventDispatched,
+      activeRemoteFetchCount: remoteFetches.size,
+      activeRemoteXhrCount: remoteXhrs.size,
+      activeRemoteSocketCount: remoteSockets.size,
+      counts: Object.assign({}, counts),
+      lastOfflineEventSuppressionReason: lastOfflineEventSuppressionReason
     };
   }
 
+  if (global.addEventListener) {
+    global.addEventListener("offline", function recordPhysicalOffline() {
+      if (!dispatchingSimulatedConnectivityEvent) physicalOnline = false;
+    });
+    global.addEventListener("online", function recordPhysicalOnline() {
+      if (!dispatchingSimulatedConnectivityEvent) physicalOnline = true;
+    });
+  }
+
   global.__studifyOfflineSignal = {
-    version: "1.1.1",
-    setMode,
-    setOffline,
-    getState,
-    isPhysicalOffline: function isPhysicalOffline() {
-      return originalNavigatorOnline() === false;
-    },
-    isBlockedRemoteUrl
+    version: VERSION,
+    setMode: setMode,
+    setOffline: setOffline,
+    getState: getState,
+    isPhysicalOffline: function isPhysicalOffline() { return originalNavigatorOnline() === false; },
+    isBlockedRemoteUrl: isBlockedRemoteUrl,
+    isRemoteUrl: isRemoteUrl,
+    isLocalOrBrowserUrl: isLocalOrBrowserUrl
   };
 
+  patchNavigator();
+  patchNetwork();
   publish();
 })(window);

@@ -6,6 +6,7 @@ const { URL } = require("url");
 const auth = require("./src/auth");
 const csv = require("./src/csv");
 const discoveryManifest = require("./src/discovery-manifest");
+const legacyImport = require("./src/legacy-import");
 const sldl = require("./src/sldl");
 const spotify = require("./src/spotify");
 const studifyCache = require("./src/studify-cache");
@@ -16,8 +17,9 @@ const EXPORTS_DIR = path.join(__dirname, "exports");
 const REPO_ROOT = path.resolve(__dirname, "..");
 const CACHE_ROOT = path.resolve(
   process.env.STUDIFY_DOWNLOAD_CACHE_ROOT ||
-  path.join(REPO_ROOT, "labs", "spotx-lab", "workspace", "default", "studify-download-cache")
+  path.join(REPO_ROOT, "labs", "spotx-lab", "state", "default", "studify-download-cache")
 );
+const LOCAL_MEDIA_ROOT = legacyImport.defaultLocalMediaRoot(process.env);
 
 function sendJson(res, status, payload) {
   const body = Buffer.from(`${JSON.stringify(payload, null, 2)}\n`, "utf8");
@@ -118,6 +120,7 @@ async function handleDownload(req, res) {
     return;
   }
   const playlistName = String(payload.playlistName || "").trim();
+  const playlistRef = String(payload.playlistRef || payload.playlistUri || "").trim();
   const limit = Math.max(0, Math.min(500, Number(payload.limit || 0) || 0));
   const skipAudio = Boolean(payload.skipAudio);
   const dryRunAudio = Boolean(payload.dryRunAudio);
@@ -157,7 +160,7 @@ async function handleDownload(req, res) {
     return;
   }
   try {
-    const data = await spotify.getExportData(token, playlistName, limit);
+    const data = await spotify.getExportData(token, playlistRef || playlistName, limit);
     if (discoveryOnly) {
       const discovery = discoveryManifest.buildDiscoveryManifest({
         playlist: data.playlist,
@@ -217,6 +220,7 @@ async function handleDownload(req, res) {
       audioResult = await sldl.runSldlForCache({
         cachePath: result.cachePath,
         cacheRoot: result.cacheRoot,
+        mediaRoot: LOCAL_MEDIA_ROOT,
         playlistKey: result.playlistKey,
         csvPath: csvResult.csvPath,
         dryRun: dryRunAudio
@@ -244,6 +248,7 @@ async function handleDownload(req, res) {
       requestedDownloadCount: audioResult.requestedDownloadCount,
       audioCount: audioResult.audioCount,
       missingAfterDownload: audioResult.missingAfterDownload,
+      ambiguousAfterDownload: audioResult.ambiguousAfterDownload || [],
       sldlCommands: audioResult.commands,
       sldlCommandResults: audioResult.commandResults,
       sldlStdoutLog: audioResult.stdoutLog || "",
@@ -251,6 +256,7 @@ async function handleDownload(req, res) {
       sldlBin: audioResult.sldlBin || "",
       toolsDir: audioResult.toolsDir || "",
       downloadDir: audioResult.downloadDir || "",
+      localMediaRoot: audioResult.mediaRoot || LOCAL_MEDIA_ROOT,
       message: skipAudio
         ? "Studify schema v3 JSON and CSV written; audio download skipped by request."
         : "Studify schema v3 JSON and CSV written; sldl audio stage completed or reported missing tracks."
@@ -260,6 +266,155 @@ async function handleDownload(req, res) {
       ok: false,
       status: "failed",
       playlistName,
+      error: String(err.message || err)
+    });
+  }
+}
+
+async function handleCatalogSync(req, res) {
+  let payload = {};
+  try {
+    const raw = await readBody(req);
+    payload = raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    sendJson(res, 400, { ok: false, status: "failed", complete: false, error: String(err.message || err) });
+    return;
+  }
+  let token = "";
+  try {
+    token = await auth.getAccessToken();
+  } catch (err) {
+    const authFlow = await startAuthFlow(true);
+    sendJson(res, 200, {
+      ok: false,
+      status: "needs_auth",
+      complete: false,
+      authUrl: authFlow.authUrl,
+      openedBrowser: authFlow.openedBrowser,
+      error: String(err.message || err)
+    });
+    return;
+  }
+  if (!token) {
+    const authFlow = await startAuthFlow(true);
+    sendJson(res, 200, {
+      ok: false,
+      status: "needs_auth",
+      complete: false,
+      authUrl: authFlow.authUrl,
+      openedBrowser: authFlow.openedBrowser,
+      error: "Exportify OAuth token is missing or expired."
+    });
+    return;
+  }
+  try {
+    const catalog = await spotify.getOfflineCatalog(token, { includeLikedSongs: payload.includeLikedSongs !== false });
+    const result = await studifyCache.writeCatalogCache({
+      entries: catalog.entries,
+      cacheRoot: CACHE_ROOT,
+      complete: true
+    });
+    sendJson(res, 200, {
+      ok: true,
+      status: "completed",
+      complete: true,
+      playlistCount: result.playlistCount,
+      likedTrackCount: result.likedTrackCount,
+      trackCount: result.trackCount,
+      preservedAudioCount: result.preservedAudioCount,
+      localizedArtworkCount: result.localizedArtworkCount,
+      artworkFailureCount: 0,
+      ignoredEpisodeCount: Number(catalog.ignored && catalog.ignored.episodeCount || 0),
+      ignoredMalformedTrackCount: Number(catalog.ignored && catalog.ignored.malformedTrackCount || 0),
+      prunedPlaylistCount: result.prunedPlaylistCount,
+      cachePath: result.cachePath,
+      catalogFingerprint: result.catalogFingerprint,
+      syncedAt: result.syncedAt,
+      force: payload.force === true
+    });
+  } catch (err) {
+    sendJson(res, 502, {
+      ok: false,
+      status: "failed",
+      complete: false,
+      error: String(err.message || err)
+    });
+  }
+}
+
+async function handleCacheReconcile(req, res) {
+  let payload = {};
+  try {
+    const raw = await readBody(req);
+    payload = raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    sendJson(res, 400, { ok: false, status: "failed", error: String(err.message || err) });
+    return;
+  }
+  const playlistKey = String(payload.playlistKey || payload.playlistUri || "").trim();
+  if (playlistKey && !/^spotify:playlist:[A-Za-z0-9]{22}$/.test(playlistKey)) {
+    sendJson(res, 400, {
+      ok: false,
+      status: "failed",
+      error: "cache reconciliation requires a canonical spotify:playlist URI."
+    });
+    return;
+  }
+  try {
+    const result = sldl.reconcileDownloadedMedia({
+      cachePath: path.join(CACHE_ROOT, "studify-cache.json"),
+      cacheRoot: CACHE_ROOT,
+      mediaRoot: LOCAL_MEDIA_ROOT,
+      playlistKey
+    });
+    sendJson(res, 200, result);
+  } catch (err) {
+    sendJson(res, 500, { ok: false, status: "failed", error: String(err.message || err) });
+  }
+}
+
+async function handleLegacyImport(req, res) {
+  let payload = {};
+  try {
+    const raw = await readBody(req);
+    payload = raw ? JSON.parse(raw) : {};
+  } catch (err) {
+    sendJson(res, 400, { ok: false, status: "failed", error: String(err.message || err) });
+    return;
+  }
+  try {
+    const result = legacyImport.importLegacyDesktopMedia({
+      cacheRoot: CACHE_ROOT,
+      cachePath: path.join(CACHE_ROOT, "studify-cache.json"),
+      rootPath: String(payload.rootPath || "").trim() || LOCAL_MEDIA_ROOT,
+      force: payload.force === true
+    });
+    sendJson(res, 200, {
+      ok: true,
+      status: result.status,
+      scannedCount: result.scannedCount,
+      mappedCount: result.mappedCount,
+      ambiguousCount: result.ambiguousCount,
+      missingCount: result.missingCount,
+      probeFailureCount: result.probeFailureCount,
+      fingerprint: result.fingerprint,
+      alreadyCompleted: result.alreadyCompleted,
+      cachePath: result.cachePath,
+      manifestPath: result.manifestPath,
+      rootPath: result.rootPath
+    });
+  } catch (err) {
+    sendJson(res, 500, {
+      ok: false,
+      status: "failed",
+      scannedCount: 0,
+      mappedCount: 0,
+      ambiguousCount: 0,
+      missingCount: 0,
+      fingerprint: "",
+      alreadyCompleted: false,
+      cachePath: path.join(CACHE_ROOT, "studify-cache.json"),
+      manifestPath: path.join(CACHE_ROOT, "legacy-desktop-import.json"),
       error: String(err.message || err)
     });
   }
@@ -293,7 +448,14 @@ async function route(req, res) {
     return;
   }
   if (req.method === "GET" && parsedUrl.pathname === "/health") {
-    sendJson(res, 200, { ok: true, status: "ok", service: "studify-download-handle", auth: auth.authStatus() });
+    sendJson(res, 200, {
+      ok: true,
+      status: "ok",
+      service: "studify-download-handle",
+      cacheRoot: CACHE_ROOT,
+      localMediaRoot: LOCAL_MEDIA_ROOT,
+      auth: auth.authStatus()
+    });
     return;
   }
   if (req.method === "GET" && parsedUrl.pathname === "/auth/status") {
@@ -316,6 +478,18 @@ async function route(req, res) {
     await handleDownload(req, res);
     return;
   }
+  if (req.method === "POST" && parsedUrl.pathname === "/catalog/sync") {
+    await handleCatalogSync(req, res);
+    return;
+  }
+  if (req.method === "POST" && parsedUrl.pathname === "/cache/reconcile") {
+    await handleCacheReconcile(req, res);
+    return;
+  }
+  if (req.method === "POST" && parsedUrl.pathname === "/cache/import-legacy") {
+    await handleLegacyImport(req, res);
+    return;
+  }
   if (req.method === "GET" && parsedUrl.pathname.startsWith("/exports/")) {
     handleExportFile(req, res, parsedUrl);
     return;
@@ -329,11 +503,27 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, HOST, () => {
-  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
-  const bracketed = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
-  console.log(`download-handle listening at http://${bracketed}:${PORT}`);
-  console.log(`auth start: http://${bracketed}:${PORT}/auth/start`);
-  console.log(`exports: ${EXPORTS_DIR}`);
-  console.log(`studify cache: ${CACHE_ROOT}`);
-});
+function startServer() {
+  server.listen(PORT, HOST, () => {
+    fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+    const address = server.address();
+    const boundPort = address && typeof address === "object" ? address.port : PORT;
+    const bracketed = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
+    console.log(`download-handle listening at http://${bracketed}:${boundPort}`);
+    console.log(`auth start: http://${bracketed}:${boundPort}/auth/start`);
+    console.log(`exports: ${EXPORTS_DIR}`);
+    console.log(`studify cache: ${CACHE_ROOT}`);
+    console.log(`local media: ${LOCAL_MEDIA_ROOT}`);
+  });
+  return server;
+}
+
+if (require.main === module) startServer();
+
+module.exports = {
+  CACHE_ROOT,
+  LOCAL_MEDIA_ROOT,
+  route,
+  server,
+  startServer
+};

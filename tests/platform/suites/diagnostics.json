@@ -1,21 +1,17 @@
 {
   "id": "diagnostics",
-  "name": "Studify manual diagnostics",
-  "version": "1.0.0",
+  "name": "Native Spotify connectivity diagnostics",
+  "version": "2.1.0",
   "requiredFlowIds": [
-    "studify-offline-bottom-player-dom-debug",
-    "studify-offline-right-panel-dom-debug",
-    "studify-offline-row-selection-now-playing-ui-debug",
-    "studify-online-playing-enter-offline-status-diagnostic",
-    "studify-offline-playing-return-online-status-diagnostic",
+    "studify-native-offline-home",
+    "studify-native-offline-playlist",
+    "studify-native-offline-control-comparison",
     "studify-ui-register-extract-online"
   ],
   "flows": [
-    { "id": "studify-offline-bottom-player-dom-debug", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
-    { "id": "studify-offline-right-panel-dom-debug", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
-    { "id": "studify-offline-row-selection-now-playing-ui-debug", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
-    { "id": "studify-online-playing-enter-offline-status-diagnostic", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
-    { "id": "studify-offline-playing-return-online-status-diagnostic", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-offline-home", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-offline-playlist", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-offline-control-comparison", "expectedSuccess": false, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
     { "id": "studify-ui-register-extract-online", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
   ]
 }

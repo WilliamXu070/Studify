@@ -1,0 +1,34 @@
+{
+  "id": "studify-native-offline-home",
+  "description": "Prove the visible Studify toggle produces Spotify's obvious native centered Offline Home without mutating playback.",
+  "metadata": {
+    "component": "NativeSpotifyConnectivity",
+    "runtimeMode": "online",
+    "testType": "native-offline-home"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open Spotify Home", "action": "openHome" },
+    { "name": "normal online Home center is mounted", "assert": "spotifyHomeCenterMounted", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "online-home" },
+    { "name": "mark Home route before toggle", "action": "markConnectivityRoute", "label": "home" },
+    { "name": "capture online Home center", "type": "visualIcon", "mode": "capture", "selectorKey": "home_root", "reference": "online-home-center", "padding": 0, "scale": 1 },
+    { "name": "capture online Home full window", "type": "screenshot" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer has one native offline connectivity transition", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "Spotify center visibly renders native Offline Home", "assert": "spotifyNativeOfflineHomeViewport", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "Offline toggle did not mutate playback or queue ownership", "assert": "studifyOfflineToggleDidNotMutatePlayback", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "Studify owns no offline surface", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "remote traffic is blocked and localhost remains reachable", "action": "captureConnectivityReport", "label": "offline-home" },
+    { "name": "capture native Spotify Offline center", "type": "visualIcon", "mode": "capture", "selectorKey": "home_root", "reference": "offline-home-center", "padding": 0, "scale": 1 },
+    { "name": "capture native Spotify Offline full window", "type": "screenshot" },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "native Offline center disappears online", "assert": "spotifyNativeOfflineHomeCleared", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "capture online recovery report", "action": "captureConnectivityReport", "label": "online-recovery-home" },
+    { "name": "capture recovered Spotify Home", "type": "screenshot" }
+  ],
+  "expected": {
+    "outcome": "Spotify owns the centered You're offline viewport; Studify only changes connectivity and never starts playback."
+  }
+}

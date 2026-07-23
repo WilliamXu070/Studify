@@ -23,18 +23,36 @@ function Stop-LabSpotifyProcesses {
 function Stop-StudifyLabWorkspaceServices {
     param(
         [Parameter(Mandatory = $true)]
-        [string]$WorkspacePath
+        [string]$WorkspacePath,
+        [string]$ServiceStatePath = ''
     )
 
-    if (-not (Test-Path -LiteralPath (Join-Path $WorkspacePath '_services') -PathType Container)) {
-        return
+    if (-not $ServiceStatePath) {
+        $stateVariable = Get-Variable -Name 'studifyServiceStateDir' -ErrorAction SilentlyContinue
+        if ($stateVariable) {
+            $ServiceStatePath = [string]$stateVariable.Value
+        }
     }
 
-    foreach ($port in @(43879, 8000)) {
-        $listeners = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
-        foreach ($listener in @($listeners)) {
-            if ($listener.OwningProcess -gt 0) {
-                Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+    if ($ServiceStatePath -and (Test-Path -LiteralPath $ServiceStatePath -PathType Container)) {
+        foreach ($pidFile in @(Get-ChildItem -LiteralPath $ServiceStatePath -Filter '*.pid' -File -ErrorAction SilentlyContinue)) {
+            $serviceProcessId = 0
+            [void][int]::TryParse((Get-Content -LiteralPath $pidFile.FullName -Raw -ErrorAction SilentlyContinue).Trim(), [ref]$serviceProcessId)
+            if ($serviceProcessId -gt 0) {
+                Stop-Process -Id $serviceProcessId -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item -LiteralPath $pidFile.FullName -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $legacyServicePath = Join-Path $WorkspacePath '_services'
+    if (Test-Path -LiteralPath $legacyServicePath -PathType Container) {
+        foreach ($port in @(43879, 8000)) {
+            $listeners = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
+            foreach ($listener in @($listeners)) {
+                if ($listener.OwningProcess -gt 0) {
+                    Stop-Process -Id $listener.OwningProcess -Force -ErrorAction SilentlyContinue
+                }
             }
         }
     }
@@ -245,7 +263,24 @@ function Initialize-SpotXLabWorkspace {
         }
         Stop-LabSpotifyProcesses -WorkspacePath $instanceSpotify
         Stop-StudifyLabWorkspaceServices -WorkspacePath $resolvedInstanceRoot
-        Remove-Item -LiteralPath $resolvedInstanceRoot -Recurse -Force
+        $legacyServicePath = Join-Path $resolvedInstanceRoot '_services'
+        if (Test-Path -LiteralPath $legacyServicePath -PathType Container) {
+            foreach ($workspaceItem in @(Get-ChildItem -LiteralPath $resolvedInstanceRoot -Force -ErrorAction SilentlyContinue)) {
+                if ($workspaceItem.FullName.Equals($legacyServicePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+                Remove-Item -LiteralPath $workspaceItem.FullName -Recurse -Force
+            }
+            try {
+                Remove-Item -LiteralPath $legacyServicePath -Recurse -Force -ErrorAction Stop
+            }
+            catch {
+                Write-Warning "Preserving locked legacy service logs during workspace recreation: $legacyServicePath"
+            }
+        }
+        else {
+            Remove-Item -LiteralPath $resolvedInstanceRoot -Recurse -Force
+        }
     }
 
     if (-not (Test-Path -LiteralPath $instanceRoot -PathType Container)) {

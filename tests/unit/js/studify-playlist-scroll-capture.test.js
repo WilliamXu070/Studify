@@ -128,6 +128,22 @@ test("playlist capture rejects v1 and v2 imports at the browser boundary", () =>
   assert.equal(JSON.parse(storage.get(cacheKey)).schemaVersion, 2);
 });
 
+test("playlist capture normalizes the legacy Liked Songs identity", () => {
+  const legacyUri = "studify:special:liked-songs";
+  const canonicalUri = "spotify:collection:tracks";
+  const songUri = "spotify:track:liked";
+  const legacy = v3Cache(
+    { [legacyUri]: { uri: legacyUri, name: "Liked Songs", tracks: [{ uri: songUri, position: 1 }] } },
+    { [songUri]: { uri: songUri, name: "Liked", authors: ["Artist"], image: {}, music: { local: "", status: "metadata" }, playlists: [{ uri: legacyUri, position: 1 }] } }
+  );
+  const { api, storage } = createHarness({ initialCache: legacy });
+  const normalized = api.getDownloadCache();
+  assert.equal(normalized.playlists[legacyUri], undefined);
+  assert.equal(normalized.playlists[canonicalUri].kind, "liked-songs");
+  assert.deepEqual(JSON.parse(JSON.stringify(normalized.songs[songUri].playlists.map((entry) => entry.uri))), [canonicalUri]);
+  assert.ok(JSON.parse(storage.get(cacheKey)).playlists[canonicalUri]);
+});
+
 test("playlist capture persists canonical v3 and preserves existing audio", async () => {
   const playlistUri = "spotify:playlist:primary";
   const songUri = "spotify:track:one";

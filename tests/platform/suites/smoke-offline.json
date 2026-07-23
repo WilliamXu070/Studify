@@ -1,9 +1,15 @@
 {
   "id": "smoke-offline",
-  "name": "Studify native offline playlist smoke",
-  "version": "2.0.0",
-  "requiredFlowIds": ["studify-smoke-offline-playlist-ready"],
+  "name": "Fast native Offline viewport and exact Desktop playback smoke",
+  "version": "6.0.0",
+  "requiredFlowIds": [
+    "studify-native-offline-home-viewport",
+    "studify-native-local-files-offline-row",
+    "studify-native-local-files-offline-playlist-button"
+  ],
   "flows": [
-    { "id": "studify-smoke-offline-playlist-ready", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+    { "id": "studify-native-offline-home-viewport", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-local-files-offline-row", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-local-files-offline-playlist-button", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
   ]
 }

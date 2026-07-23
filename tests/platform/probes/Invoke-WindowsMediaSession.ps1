@@ -180,7 +180,10 @@ try {
     $script:WindowsMediaSessionProbePhase = 'request-manager'
     $manager = Get-WindowsMediaSessionManager
     $script:WindowsMediaSessionProbePhase = 'get-current-session'
-    $current = $manager.GetCurrentSession()
+    $current = @($manager.GetSessions() | Where-Object { Test-SpotifyMediaSession -Session $_ } | Select-Object -First 1)[0]
+    if (-not $current) {
+        $current = $manager.GetCurrentSession()
+    }
     $commandResult = $null
 
     $pauseSpotifyResult = $null
@@ -203,7 +206,10 @@ try {
         $script:WindowsMediaSessionProbePhase = 'request-manager-after-command'
         $manager = Get-WindowsMediaSessionManager
         $script:WindowsMediaSessionProbePhase = 'get-current-session-after-command'
-        $current = $manager.GetCurrentSession()
+        $current = @($manager.GetSessions() | Where-Object { Test-SpotifyMediaSession -Session $_ } | Select-Object -First 1)[0]
+        if (-not $current) {
+            $current = $manager.GetCurrentSession()
+        }
     }
 
     $script:WindowsMediaSessionProbePhase = 'get-sessions'

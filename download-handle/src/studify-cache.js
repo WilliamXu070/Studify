@@ -45,9 +45,13 @@ function trackIdFromUri(uri) {
 }
 
 function canonicalPlaylistUri(value) {
+  const raw = String(value || "").trim();
+  if (/^(?:spotify:collection:tracks|studify:special:liked-songs)$/i.test(raw) || /\/collection\/tracks(?:[/?#]|$)/i.test(raw)) {
+    return "spotify:collection:tracks";
+  }
   const id = playlistIdFromRef(value);
   if (id) return `spotify:playlist:${id}`;
-  return String(value || "").trim();
+  return raw;
 }
 
 function canonicalSongUri(value) {
@@ -165,7 +169,54 @@ function emptyImage(remote = "") {
 }
 
 function emptyMusic() {
-  return { local: "", status: "metadata" };
+  return {
+    local: "",
+    localRoot: "",
+    status: "metadata",
+    duration: null,
+    durationMs: null,
+    size: null,
+    mtime: "",
+    mtimeMs: null,
+    artworkIdentity: "",
+    provenance: {},
+    error: ""
+  };
+}
+
+function finiteNumberOrNull(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function normalizeProvenance(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, entry]) => key && entry !== undefined && entry !== null)
+      .map(([key, entry]) => [String(key), typeof entry === "object" ? JSON.parse(JSON.stringify(entry)) : entry])
+  );
+}
+
+function normalizeMusicRecord(music) {
+  const source = music && typeof music === "object" ? music : {};
+  const local = String(source.local || "").replace(/\\/g, "/");
+  const durationMs = finiteNumberOrNull(source.durationMs);
+  const duration = finiteNumberOrNull(source.duration);
+  return {
+    local,
+    localRoot: String(source.localRoot || ""),
+    status: local && String(source.status || "audio").toLowerCase() === "audio" ? "audio" : "metadata",
+    duration: duration !== null ? duration : (durationMs !== null ? durationMs / 1000 : null),
+    durationMs: durationMs !== null ? durationMs : (duration !== null ? Math.round(duration * 1000) : null),
+    size: finiteNumberOrNull(source.size),
+    mtime: String(source.mtime || ""),
+    mtimeMs: finiteNumberOrNull(source.mtimeMs),
+    artworkIdentity: String(source.artworkIdentity || ""),
+    provenance: normalizeProvenance(source.provenance),
+    error: String(source.error || "")
+  };
 }
 
 function normalizePlaylistRecord(playlist) {
@@ -174,6 +225,14 @@ function normalizePlaylistRecord(playlist) {
   return {
     uri,
     id,
+    kind: String(playlist && playlist.kind || (uri === "spotify:collection:tracks" ? "liked-songs" : "playlist")),
+    catalogSource: String(playlist && playlist.catalogSource || ""),
+    catalogSeenAt: String(playlist && playlist.catalogSeenAt || ""),
+    nativeMountedAt: String(playlist && playlist.nativeMountedAt || ""),
+    downloadStatus: String(playlist && playlist.downloadStatus || "metadata-only"),
+    downloadedTrackCount: Math.max(0, Number(playlist && playlist.downloadedTrackCount || 0) || 0),
+    unavailableTrackCount: Math.max(0, Number(playlist && playlist.unavailableTrackCount || 0) || 0),
+    trackCount: Math.max(0, Number(playlist && playlist.trackCount || 0) || 0),
     name: String(playlist && playlist.name || "Spotify playlist"),
     owner: String(playlist && (playlist.owner || playlist.ownerName) || ""),
     image: playlist && playlist.image && typeof playlist.image === "object"
@@ -211,10 +270,7 @@ function normalizeSongRecord(song) {
       remote: String(image.remote || ""),
       candidates: uniqueStrings(image.candidates)
     },
-    music: {
-      local: String(music.local || ""),
-      status: String(music.status || (music.local ? "audio" : "metadata")).toLowerCase() === "audio" && music.local ? "audio" : "metadata"
-    },
+    music: normalizeMusicRecord(music),
     lengthMs: song && song.lengthMs !== undefined ? song.lengthMs : song && song.durationMs !== undefined ? song.durationMs : null,
     lengthText: String(song && (song.lengthText || song.duration) || ""),
     playlists: toArray(song && song.playlists)
@@ -260,26 +316,77 @@ function mergeImage(current, incoming) {
 }
 
 function mergeMusic(current, incoming) {
-  const local = incoming.local || current.local || "";
-  return {
-    local,
-    status: local ? "audio" : "metadata"
-  };
+  const existing = normalizeMusicRecord(current);
+  const next = normalizeMusicRecord(incoming);
+  if (!next.local && existing.local) return existing;
+  if (!next.local) return { ...existing, ...next, local: "", localRoot: "", status: "metadata" };
+  return normalizeMusicRecord({
+    ...existing,
+    ...next,
+    local: next.local,
+    localRoot: next.localRoot || existing.localRoot,
+    status: "audio",
+    provenance: {
+      ...normalizeProvenance(existing.provenance),
+      ...normalizeProvenance(next.provenance)
+    }
+  });
 }
 
-function applyAudioFilesToCache(cache, audioByTrackId) {
+function updatePlaylistDownloadSummaries(cache) {
+  for (const playlist of Object.values(cache && cache.playlists || {})) {
+    const tracks = toArray(playlist && playlist.tracks);
+    let downloadedTrackCount = 0;
+    for (const track of tracks) {
+      const song = cache.songs && cache.songs[canonicalSongUri(track && track.uri)];
+      const music = song && song.music || {};
+      if (music.status === "audio" && music.local) downloadedTrackCount += 1;
+    }
+    const trackCount = tracks.length;
+    const unavailableTrackCount = Math.max(0, trackCount - downloadedTrackCount);
+    playlist.trackCount = trackCount;
+    playlist.downloadedTrackCount = downloadedTrackCount;
+    playlist.unavailableTrackCount = unavailableTrackCount;
+    playlist.downloadStatus = trackCount > 0 && downloadedTrackCount === trackCount
+      ? "complete"
+      : downloadedTrackCount > 0
+        ? "partial"
+        : "metadata-only";
+  }
+  return cache;
+}
+
+function applyAudioFilesToCache(cache, audioByTrackId, options = {}) {
   const next = migrateToV3(cache);
+  const clearMissingAudio = options.clearMissingAudio === true;
   for (const [songUri, song] of Object.entries(next.songs || {})) {
     const trackId = trackIdFromUri(songUri);
-    const local = trackId ? audioByTrackId && audioByTrackId[trackId] : "";
-    if (!local) continue;
-    song.music = {
-      local: String(local).replace(/\\/g, "/"),
-      status: "audio"
-    };
+    const mapping = trackId ? audioByTrackId && audioByTrackId[trackId] : "";
+    if (mapping) {
+      const record = typeof mapping === "string" ? { local: mapping } : mapping;
+      song.music = normalizeMusicRecord({
+        ...(song.music || {}),
+        ...record,
+        local: String(record.local || "").replace(/\\/g, "/"),
+        status: "audio",
+        artworkIdentity: record.artworkIdentity || song.uri || songUri,
+        error: ""
+      });
+      continue;
+    }
+    const currentLocal = String(song && song.music && song.music.local || "").replace(/\\/g, "/");
+    if (clearMissingAudio && (options.clearAllMissing === true || /^audio\//i.test(currentLocal))) {
+      song.music = normalizeMusicRecord({
+        ...(song.music || {}),
+        local: "",
+        localRoot: "",
+        status: "metadata",
+        error: "local audio file is no longer present"
+      });
+    }
   }
   next.updatedAt = new Date().toISOString();
-  return next;
+  return updatePlaylistDownloadSummaries(next);
 }
 
 function upsertPlaylist(cache, playlist, replaceTracks = false) {
@@ -292,6 +399,14 @@ function upsertPlaylist(cache, playlist, replaceTracks = false) {
   cache.playlists[record.uri] = {
     uri: record.uri,
     id: record.id || current.id || "",
+    kind: record.kind || current.kind || (record.uri === "spotify:collection:tracks" ? "liked-songs" : "playlist"),
+    catalogSource: record.catalogSource || current.catalogSource || "",
+    catalogSeenAt: record.catalogSeenAt || current.catalogSeenAt || "",
+    nativeMountedAt: record.nativeMountedAt || current.nativeMountedAt || "",
+    downloadStatus: record.downloadStatus || current.downloadStatus || "metadata-only",
+    downloadedTrackCount: record.downloadedTrackCount || current.downloadedTrackCount || 0,
+    unavailableTrackCount: record.unavailableTrackCount || current.unavailableTrackCount || 0,
+    trackCount: record.trackCount || current.trackCount || 0,
     name: record.name || current.name || "",
     owner: record.owner || current.owner || "",
     image: mergeImage(current.image || emptyImage(), record.image || emptyImage()),
@@ -358,6 +473,14 @@ function pruneOrphanMemberships(cache) {
   }
 }
 
+function pruneOrphanSongs(cache) {
+  for (const [uri, song] of Object.entries(cache.songs || {})) {
+    const memberships = toArray(song && song.playlists);
+    const local = String(song && song.music && song.music.local || "");
+    if (!memberships.length && !local) delete cache.songs[uri];
+  }
+}
+
 function normalizeV3(cache) {
   const normalized = emptyStudifyCache();
   normalized.updatedAt = String(cache && cache.updatedAt || "");
@@ -369,7 +492,7 @@ function normalizeV3(cache) {
   }
   pruneOrphanMemberships(normalized);
   collapseDuplicateSongs(normalized);
-  return normalized;
+  return updatePlaylistDownloadSummaries(normalized);
 }
 
 function migrateV2ToV3(cache, options = {}) {
@@ -537,17 +660,19 @@ function mergeStudifyCaches(existing, incoming, options = {}) {
   }
   pruneOrphanMemberships(merged);
   collapseDuplicateSongs(merged);
-  return merged;
+  return updatePlaylistDownloadSummaries(merged);
 }
 
 function buildMetadataCache({ playlist, items } = {}) {
   const now = new Date().toISOString();
-  const playlistId = String(playlist && (playlist.id || playlistIdFromRef(playlist.uri)) || "");
-  if (!playlistId) {
+  const requestedUri = canonicalPlaylistUri(playlist && (playlist.uri || playlist.id));
+  const likedSongs = requestedUri === "spotify:collection:tracks" || playlist && playlist.kind === "liked-songs";
+  const playlistId = likedSongs ? "" : String(playlist && (playlist.id || playlistIdFromRef(playlist.uri)) || "");
+  if (!playlistId && !likedSongs) {
     throw new Error("Spotify playlist response did not include an id.");
   }
-  const playlistUri = `spotify:playlist:${playlistId}`;
-  const playlistName = String(playlist.name || "Spotify playlist");
+  const playlistUri = likedSongs ? "spotify:collection:tracks" : `spotify:playlist:${playlistId}`;
+  const playlistName = String(playlist.name || (likedSongs ? "Liked Songs" : "Spotify playlist"));
   const owner = playlist.owner && typeof playlist.owner === "object" ? playlist.owner : {};
   const playlistImages = toArray(playlist.images);
   const cache = emptyStudifyCache();
@@ -601,6 +726,10 @@ function buildMetadataCache({ playlist, items } = {}) {
   upsertPlaylist(cache, {
     uri: playlistUri,
     id: playlistId,
+    kind: likedSongs ? "liked-songs" : "playlist",
+    catalogSource: String(playlist.catalogSource || (likedSongs ? "spotify-liked-songs" : "")),
+    catalogSeenAt: String(playlist.catalogSeenAt || ""),
+    nativeMountedAt: String(playlist.nativeMountedAt || ""),
     name: playlistName,
     owner: String(owner.display_name || owner.id || ""),
     image: emptyImage(bestImageUrl(playlistImages)),
@@ -635,6 +764,7 @@ async function localizeArtwork(cache, cacheRoot, options = {}) {
   const seen = new Map();
   const failures = [];
   const downloaded = [];
+  const retained = [];
 
   async function localize(remote, destinationBase) {
     const url = String(remote || "");
@@ -655,14 +785,123 @@ async function localizeArtwork(cache, cacheRoot, options = {}) {
   }
 
   for (const playlist of Object.values(cache.playlists || {})) {
+    if (playlist.image && playlist.image.local) {
+      const localPath = path.isAbsolute(playlist.image.local) ? playlist.image.local : path.join(cacheRoot, playlist.image.local);
+      if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+        retained.push(playlist.image.local);
+        continue;
+      }
+    }
     const local = await localize(playlist.image && playlist.image.remote, path.join(cacheRoot, "artwork", "playlists", safeSegment(playlist.id || playlist.uri)));
     if (local) playlist.image.local = local;
   }
   for (const song of Object.values(cache.songs || {})) {
+    if (song.image && song.image.local) {
+      const localPath = path.isAbsolute(song.image.local) ? song.image.local : path.join(cacheRoot, song.image.local);
+      if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+        retained.push(song.image.local);
+        continue;
+      }
+    }
     const local = await localize(song.image && song.image.remote, path.join(cacheRoot, "artwork", "tracks", safeSegment(song.id || song.uri)));
     if (local) song.image.local = local;
   }
-  return { downloaded, failures };
+  return { downloaded, retained, failures };
+}
+
+async function writeCatalogCache({ entries, cacheRoot, complete = true, downloader } = {}) {
+  if (!cacheRoot) throw new Error("writeCatalogCache requires cacheRoot.");
+  if (!Array.isArray(entries)) throw new Error("writeCatalogCache requires catalog entries.");
+  fs.mkdirSync(cacheRoot, { recursive: true });
+  fs.mkdirSync(path.join(cacheRoot, "audio"), { recursive: true });
+  fs.mkdirSync(path.join(cacheRoot, "artwork", "playlists"), { recursive: true });
+  fs.mkdirSync(path.join(cacheRoot, "artwork", "tracks"), { recursive: true });
+
+  const syncedAt = new Date().toISOString();
+  let incoming = emptyStudifyCache();
+  let likedTrackCount = 0;
+  for (const entry of entries) {
+    const playlist = { ...(entry && entry.playlist || {}) };
+    const kind = String(entry && entry.kind || playlist.kind || "playlist");
+    playlist.kind = kind;
+    playlist.catalogSource = kind === "liked-songs" ? "spotify-liked-songs" : "spotify-user-playlists";
+    playlist.catalogSeenAt = syncedAt;
+    if (kind === "liked-songs") {
+      playlist.uri = "spotify:collection:tracks";
+      playlist.name = playlist.name || "Liked Songs";
+      likedTrackCount = toArray(entry && entry.items).length;
+    }
+    const built = buildMetadataCache({ playlist, items: toArray(entry && entry.items) });
+    incoming = mergeStudifyCaches(incoming, built, { cacheRoot });
+  }
+
+  const cachePath = path.join(cacheRoot, "studify-cache.json");
+  let existing = emptyStudifyCache();
+  if (fs.existsSync(cachePath)) existing = readAndMigrateStudifyCache(cachePath, { cacheRoot }).cache;
+  for (const [uri, playlist] of Object.entries(incoming.playlists)) {
+    const previous = existing.playlists && existing.playlists[uri];
+    if (previous && previous.image && previous.image.local) playlist.image.local = previous.image.local;
+  }
+  for (const [uri, song] of Object.entries(incoming.songs)) {
+    const previous = existing.songs && existing.songs[uri];
+    if (previous && previous.image && previous.image.local) song.image.local = previous.image.local;
+  }
+  const artwork = await localizeArtwork(incoming, cacheRoot, { downloader });
+  if (artwork.failures.length) {
+    const error = new Error(`Catalog artwork stage failed for ${artwork.failures.length} item(s).`);
+    error.code = "STUDIFY_CATALOG_ARTWORK_FAILED";
+    error.failures = artwork.failures;
+    throw error;
+  }
+  const activeCatalogUris = new Set(Object.keys(incoming.playlists).map((uri) => uri.toLowerCase()));
+
+  // A successful catalog page is authoritative for that playlist's membership.
+  // Remove the old memberships before merging so tracks removed on Spotify do not
+  // remain attached to a still-existing playlist. Audio and artwork stay on the
+  // song record and are preserved by the normal merge below.
+  for (const incomingUri of Object.keys(incoming.playlists)) {
+    for (const song of Object.values(existing.songs || {})) {
+      song.playlists = toArray(song.playlists).filter((membership) => (
+        canonicalPlaylistUri(membership && (membership.uri || membership.playlistUri || membership.key)) !== incomingUri
+      ));
+    }
+  }
+  const output = mergeStudifyCaches(existing, incoming, { cacheRoot });
+  let prunedPlaylistCount = 0;
+  if (complete) {
+    for (const [uri, playlist] of Object.entries({ ...output.playlists })) {
+      const managed = /^(?:spotify-user-playlists|spotify-liked-songs)$/.test(String(playlist && playlist.catalogSource || ""));
+      if (managed && !activeCatalogUris.has(uri.toLowerCase())) {
+        delete output.playlists[uri];
+        prunedPlaylistCount += 1;
+      }
+    }
+    pruneOrphanMemberships(output);
+    pruneOrphanSongs(output);
+  }
+  updatePlaylistDownloadSummaries(output);
+  output.updatedAt = syncedAt;
+  writeJsonAtomicSync(cachePath, output);
+  const playlistCount = Object.keys(incoming.playlists).length;
+  const trackCount = Object.values(incoming.playlists).reduce((sum, playlist) => sum + toArray(playlist.tracks).length, 0);
+  const preservedAudioCount = Object.values(output.songs).filter((song) => song && song.music && song.music.local && song.music.status === "audio").length;
+  const fingerprintPayload = Object.values(incoming.playlists)
+    .sort((a, b) => String(a.uri).localeCompare(String(b.uri)))
+    .map((playlist) => ({ uri: playlist.uri, tracks: toArray(playlist.tracks).map((track) => track.uri) }));
+  return {
+    cache: output,
+    cachePath,
+    complete: complete === true,
+    playlistCount,
+    likedTrackCount,
+    trackCount,
+    preservedAudioCount,
+    localizedArtworkCount: artwork.downloaded.length + artwork.retained.length,
+    artworkFailures: artwork.failures,
+    prunedPlaylistCount,
+    catalogFingerprint: crypto.createHash("sha256").update(JSON.stringify(fingerprintPayload)).digest("hex"),
+    syncedAt
+  };
 }
 
 async function writeStudifyCache({ playlist, items, cacheRoot, artwork = true, downloader } = {}) {
@@ -762,6 +1001,7 @@ function readAndMigrateStudifyCache(cachePath, options = {}) {
 module.exports = {
   applyAudioFilesToCache,
   buildMetadataCache,
+  canonicalPlaylistUri,
   canonicalSongUri,
   emptyStudifyCache,
   imageCandidates,
@@ -769,8 +1009,12 @@ module.exports = {
   mergeStudifyCaches,
   migrateV1ToV3,
   migrateToV3,
+  normalizeMusicRecord,
   readAndMigrateStudifyCache,
   safeSegment,
   trackIdFromUri,
+  updatePlaylistDownloadSummaries,
+  writeJsonAtomicSync,
+  writeCatalogCache,
   writeStudifyCache
 };

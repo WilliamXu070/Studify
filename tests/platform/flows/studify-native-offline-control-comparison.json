@@ -1,0 +1,33 @@
+{
+  "id": "studify-native-offline-control-comparison",
+  "description": "Compare Spotify availability under CDP renderer network-offline emulation with the visible Studify connectivity toggle on the same build and route.",
+  "metadata": {
+    "component": "NativeSpotifyConnectivityControl",
+    "runtimeMode": "online",
+    "testType": "native-control"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "enable renderer-native network-offline control", "type": "networkEmulation", "offline": true },
+    { "name": "allow native control to settle", "type": "wait", "milliseconds": 10000 },
+    { "name": "capture native control signature", "action": "captureNativeControl", "label": "playlist-control" },
+    { "name": "capture renderer-native control", "type": "screenshot" },
+    { "name": "restore renderer network", "type": "networkEmulation", "offline": false },
+    { "name": "allow native online event", "type": "wait", "milliseconds": 1000 },
+    { "name": "clear control-induced offline mode through visible toggle", "action": "toggleStudifyMode" },
+    { "name": "renderer is online before toggle comparison", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "enter offline through visible Studify toggle", "action": "toggleStudifyMode" },
+    { "name": "renderer has native offline connectivity", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "allow toggle state to settle", "type": "wait", "milliseconds": 10000 },
+    { "name": "availability and greying match native control", "assert": "nativeAvailabilityMatchesControl", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "capture toggle comparison report", "action": "captureConnectivityReport", "label": "toggle-versus-native-control" },
+    { "name": "capture visible-toggle result", "type": "screenshot" },
+    { "name": "return online through visible toggle", "action": "toggleStudifyMode" },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 15000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "The visible toggle reproduces Spotify's same-build renderer-native availability signature without Studify DOM."
+  }
+}

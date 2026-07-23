@@ -1,14 +1,13 @@
-# Native offline baseline
+# Retired adapted-offline baseline
 
-This baseline records the accepted native Spotify online-to-offline path for the
-`golden-production` suite. It was captured from a passing run that launched the
-real Spotify UI online, opened `primaryCachedPlaylist`, and used the Studify UI
-toggle to activate offline signaling and native row adaptation.
+The files in this directory are retained only as historical evidence of the
+retired row-adaptation implementation. They are not an accepted production
+baseline and must not be used for native connectivity comparisons.
 
 The baseline intentionally contains no profile paths, process IDs, credentials,
 request logs, cache audio, or generated SpotX workspace files.
 
-- `online.png`: scrubbed center crop of the native Spotify playlist before the offline transition.
-- `native-offline-playlist.png`: scrubbed center crop of the same native playlist after the transition.
-- `run-metadata.json`: scrubbed launch and version contract.
-- `flow-summary.json`: scrubbed acceptance results.
+Current acceptance captures a same-build control with CDP renderer network
+emulation and compares it to the visible toggle in
+`studify-native-offline-control-comparison`. Its screenshots and
+`connectivity-report.json` are generated under ignored platform artifacts.

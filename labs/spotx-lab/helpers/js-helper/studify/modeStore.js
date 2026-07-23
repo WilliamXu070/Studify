@@ -96,12 +96,17 @@
     try {
       const signal = global.__studifyOfflineSignal;
       if (signal && typeof signal.setMode === "function") {
-        signal.setMode(mode);
+        if (mode === "offline" && browserReportsOffline() && !simulatedOfflineSignalActive()) {
+          signal.setOffline(false);
+        }
+        else {
+          signal.setMode(mode);
+        }
       }
     } catch (_) {}
   }
 
-  function publish() {
+  function publish(options) {
     if (global.document && global.document.documentElement) {
       global.document.documentElement.setAttribute("data-studify-mode", mode);
       global.document.documentElement.setAttribute("data-studify-network-offline", isNetworkLockReason(offlineLockReason) ? "true" : "false");
@@ -120,7 +125,9 @@
         }
       }));
     } catch (_) {}
-    syncOfflineSignal();
+    if (!(options && options.skipOfflineSignal === true)) {
+      syncOfflineSignal();
+    }
   }
 
   function set(nextMode, options) {
@@ -158,7 +165,10 @@
   }
 
   function syncForcedOfflineState() {
-    const nextOfflineLockReason = forcedOfflineReason();
+    const detectedOfflineLockReason = forcedOfflineReason();
+    const nextOfflineLockReason = offlineLockReason === "network-offline" && !detectedOfflineLockReason
+      ? "network-offline"
+      : detectedOfflineLockReason;
     if (nextOfflineLockReason === offlineLockReason) {
       return mode;
     }
@@ -175,6 +185,24 @@
   function setNetworkOnline(isOnline, reason) {
     activeNetworkOfflineReason = isOnline ? "" : (reason || "studify-network-probe");
     return syncForcedOfflineState();
+  }
+
+  function handleNativeOffline() {
+    if (simulatedOfflineSignalActive()) return mode;
+    offlineLockReason = "network-offline";
+    mode = "offline";
+    writeStoredMode(mode);
+    publish({ skipOfflineSignal: true });
+    return mode;
+  }
+
+  function handleNativeOnline() {
+    if (simulatedOfflineSignalActive()) return mode;
+    if (offlineLockReason === "network-offline") {
+      offlineLockReason = forcedOfflineReason();
+    }
+    publish({ skipOfflineSignal: true });
+    return mode;
   }
 
   function subscribe(listener) {
@@ -204,14 +232,10 @@
   };
 
   if (global.addEventListener) {
-    global.addEventListener("offline", syncForcedOfflineState);
-    global.addEventListener("online", syncForcedOfflineState);
+    global.addEventListener("offline", handleNativeOffline);
+    global.addEventListener("online", handleNativeOnline);
     global.addEventListener("studify:runtimechange", syncForcedOfflineState);
     global.addEventListener("studify:offlinechange", syncForcedOfflineState);
-  }
-
-  if (global.setInterval) {
-    global.setInterval(syncForcedOfflineState, 1000);
   }
 
   writeStoredMode(mode);

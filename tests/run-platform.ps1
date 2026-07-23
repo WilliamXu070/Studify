@@ -4,6 +4,8 @@ param(
     [int]$RemoteDebugPort = 9223,
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
     [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
+    [switch]$Attach,
+    [switch]$StopAttachedSession,
     [switch]$NoStopSession,
     [int]$StartupTimeoutSeconds = 90,
     [switch]$OfflineMode,
@@ -21,6 +23,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Attach) {
+    if ($ForceRecreate -or $OfflineMode -or $NetworkBlock) {
+        throw '-Attach cannot be combined with -ForceRecreate, -OfflineMode, or -NetworkBlock. Attached flows always reset the existing renderer to online first.'
+    }
+    $Online = $true
+    $StudifyHelper = $true
+    $StudifyInitialMode = 'online'
+}
 
 $repoRoot = Split-Path -Path (Get-Location).Path -Parent
 $ifRootCandidate = Join-Path $PSScriptRoot '..'
@@ -52,11 +63,28 @@ $aliasResolution.aliases | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (
 
 $workspaceSpotifyPath = Join-Path $repoRoot "labs\\spotx-lab\\workspace\\$Profile\\spotify"
 $workspaceExistedBeforeLaunch = Test-Path -LiteralPath $workspaceSpotifyPath -PathType Container
+$mediaRoot = if ($LocalMediaRoot) {
+    [System.IO.Path]::GetFullPath($LocalMediaRoot)
+}
+else {
+    Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
+}
+$mediaCacheRoot = Join-Path $repoRoot "labs\spotx-lab\state\$Profile\studify-download-cache"
 
 function Test-StudifyMediaServer {
     try {
         $response = Invoke-WebRequest -Uri 'http://127.0.0.1:43879/health' -UseBasicParsing -TimeoutSec 1
         if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 300) {
+            return $false
+        }
+        $health = $response.Content | ConvertFrom-Json
+        if (-not $health.cacheRoot -or -not $health.localMediaRoot) {
+            return $false
+        }
+        if ([System.IO.Path]::GetFullPath([string]$health.cacheRoot).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($mediaCacheRoot).TrimEnd('\')) {
+            return $false
+        }
+        if ([System.IO.Path]::GetFullPath([string]$health.localMediaRoot).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($mediaRoot).TrimEnd('\')) {
             return $false
         }
         try {
@@ -90,8 +118,6 @@ function Stop-StaleStudifyMediaServer {
 $mediaServerProcess = $null
 if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
     Stop-StaleStudifyMediaServer
-    $mediaRoot = if ($LocalMediaRoot) { [System.IO.Path]::GetFullPath($LocalMediaRoot) } else { Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify' }
-    $mediaCacheRoot = Join-Path $repoRoot "labs\spotx-lab\workspace\$Profile\studify-download-cache"
     $mediaServerScript = Join-Path $repoRoot 'scripts\Start-StudifyLocalMediaServer.ps1'
     if ((Test-Path -LiteralPath $mediaRoot -PathType Container) -and (Test-Path -LiteralPath $mediaServerScript -PathType Leaf)) {
         if (-not (Test-Path -LiteralPath $mediaCacheRoot -PathType Container)) {
@@ -114,7 +140,16 @@ if ($StudifyHelper -and -not (Test-StudifyMediaServer)) {
 
 $windowsMediaBridgeProcess = $null
 $resolvedFlowSource = Get-Content -LiteralPath $resolvedFlowPath -Raw -Encoding UTF8
-if ($resolvedFlowSource -match '"type"\s*:\s*"windowsMediaSession"') {
+$requiresWindowsMediaBridge = $resolvedFlowSource -match '"bridgeCommand"\s*:\s*true'
+if (-not $requiresWindowsMediaBridge -and $resolvedFlowSource -match '"type"\s*:\s*"windowsMediaSession"') {
+    # Native Local Files acceptance must observe Spotify's own Windows media
+    # session. A bridge left by a legacy flow would otherwise become the
+    # Windows "current" session and mask the real Spotify transport.
+    Get-Process -Name 'StudifyWindowsMediaBridge' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith((Join-Path $repoRoot 'scripts\StudifyWindowsMediaBridge'), [System.StringComparison]::OrdinalIgnoreCase) } |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+}
+if ($requiresWindowsMediaBridge) {
     $bridgeScript = Join-Path $repoRoot 'scripts\Start-StudifyWindowsMediaBridge.ps1'
     if (-not (Test-Path -LiteralPath $bridgeScript -PathType Leaf)) {
         throw "Windows media bridge launcher not found: $bridgeScript"
@@ -148,29 +183,39 @@ if ($resolvedFlowSource -match '"type"\s*:\s*"windowsMediaSession"') {
 
 $sessionFile = Join-Path $artifactsDir 'session.json'
 
-Write-Host "Starting SpotX lab session..."
+Write-Host ($(if ($Attach) { 'Attaching to SpotX lab session...' } else { 'Starting SpotX lab session...' }))
 $effectiveNoClientOffline = $NoClientOffline
 if ($OfflineMode -and -not $Online -and -not $NetworkBlock) {
     $effectiveNoClientOffline = $true
     Write-Host "Offline UI mode requested without -NetworkBlock; network isolation is disabled for non-admin test launch."
 }
-& (Join-Path $testsRoot 'platform\\orchestrator\\Start-TestSession.ps1') `
-    -Profile $Profile `
-    -SpotifySourcePath $SpotifySourcePath `
-    -LocalMediaRoot $mediaRoot `
-    -RemoteDebugPort $RemoteDebugPort `
+if ($Attach) {
+    & (Join-Path $testsRoot 'platform\\orchestrator\\Attach-TestSession.ps1') `
+        -Profile $Profile `
+        -RemoteDebugPort $RemoteDebugPort `
+        -StartupTimeoutSeconds ([Math]::Min($StartupTimeoutSeconds, 45)) `
+        -OutputPath $sessionFile `
+        -RepoRoot $repoRoot
+}
+else {
+    & (Join-Path $testsRoot 'platform\\orchestrator\\Start-TestSession.ps1') `
+        -Profile $Profile `
+        -SpotifySourcePath $SpotifySourcePath `
+        -LocalMediaRoot $mediaRoot `
+        -RemoteDebugPort $RemoteDebugPort `
         -StartupTimeoutSeconds $StartupTimeoutSeconds `
-    -Online:$Online `
-    -NoClientOffline:$effectiveNoClientOffline `
-    -StudifyHelper:$StudifyHelper `
-    -DisableOfflineHome:$DisableOfflineHome `
-    -DisableOfflinePlaylists:$DisableOfflinePlaylists `
-    -ForceRecreate:$ForceRecreate `
-    -StudifyInitialMode $StudifyInitialMode `
-    -Probe:(-not $Online) `
-    -OfflineMode:$OfflineMode `
-    -OutputPath $sessionFile `
-    -RepoRoot $repoRoot
+        -Online:$Online `
+        -NoClientOffline:$effectiveNoClientOffline `
+        -StudifyHelper:$StudifyHelper `
+        -DisableOfflineHome:$DisableOfflineHome `
+        -DisableOfflinePlaylists:$DisableOfflinePlaylists `
+        -ForceRecreate:$ForceRecreate `
+        -StudifyInitialMode $StudifyInitialMode `
+        -Probe:(-not $Online) `
+        -OfflineMode:$OfflineMode `
+        -OutputPath $sessionFile `
+        -RepoRoot $repoRoot
+}
 
 $session = Get-Content -LiteralPath $sessionFile -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "Session started. SpotifyPid=$($session.spotifyProcessId) RemoteDebugPort=$($session.remoteDebugPort) RemoteDebugReady=$($session.remoteDebugReady)"
@@ -201,6 +246,8 @@ try {
         studifyHelper = [bool]$StudifyHelper
         studifyInitialMode = [string]$StudifyInitialMode
         forceRecreate = [bool]$ForceRecreate
+        sessionMode = if ($Attach) { 'attached' } else { 'launched' }
+        helperFingerprint = [string]$session.helperFingerprint
         spotifySourcePath = $SpotifySourcePath
         spotifyVersion = $spotifyVersion
         git = [ordered]@{
@@ -230,14 +277,15 @@ try {
     Write-Host "Flow completed. Artifacts: $artifactsDir"
 }
 finally {
-    if (-not $NoStopSession) {
+    $shouldStopSession = if ($Attach) { [bool]$StopAttachedSession } else { -not [bool]$NoStopSession }
+    if ($shouldStopSession) {
         Write-Host "Stopping session..."
         & (Join-Path $testsRoot 'platform\\orchestrator\\Stop-TestSession.ps1') `
             -WorkspacePath (Split-Path -Path $session.workspaceProfile -Parent) `
             -ProcessId $session.spotifyProcessId
     }
     else {
-        Write-Host "Session kept running by request. Artifacts: $artifactsDir"
+        Write-Host "Session kept running. Artifacts: $artifactsDir"
     }
     if ($mediaServerProcess -and -not $mediaServerProcess.HasExited) {
         Stop-Process -Id $mediaServerProcess.Id -Force -ErrorAction SilentlyContinue

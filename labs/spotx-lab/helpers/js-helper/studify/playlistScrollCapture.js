@@ -15,8 +15,7 @@
     cacheResetAt: null,
     applyTimer: null,
     observer: null,
-    captureMode: "download",
-    seedInstalledAt: null
+    captureMode: "download"
   };
 
   function normalize(value) {
@@ -228,11 +227,6 @@
     return normalize(value).replace(/\b(official|audio|video|lyrics|lyric|remaster|remastered|feat|ft)\b/g, " ").replace(/\s+/g, " ").trim();
   }
 
-  function getSeedCache() {
-    const seed = embeddedFixture().studifyDownloadCacheSeed;
-    return seed && seed.schemaVersion === 3 ? normalizeDownloadCache(seed) : null;
-  }
-
   function getLocalMediaIndex() {
     const raw = embeddedFixture().studifyLocalMediaIndex || [];
     return toArray(raw).map(function mapMedia(entry) {
@@ -287,16 +281,6 @@
     });
     cache.updatedAt = seed.updatedAt || cache.updatedAt;
     return cache;
-  }
-
-  function installSeedDownloadCacheIfProvided() {
-    const seed = getSeedCache();
-    if (!seed) return false;
-    const cache = loadDownloadCache();
-    const merged = mergeDownloadCache(cache, seed);
-    saveDownloadCache(merged);
-    state.seedInstalledAt = new Date().toISOString();
-    return true;
   }
 
   function importDownloadCache(incoming) {
@@ -403,17 +387,23 @@
     cache.updatedAt = String(parsed.updatedAt || "");
     Object.keys(parsed.playlists).forEach(function normalizePlaylist(key) {
       const playlist = parsed.playlists[key];
-      cache.playlists[String(playlist.uri)] = Object.assign({}, playlist, {
-        uri: String(playlist.uri),
-        tracks: playlist.tracks.map(function normalizeRef(ref, index) {
-          return {
-            uri: String(ref && ref.uri || ""),
-            position: Number(ref && ref.position || index + 1),
-            dateAdded: String(ref && ref.dateAdded || ""),
-            dateAddedTimestamp: ref && ref.dateAddedTimestamp != null ? Number(ref.dateAddedTimestamp) : null,
-            addedBy: String(ref && ref.addedBy || "")
-          };
-        }).filter(function hasUri(ref) { return Boolean(ref.uri); })
+      const uri = playlistKeyFromUri(playlist.uri) || String(playlist.uri);
+      const normalizedTracks = playlist.tracks.map(function normalizeRef(ref, index) {
+        return {
+          uri: String(ref && ref.uri || ""),
+          position: Number(ref && ref.position || index + 1),
+          dateAdded: String(ref && ref.dateAdded || ""),
+          dateAddedTimestamp: ref && ref.dateAddedTimestamp != null ? Number(ref.dateAddedTimestamp) : null,
+          addedBy: String(ref && ref.addedBy || "")
+        };
+      }).filter(function hasUri(ref) { return Boolean(ref.uri); });
+      const previous = cache.playlists[uri];
+      const tracksByUri = new Map();
+      toArray(previous && previous.tracks).concat(normalizedTracks).forEach(function indexTrack(ref) { tracksByUri.set(ref.uri, ref); });
+      cache.playlists[uri] = Object.assign({}, previous || {}, playlist, {
+        uri: uri,
+        kind: String(playlist.kind || (uri === "spotify:collection:tracks" ? "liked-songs" : "playlist")),
+        tracks: Array.from(tracksByUri.values()).sort(function byPosition(left, right) { return left.position - right.position; })
       });
     });
     Object.keys(parsed.songs).forEach(function normalizeSongRecord(key) {
@@ -426,7 +416,11 @@
           local: String(song.music.local || ""),
           status: song.music.local && normalizeDownloadStatus(song.music.status) === "audio" ? "audio" : "metadata"
         },
-        playlists: toArray(song.playlists)
+        playlists: Array.from(new Map(toArray(song.playlists).map(function normalizeMembership(membership) {
+          const uri = playlistKeyFromUri(membership && membership.uri) || String(membership && membership.uri || "");
+          const normalized = Object.assign({}, membership, { uri: uri });
+          return [uri, normalized];
+        }).filter(function validMembership(entry) { return Boolean(entry[0]); })).values())
       });
     });
     return cache;
@@ -443,6 +437,8 @@
         state.error = "unsupported-cache-schema";
         return emptyDownloadCache();
       }
+      const serialized = JSON.stringify(normalized);
+      if (serialized !== raw && storage && storage.setItem) storage.setItem(CACHE_KEY, serialized);
       return normalized;
     }
     catch (_) {
@@ -497,8 +493,8 @@
   function playlistKeyFromUri(value) {
     const raw = String(value || "").trim();
     if (!raw || isGenericPlaylistHref(raw)) return "";
-    if (/collection\/tracks/i.test(raw) || /spotify:collection:tracks/i.test(raw)) {
-      return "studify:special:liked-songs";
+    if (/collection\/tracks/i.test(raw) || /spotify:collection:tracks/i.test(raw) || /studify:special:liked-songs/i.test(raw)) {
+      return "spotify:collection:tracks";
     }
     const match = raw.match(/playlist[:/]([^:?/#]+)/i);
     if (match) return "spotify:playlist:" + match[1];
@@ -526,6 +522,9 @@
     cache.playlists[key] = {
       uri: key,
       id: key.indexOf("spotify:playlist:") === 0 ? key.split(":").pop() : "",
+      kind: key === "spotify:collection:tracks" ? "liked-songs" : "playlist",
+      catalogSource: "mounted-capture",
+      nativeMountedAt: capturedAt,
       name: String(playlist.name || "Cached playlist"),
       owner: String(playlist.ownerName || playlist.owner || ""),
       image: { local: "", remote: String(playlist.imageUrl || ""), candidates: toArray(playlist.imageCandidates) },
@@ -923,7 +922,6 @@
   });
 
   resetDownloadCacheIfRequested();
-  installSeedDownloadCacheIfProvided();
 
   if (typeof global.setTimeout === "function") {
     global.setTimeout(applyCachedDownloadedMarkers, 500);
@@ -937,7 +935,6 @@
     version: state.version,
     start: start,
     resetDownloadCacheIfRequested: resetDownloadCacheIfRequested,
-    installSeedDownloadCacheIfProvided: installSeedDownloadCacheIfProvided,
     importDownloadCache: importDownloadCache,
     scheduleApplyCachedDownloadedMarkers: scheduleApplyCachedDownloadedMarkers,
     applyCachedDownloadedMarkers: applyCachedDownloadedMarkers,
@@ -947,7 +944,6 @@
     get lastSnapshot() { return state.lastSnapshot; },
     get rowCount() { return state.rowsByKey.size; },
     get cacheResetAt() { return state.cacheResetAt; },
-    get seedInstalledAt() { return state.seedInstalledAt; },
     get error() { return state.error; }
   };
 })(window);

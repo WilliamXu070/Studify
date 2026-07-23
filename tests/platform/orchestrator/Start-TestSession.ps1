@@ -326,6 +326,9 @@ $state = [pscustomobject]@{
     launcherStdoutLog    = $launcherStdout
     launcherStderrLog    = $launcherStderr
     remoteDebugReady     = if ($RemoteDebugPort -gt 0) { $true } else { $false }
+    sessionMode          = 'launched'
+    helperFingerprint    = if (Test-Path -LiteralPath (Join-Path $workspaceProfile '.spotxlab.offline-helper.fingerprint') -PathType Leaf) { (Get-Content -LiteralPath (Join-Path $workspaceProfile '.spotxlab.offline-helper.fingerprint') -Raw -Encoding UTF8).Trim() } else { '' }
+    spotifyVersion       = if ($spotifyProcess.ExecutablePath) { [string](Get-Item -LiteralPath $spotifyProcess.ExecutablePath).VersionInfo.FileVersion } else { '' }
     startedAt            = (Get-Date).ToString('o')
     startupSeconds       = [int]([math]::Max(1, [int](New-TimeSpan -Start $startTime -End (Get-Date)).TotalSeconds))
 }

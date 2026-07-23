@@ -66,7 +66,15 @@ class MediaHandler(BaseHTTPRequestHandler):
         self._log_request(b"")
         parsed = urlparse(self.path)
         if parsed.path == "/health":
-            self._send_json({"ok": True, "status": "ok", "service": "studify-local-media"})
+            self._send_json(
+                {
+                    "ok": True,
+                    "status": "ok",
+                    "service": "studify-local-media",
+                    "cacheRoot": self.server.cache_root,
+                    "localMediaRoot": self.server.media_root,
+                }
+            )
             return
         if parsed.path == "/studify/cache":
             self._send_studify_cache()

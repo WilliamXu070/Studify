@@ -17,6 +17,7 @@ studify-scrape-live-token-loop.ps1
 
 # Generated Studify/SpotX lab state
 /labs/spotx-lab/workspace/
+/labs/spotx-lab/state/
 /tests/platform/artifacts/
 /studify-reqlog/
 /tmp/

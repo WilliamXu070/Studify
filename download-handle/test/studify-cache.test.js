@@ -9,6 +9,7 @@ const {
   mergeStudifyCaches,
   migrateToV3,
   readAndMigrateStudifyCache,
+  writeCatalogCache,
   writeStudifyCache
 } = require("../src/studify-cache");
 
@@ -16,6 +17,7 @@ const PLAYLIST_ID = "AbCdEfGhIjKlMnOpQrStUv";
 const PLAYLIST_KEY = `spotify:playlist:${PLAYLIST_ID}`;
 const FIRST_TRACK = "spotify:track:aaaaaaaaaaaaaaaaaaaaaa";
 const SECOND_TRACK = "spotify:track:bbbbbbbbbbbbbbbbbbbbbb";
+const REMOVED_TRACK = "spotify:track:cccccccccccccccccccccc";
 
 function mockPlaylist() {
   return {
@@ -255,6 +257,82 @@ test("applyAudioFilesToCache marks matching schema v3 songs as audio", () => {
   assert.equal(updated.songs[SECOND_TRACK].music.status, "metadata");
 });
 
+test("schema v3 preserves rich Desktop mappings and derives playlist download classifications", () => {
+  const cache = buildMetadataCache({ playlist: mockPlaylist(), items: mockItems() });
+  const mapped = applyAudioFilesToCache(cache, {
+    aaaaaaaaaaaaaaaaaaaaaa: {
+      local: "Artist One/First Track.flac",
+      localRoot: "C:/Users/William/Desktop/Spotify",
+      status: "audio",
+      duration: 123,
+      durationMs: 123000,
+      size: 456789,
+      mtime: "2026-07-22T12:00:00.000Z",
+      mtimeMs: 1784721600000,
+      artworkIdentity: FIRST_TRACK,
+      provenance: {
+        source: "soulseek-download",
+        downloader: "sldl",
+        importedAt: "2026-07-22T12:00:00.000Z"
+      }
+    }
+  });
+
+  assert.equal(mapped.playlists[PLAYLIST_KEY].downloadStatus, "partial");
+  assert.equal(mapped.playlists[PLAYLIST_KEY].trackCount, 2);
+  assert.equal(mapped.playlists[PLAYLIST_KEY].downloadedTrackCount, 1);
+  assert.equal(mapped.playlists[PLAYLIST_KEY].unavailableTrackCount, 1);
+  assert.deepEqual(mapped.songs[FIRST_TRACK].music, {
+    local: "Artist One/First Track.flac",
+    localRoot: "C:/Users/William/Desktop/Spotify",
+    status: "audio",
+    duration: 123,
+    durationMs: 123000,
+    size: 456789,
+    mtime: "2026-07-22T12:00:00.000Z",
+    mtimeMs: 1784721600000,
+    artworkIdentity: FIRST_TRACK,
+    provenance: {
+      source: "soulseek-download",
+      downloader: "sldl",
+      importedAt: "2026-07-22T12:00:00.000Z"
+    },
+    error: ""
+  });
+
+  const roundTrip = migrateToV3(JSON.parse(JSON.stringify(mapped)));
+  assert.deepEqual(roundTrip.songs[FIRST_TRACK].music, mapped.songs[FIRST_TRACK].music);
+  assert.equal(roundTrip.playlists[PLAYLIST_KEY].downloadStatus, "partial");
+});
+
+test("shared songs keep one media mapping and every playlist membership", () => {
+  const first = buildMetadataCache({ playlist: mockPlaylist(), items: mockItems() });
+  const secondPlaylist = {
+    ...mockPlaylist(),
+    id: "ZyXwVuTsRqPoNmLkJiHgFe",
+    uri: "spotify:playlist:ZyXwVuTsRqPoNmLkJiHgFe",
+    name: "Shared"
+  };
+  const second = buildMetadataCache({ playlist: secondPlaylist, items: mockItems().slice(0, 1) });
+  const merged = mergeStudifyCaches(first, second);
+  const mapped = applyAudioFilesToCache(merged, {
+    aaaaaaaaaaaaaaaaaaaaaa: {
+      local: "shared.flac",
+      localRoot: "C:/Users/William/Desktop/Spotify",
+      provenance: { source: "legacy-desktop-import" }
+    }
+  });
+
+  assert.equal(Object.keys(mapped.songs).filter((uri) => uri === FIRST_TRACK).length, 1);
+  assert.deepEqual(
+    mapped.songs[FIRST_TRACK].playlists.map((membership) => membership.uri).sort(),
+    [PLAYLIST_KEY, secondPlaylist.uri].sort()
+  );
+  assert.equal(mapped.playlists[PLAYLIST_KEY].downloadStatus, "partial");
+  assert.equal(mapped.playlists[secondPlaylist.uri].downloadStatus, "complete");
+  assert.equal(mapped.songs[FIRST_TRACK].music.local, "shared.flac");
+});
+
 test("readAndMigrateStudifyCache atomically migrates v2 once and preserves backup, order, memberships, artwork, and audio", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-cache-v2-"));
   const cachePath = path.join(root, "studify-cache.json");
@@ -340,4 +418,121 @@ test("readAndMigrateStudifyCache rejects malformed caches without replacing them
   );
   assert.equal(fs.readFileSync(cachePath, "utf8"), original);
   assert.equal(fs.existsSync(path.join(root, "studify-cache.pre-v3.json")), false);
+});
+
+test("schema v3 normalizes legacy Liked Songs identity", () => {
+  const migrated = migrateToV3({
+    schemaVersion: 3,
+    playlists: {
+      "studify:special:liked-songs": {
+        uri: "studify:special:liked-songs",
+        name: "Liked Songs",
+        tracks: [{ uri: FIRST_TRACK, position: 1 }]
+      }
+    },
+    songs: {
+      [FIRST_TRACK]: {
+        uri: FIRST_TRACK,
+        name: "First Track",
+        authors: ["Artist One"],
+        image: { local: "", remote: "", candidates: [] },
+        music: { local: "", status: "metadata" },
+        playlists: [{ uri: "studify:special:liked-songs", name: "Liked Songs", position: 1 }]
+      }
+    }
+  });
+  assert.ok(migrated.playlists["spotify:collection:tracks"]);
+  assert.equal(migrated.playlists["spotify:collection:tracks"].kind, "liked-songs");
+  assert.deepEqual(migrated.songs[FIRST_TRACK].playlists.map((entry) => entry.uri), ["spotify:collection:tracks"]);
+});
+
+test("writeCatalogCache preserves audio, replaces managed membership, and prunes only stale managed playlists", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-catalog-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  const staleUri = "spotify:playlist:ZZZZZZZZZZZZZZZZZZZZZZ";
+  const manualUri = "spotify:playlist:YYYYYYYYYYYYYYYYYYYYYY";
+  fs.writeFileSync(cachePath, JSON.stringify({
+    schemaVersion: 3,
+    playlists: {
+      [PLAYLIST_KEY]: { ...mockPlaylist(), kind: "playlist", catalogSource: "spotify-user-playlists", tracks: [{ uri: FIRST_TRACK, position: 1 }, { uri: REMOVED_TRACK, position: 2 }] },
+      [staleUri]: { uri: staleUri, name: "Stale", kind: "playlist", catalogSource: "spotify-user-playlists", tracks: [] },
+      [manualUri]: { uri: manualUri, name: "Manual", kind: "playlist", catalogSource: "mounted-capture", tracks: [] }
+    },
+    songs: {
+      [FIRST_TRACK]: {
+        uri: FIRST_TRACK,
+        name: "First Track",
+        authors: ["Artist One"],
+        image: { local: "artwork/tracks/first.jpg", remote: "", candidates: [] },
+        music: { local: "audio/aaaaaaaaaaaaaaaaaaaaaa.flac", status: "audio" },
+        playlists: [{ uri: PLAYLIST_KEY, name: "Test", position: 1 }]
+      },
+      [REMOVED_TRACK]: {
+        uri: REMOVED_TRACK,
+        name: "Removed Track",
+        authors: ["Former Artist"],
+        image: { local: "", remote: "", candidates: [] },
+        music: { local: "", status: "metadata" },
+        playlists: [{ uri: PLAYLIST_KEY, name: "Test", position: 2 }]
+      }
+    }
+  }));
+  const result = await writeCatalogCache({
+    cacheRoot: root,
+    entries: [
+      { kind: "playlist", playlist: mockPlaylist(), items: mockItems() },
+      { kind: "liked-songs", playlist: { uri: "spotify:collection:tracks", name: "Liked Songs" }, items: mockItems().slice(0, 1) }
+    ],
+    downloader: async () => ""
+  });
+  assert.equal(result.complete, true);
+  assert.equal(result.playlistCount, 2);
+  assert.equal(result.likedTrackCount, 1);
+  assert.equal(result.prunedPlaylistCount, 1);
+  assert.equal(result.cache.songs[FIRST_TRACK].music.local, "audio/aaaaaaaaaaaaaaaaaaaaaa.flac");
+  assert.equal(result.cache.songs[REMOVED_TRACK], undefined, "removed metadata-only membership should not survive a complete catalog replacement");
+  assert.ok(result.cache.playlists[manualUri]);
+  assert.equal(result.cache.playlists[staleUri], undefined);
+  assert.ok(result.cache.playlists["spotify:collection:tracks"]);
+});
+
+test("writeCatalogCache preserves the previous cache when artwork localization is incomplete", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-catalog-artwork-failure-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  const original = JSON.stringify(buildMetadataCache({ playlist: mockPlaylist(), items: mockItems().slice(0, 1) }));
+  fs.writeFileSync(cachePath, original);
+
+  await assert.rejects(
+    writeCatalogCache({
+      cacheRoot: root,
+      entries: [{ kind: "playlist", playlist: mockPlaylist(), items: mockItems() }],
+      downloader: async () => { throw new Error("artwork unavailable"); }
+    }),
+    (error) => error.code === "STUDIFY_CATALOG_ARTWORK_FAILED"
+  );
+  assert.equal(fs.readFileSync(cachePath, "utf8"), original);
+});
+
+test("writeCatalogCache reuses existing localized artwork without downloading it again", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "studify-catalog-artwork-reuse-"));
+  const cachePath = path.join(root, "studify-cache.json");
+  const existing = buildMetadataCache({ playlist: mockPlaylist(), items: mockItems().slice(0, 1) });
+  existing.playlists[PLAYLIST_KEY].image.local = "artwork/playlists/existing.jpg";
+  existing.songs[FIRST_TRACK].image.local = "artwork/tracks/existing.jpg";
+  for (const relative of [existing.playlists[PLAYLIST_KEY].image.local, existing.songs[FIRST_TRACK].image.local]) {
+    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), "image");
+  }
+  fs.writeFileSync(cachePath, JSON.stringify(existing));
+
+  let downloads = 0;
+  const result = await writeCatalogCache({
+    cacheRoot: root,
+    entries: [{ kind: "playlist", playlist: mockPlaylist(), items: mockItems().slice(0, 1) }],
+    downloader: async () => { downloads += 1; throw new Error("should not download retained artwork"); }
+  });
+  assert.equal(downloads, 0);
+  assert.equal(result.localizedArtworkCount, 2);
+  assert.equal(result.cache.playlists[PLAYLIST_KEY].image.local, "artwork/playlists/existing.jpg");
+  assert.equal(result.cache.songs[FIRST_TRACK].image.local, "artwork/tracks/existing.jpg");
 });

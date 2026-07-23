@@ -1,0 +1,1203 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(path.resolve(process.cwd(), "labs/spotx-lab/helpers/js-helper/studify/nativeLocalFilesPlayback.js"), "utf8");
+const playlistUri = "spotify:playlist:BBBBBBBBBBBBBBBBBBBBBB";
+const otherPlaylistUri = "spotify:playlist:CCCCCCCCCCCCCCCCCCCCCC";
+const trackUri = "spotify:track:AAAAAAAAAAAAAAAAAAAAAA";
+const otherTrackUri = "spotify:track:DDDDDDDDDDDDDDDDDDDDDD";
+const unavailableTrackUri = "spotify:track:EEEEEEEEEEEEEEEEEEEEEE";
+const localUri = "spotify:local:Fixture:Track:studify-test";
+const otherLocalUri = "spotify:local:Fixture:Other:studify-test-two";
+
+function selectorParts(selector) {
+  return String(selector || "").split(",").map((part) => part.trim()).filter(Boolean);
+}
+
+function matchesSimple(node, selector) {
+  const value = String(selector || "").trim();
+  if (!value || value === "*") return true;
+  if (value.includes(">")) return false;
+  const attributes = [];
+  const attributePattern = /\[([A-Za-z0-9:_-]+)(?:([*^$]?=)['"]([^'"]*)['"](?:\s+(i))?)?\]/g;
+  let match;
+  while ((match = attributePattern.exec(value))) {
+    attributes.push({ name: match[1], operator: match[2] || "", expected: match[3], insensitive: Boolean(match[4]) });
+  }
+  const remainder = value.replace(attributePattern, "");
+  const tag = remainder.match(/^[A-Za-z][A-Za-z0-9-]*/);
+  if (tag && node.tagName !== tag[0].toUpperCase()) return false;
+  const classes = Array.from(remainder.matchAll(/\.([A-Za-z0-9_-]+)/g), (entry) => entry[1]);
+  if (classes.some((className) => !node.classNames.has(className))) return false;
+  return attributes.every((attribute) => {
+    if (!node.hasAttribute(attribute.name)) return false;
+    if (!attribute.operator) return true;
+    let actual = String(node.getAttribute(attribute.name));
+    let expected = String(attribute.expected);
+    if (attribute.insensitive) {
+      actual = actual.toLowerCase();
+      expected = expected.toLowerCase();
+    }
+    if (attribute.operator === "=") return actual === expected;
+    if (attribute.operator === "*=") return actual.includes(expected);
+    if (attribute.operator === "^=") return actual.startsWith(expected);
+    if (attribute.operator === "$=") return actual.endsWith(expected);
+    return false;
+  });
+}
+
+class FakeElement {
+  constructor(tagName, attributes = {}, className = "", textContent = "") {
+    this.tagName = String(tagName || "div").toUpperCase();
+    this.attributes = new Map();
+    this.attributeWrites = [];
+    this.classNames = new Set(String(className || "").split(/\s+/).filter(Boolean));
+    this.children = [];
+    this.parentNode = null;
+    this.ownerDocument = null;
+    this.textContent = textContent;
+    Object.entries(attributes).forEach(([name, value]) => this.setAttribute(name, value));
+  }
+
+  get className() { return Array.from(this.classNames).join(" "); }
+  set className(value) { this.classNames = new Set(String(value || "").split(/\s+/).filter(Boolean)); }
+  get id() { return this.getAttribute("id") || ""; }
+  set id(value) { this.setAttribute("id", value); }
+
+  setAttribute(name, value) {
+    this.attributeWrites.push({ name: String(name), value: String(value) });
+    this.attributes.set(String(name), String(value));
+    if (name === "class") this.className = value;
+    if (name === "id" && this.ownerDocument) this.ownerDocument._nodes.set(String(value), this);
+  }
+  getAttribute(name) { return this.attributes.has(String(name)) ? this.attributes.get(String(name)) : null; }
+  hasAttribute(name) { return this.attributes.has(String(name)); }
+  removeAttribute(name) { this.attributes.delete(String(name)); }
+
+  appendChild(child) {
+    child.parentNode = this;
+    child.ownerDocument = this.ownerDocument;
+    this.children.push(child);
+    if (child.id && child.ownerDocument) child.ownerDocument._nodes.set(child.id, child);
+    return child;
+  }
+
+  remove() {
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    if (this.ownerDocument && this.id) this.ownerDocument._nodes.delete(this.id);
+    this.parentNode = null;
+  }
+
+  contains(candidate) {
+    for (let current = candidate; current; current = current.parentNode) {
+      if (current === this) return true;
+    }
+    return false;
+  }
+
+  matches(selector) { return selectorParts(selector).some((part) => matchesSimple(this, part)); }
+
+  closest(selector) {
+    for (let current = this; current; current = current.parentNode) {
+      if (current.matches && current.matches(selector)) return current;
+    }
+    return null;
+  }
+
+  descendants() {
+    const result = [];
+    this.children.forEach((child) => {
+      result.push(child);
+      result.push(...child.descendants());
+    });
+    return result;
+  }
+
+  querySelectorAll(selector) {
+    const found = [];
+    selectorParts(selector).forEach((part) => {
+      if (part.includes(">")) {
+        const [parentSelector, childSelector] = part.split(">").map((value) => value.trim());
+        this.descendants().filter((node) => node.matches(parentSelector)).forEach((parent) => {
+          parent.children.filter((child) => childSelector === "*" || child.matches(childSelector)).forEach((child) => found.push(child));
+        });
+      }
+      else {
+        this.descendants().filter((node) => node.matches(part)).forEach((node) => found.push(node));
+      }
+    });
+    return Array.from(new Set(found));
+  }
+
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+}
+
+function createDocument() {
+  const listeners = new Map();
+  const document = {
+    _nodes: new Map(),
+    createElement(tagName) {
+      const node = new FakeElement(tagName);
+      node.ownerDocument = document;
+      return node;
+    },
+    getElementById(id) { return document._nodes.get(id) || null; },
+    querySelector(selector) { return document.body.matches(selector) ? document.body : document.body.querySelector(selector); },
+    querySelectorAll(selector) {
+      const result = document.body.querySelectorAll(selector);
+      if (document.body.matches(selector)) result.unshift(document.body);
+      return result;
+    },
+    addEventListener(name, handler, options) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push({ handler, capture: options === true || Boolean(options && options.capture) });
+    },
+    removeEventListener(name, handler) {
+      listeners.set(name, (listeners.get(name) || []).filter((record) => record.handler !== handler));
+    },
+    dispatch(name, target) {
+      const event = {
+        type: name,
+        target,
+        defaultPrevented: false,
+        propagationStopped: false,
+        immediateStopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.propagationStopped = true; },
+        stopImmediatePropagation() { this.immediateStopped = true; this.propagationStopped = true; }
+      };
+      const records = (listeners.get(name) || []).slice().sort((left, right) => Number(right.capture) - Number(left.capture));
+      for (const record of records) {
+        record.handler(event);
+        if (event.immediateStopped) break;
+      }
+      return event;
+    }
+  };
+  document.head = new FakeElement("head");
+  document.body = new FakeElement("body");
+  document.head.ownerDocument = document;
+  document.body.ownerDocument = document;
+  return document;
+}
+
+function element(document, tagName, attributes = {}, className = "", textContent = "") {
+  const node = new FakeElement(tagName, attributes, className, textContent);
+  node.ownerDocument = document;
+  return node;
+}
+
+function addPlaylistDom(document, tracks) {
+  const root = element(document, "main", { "data-testid": "playlist-page", role: "main" });
+  const headerWrapper = element(document, "div", {}, "main-playButton-PlayButton");
+  const headerButton = element(document, "button", {
+    "aria-label": "Play Test",
+    title: "Play Test",
+    "data-encore-id": "buttonPrimary",
+    "data-is-icon-only": "true"
+  });
+  const headerIcon = element(document, "svg");
+  headerButton.appendChild(headerIcon);
+  headerWrapper.appendChild(headerButton);
+  root.appendChild(headerWrapper);
+
+  const rows = tracks.map((track, index) => {
+    const row = element(document, "div", {
+      "data-testid": "tracklist-row",
+      role: "row",
+      "aria-rowindex": String(index + 2)
+    }, "main-trackList-trackListRow main-trackList-disabled", `${track.title} ${track.artist}`);
+    const start = element(document, "div", {}, "main-trackList-rowSectionStart");
+    const marker = element(document, "span", {}, "main-trackList-rowMarker");
+    const image = element(document, "img", {}, "main-trackList-rowImage");
+    const playButton = element(document, "button", {
+      "aria-label": `Play ${track.title}`,
+      title: `Play ${track.title}`,
+      "data-encore-id": "buttonTertiary"
+    });
+    const playIcon = element(document, "svg");
+    playButton.appendChild(playIcon);
+    start.appendChild(marker);
+    start.appendChild(image);
+    start.appendChild(playButton);
+
+    const variable = element(document, "div", {}, "main-trackList-rowSectionVariable");
+    const content = element(document, "div", {}, "main-trackList-rowMainContent");
+    const title = element(document, "span", {}, "main-trackList-rowMainContentTitle", track.title);
+    const artist = element(document, "span", {}, "main-trackList-rowMainContentArtist", track.artist);
+    const link = element(document, "a", { href: `/track/${track.uri.split(":").pop()}` }, "", track.title);
+    content.appendChild(title);
+    content.appendChild(artist);
+    content.appendChild(link);
+    variable.appendChild(content);
+
+    const end = element(document, "div", {}, "main-trackList-rowSectionEnd");
+    const duration = element(document, "span", {}, "main-trackList-duration", "0:12");
+    const moreButton = element(document, "button", { "aria-label": `More options for ${track.title}` });
+    end.appendChild(duration);
+    end.appendChild(moreButton);
+    row.appendChild(start);
+    row.appendChild(variable);
+    row.appendChild(end);
+    root.appendChild(row);
+    return { row, marker, title, playButton, playIcon, moreButton, visualNodes: [marker, image, content, duration] };
+  });
+  document.body.appendChild(root);
+  return { root, headerWrapper, headerButton, headerIcon, rows };
+}
+
+function createHarness(options = {}) {
+  const addFolderCalls = [];
+  const removeFolderCalls = [];
+  const indexRequestCalls = [];
+  const playCalls = [];
+  const pauseCalls = [];
+  const resumeCalls = [];
+  const setLocalFilesEnabledCalls = [];
+  const statusCalls = [];
+  const configuredAudioRoot = "C:\\workspace\\studify-download-cache\\audio";
+  const desktopAudioRoot = "C:\\Users\\Fixture\\Desktop\\Spotify";
+  const sourceFolders = options.initialFolderRegistered
+    ? (options.multiRoot ? [{ path: desktopAudioRoot }, { path: configuredAudioRoot }] : [{ path: configuredAudioRoot }])
+    : [];
+  let folderRecycled = false;
+  let indexRequested = false;
+  let localFilesEnabled = options.localFilesEnabled !== false;
+  let modeValue = options.mode || "online";
+  let fakeNow = 1000;
+  const fixtureFileName = options.retiredFixture
+    ? "studify-test-v3-AAAAAAAAAAAAAAAAAAAAAA.wav"
+    : "studify-test-AAAAAAAAAAAAAAAAAAAAAA.wav";
+  const otherFixtureFileName = options.retiredFixture
+    ? "studify-test-v3-DDDDDDDDDDDDDDDDDDDDDD.wav"
+    : "studify-test-DDDDDDDDDDDDDDDDDDDDDD.wav";
+  const firstRelativePath = options.desktopMedia ? `Chopin/${fixtureFileName}` : `audio/${fixtureFileName}`;
+  const firstAbsolutePath = options.desktopMedia
+    ? `${desktopAudioRoot}\\Chopin\\${fixtureFileName}`
+    : `C:\\workspace\\studify-download-cache\\audio\\${fixtureFileName}`;
+
+  const firstSong = {
+    uri: trackUri,
+    name: "Fixture Track",
+    authors: ["Fixture Artist"],
+    album: "Fixture Album",
+    image: { local: "artwork/tracks/fixture.jpg", remote: "", candidates: [] },
+    lengthMs: 266200,
+    music: options.noDownloads ? { status: "metadata" } : {
+      status: "audio",
+      local: firstRelativePath,
+      ...(options.desktopMedia ? { localRoot: desktopAudioRoot } : {}),
+      durationMs: 266200,
+      artworkIdentity: "spotify-image:fixture",
+      provenance: { type: "legacy-import" }
+    }
+  };
+  const songs = {
+    [trackUri]: firstSong,
+    [unavailableTrackUri]: {
+      uri: unavailableTrackUri,
+      name: "Unavailable Track",
+      authors: ["Metadata Artist"],
+      album: "Metadata Album",
+      music: { status: "metadata" }
+    }
+  };
+  const firstTracks = [{ uri: trackUri, position: 1 }];
+  if (options.includeUnavailable) firstTracks.push({ uri: unavailableTrackUri, position: 2 });
+  if (options.includeSecondDownloaded) firstTracks.push({ uri: otherTrackUri, position: firstTracks.length + 1 });
+  const playlists = {
+    [playlistUri]: { uri: playlistUri, name: "Test", tracks: firstTracks }
+  };
+  if (options.includeLikedSongs) {
+    playlists["spotify:collection:tracks"] = { uri: "spotify:collection:tracks", kind: "liked-songs", name: "Liked Songs", tracks: firstTracks };
+    Object.values(songs).forEach((entry) => {
+      entry.playlists = (entry.playlists || []).concat([{ uri: "spotify:collection:tracks", name: "Liked Songs" }]);
+    });
+  }
+  if (options.includeSecondPlaylist || options.includeSecondDownloaded) {
+    songs[otherTrackUri] = {
+      uri: otherTrackUri,
+      name: "Other Fixture",
+      authors: ["Other Artist"],
+      album: "Other Album",
+      music: { status: "audio", local: `audio/${otherFixtureFileName}` }
+    };
+  }
+  if (options.includeSecondPlaylist) {
+    playlists[otherPlaylistUri] = { uri: otherPlaylistUri, name: "Other", tracks: [{ uri: otherTrackUri, position: 1 }] };
+  }
+  const cache = { schemaVersion: 3, playlists, songs };
+
+  const indexedTracks = [];
+  const rawTracks = [];
+  if (!options.noDownloads) {
+    indexedTracks.push({
+      uid: "row-1",
+      uri: localUri,
+      name: "Indexed Fixture Track",
+      title: "Indexed Fixture Track",
+      artists: [{ name: "Indexed Artist", type: "artist", uri: "spotify:local:artist" }],
+      album: { name: "Indexed Album", type: "album", uri: "spotify:local:album" },
+      isPlayable: true
+    });
+    rawTracks.push({
+      rowId: "row-1",
+      contentUri: `file:///${firstAbsolutePath.replace(/\\/g, "/")}`,
+      metadata: { playable: true, playableLocalTrack: true, locallyPlayable: true },
+      addTime: 1721646000
+    });
+  }
+  if (options.includeSecondPlaylist || options.includeSecondDownloaded) {
+    indexedTracks.push({ uid: "row-2", uri: otherLocalUri, name: "Other Fixture", isPlayable: true });
+    rawTracks.push({
+      rowId: "row-2",
+      contentUri: `file:///C:/workspace/studify-download-cache/audio/${otherFixtureFileName}`,
+      metadata: { playable: true, playableLocalTrack: true, locallyPlayable: true },
+      addTime: 1721646001
+    });
+  }
+
+  if (indexedTracks[0] && options.publicPlayable === "missing") delete indexedTracks[0].isPlayable;
+  else if (indexedTracks[0] && options.publicPlayable !== undefined) indexedTracks[0].isPlayable = options.publicPlayable;
+  if (indexedTracks[0] && options.publicPlayableAlias === true) {
+    delete indexedTracks[0].isPlayable;
+    indexedTracks[0].playable = true;
+  }
+  if (rawTracks[0]) {
+    if (options.rawPlayable === "missing") delete rawTracks[0].metadata.playable;
+    else if (options.rawPlayable !== undefined) rawTracks[0].metadata.playable = options.rawPlayable;
+    if (options.playableLocalTrack === "missing") delete rawTracks[0].metadata.playableLocalTrack;
+    else if (options.playableLocalTrack !== undefined) rawTracks[0].metadata.playableLocalTrack = options.playableLocalTrack;
+    if (options.locallyPlayable === "missing") delete rawTracks[0].metadata.locallyPlayable;
+    else if (options.locallyPlayable !== undefined) rawTracks[0].metadata.locallyPlayable = options.locallyPlayable;
+    if (options.legacyRootFlags === true) {
+      delete rawTracks[0].metadata.playableLocalTrack;
+      delete rawTracks[0].metadata.locallyPlayable;
+      rawTracks[0].playableLocalTrack = true;
+      rawTracks[0].locallyPlayable = true;
+    }
+  }
+  if (options.duplicatePublicIdentity && indexedTracks[0]) {
+    indexedTracks.push(Object.assign({}, indexedTracks[0], { uri: "spotify:local:Ambiguous:Duplicate:identity" }));
+  }
+
+  const playerListeners = new Map();
+  const player = {
+    data: {
+      item: options.initialPlayerUri ? { uri: options.initialPlayerUri } : null,
+      isPaused: options.initialPlayerPlaying === true ? false : true
+    },
+    isPlaying() { return this.data.isPaused === false; },
+    addEventListener(name, handler) {
+      if (!playerListeners.has(name)) playerListeners.set(name, []);
+      playerListeners.get(name).push(handler);
+    },
+    removeEventListener(name, handler) {
+      playerListeners.set(name, (playerListeners.get(name) || []).filter((candidate) => candidate !== handler));
+    }
+  };
+  function emitPlayer(name) { (playerListeners.get(name) || []).slice().forEach((handler) => handler()); }
+
+  const localFiles = {
+    getIsEnabled: async () => localFilesEnabled,
+    setIsEnabled: async (enabled) => { setLocalFilesEnabledCalls.push(enabled); localFilesEnabled = enabled === true; },
+    getSources: async () => ({ defaultSources: [], folders: sourceFolders.slice() }),
+    addFolder: async (folder) => { addFolderCalls.push(folder); sourceFolders.push({ path: folder.path }); },
+    removeFolder: async (folder) => {
+      removeFolderCalls.push(folder);
+      const index = sourceFolders.findIndex((sourceFolder) => sourceFolder.path === folder.path);
+      if (index >= 0) sourceFolders.splice(index, 1);
+      folderRecycled = true;
+    },
+    getTracks: async () => {
+      const requiredRoot = options.desktopMedia ? desktopAudioRoot : configuredAudioRoot;
+      if (!sourceFolders.some((folder) => folder.path === requiredRoot)) return [];
+      if (options.requireRecycleForTracks && !folderRecycled) return [];
+      if (options.requireIndexRequestForTracks && !indexRequested) return [];
+      const tracks = indexedTracks.map((track) => Object.assign({}, track));
+      if (options.unplayableUntilRecycle && !folderRecycled) tracks.forEach((track) => { track.isPlayable = false; delete track.playable; });
+      return tracks;
+    }
+  };
+  if (!options.withoutPrivateClient) {
+    localFiles._client = {
+      getTracks: async (request) => {
+        assert.equal(JSON.stringify(request), '{"query":{}}');
+        const requiredRoot = options.desktopMedia ? desktopAudioRoot : configuredAudioRoot;
+        if (!sourceFolders.some((folder) => folder.path === requiredRoot)) return { data: { item: [] } };
+        if (options.requireRecycleForTracks && !folderRecycled) return { data: { item: [] } };
+        if (options.requireIndexRequestForTracks && !indexRequested) return { data: { item: [] } };
+        const tracks = rawTracks.map((track) => Object.assign({}, track, { metadata: Object.assign({}, track.metadata) }));
+        if (options.unplayableUntilRecycle && !folderRecycled) tracks.forEach((track) => {
+          track.metadata.playable = false;
+          track.metadata.playableLocalTrack = false;
+          track.metadata.locallyPlayable = false;
+        });
+        return { data: { item: tracks } };
+      },
+      ...(!options.withoutIndexTrigger ? {
+        notifyDefaultSources: async (request) => {
+          assert.equal(JSON.stringify(request), '{}');
+          indexRequestCalls.push(request);
+          indexRequested = true;
+          return {};
+        }
+      } : {})
+    };
+  }
+
+  const document = createDocument();
+  const domTracks = [
+    { uri: trackUri, title: "Fixture Track", artist: "Fixture Artist" },
+    ...(options.includeUnavailable ? [{ uri: unavailableTrackUri, title: "Unavailable Track", artist: "Metadata Artist" }] : []),
+    ...(options.includeSecondDownloaded ? [{ uri: otherTrackUri, title: "Other Fixture", artist: "Other Artist" }] : [])
+  ];
+  const dom = options.withDom ? addPlaylistDom(document, domTracks) : null;
+  const globalListeners = new Map();
+  const initialPath = options.collectionRoute ? "/collection/tracks" : `/playlist/${playlistUri.split(":").pop()}`;
+  const history = { location: { pathname: initialPath } };
+  const FakeDate = class extends Date { static now() { return fakeNow; } };
+  const window = {
+    document,
+    Date: FakeDate,
+    location: { href: `https://xpui.app.spotify.com${initialPath}`, pathname: initialPath },
+    localStorage: { getItem() { return JSON.stringify(cache); } },
+    __studifyEmbeddedFixture: {
+      studifyRuntimeConfig: {
+        downloadCacheRoot: "C:\\workspace\\studify-download-cache",
+        downloadAudioRoot: configuredAudioRoot,
+        downloadCacheBaseUrl: "http://127.0.0.1:43879/media-cache",
+        ...(options.multiRoot ? {
+          localMediaRoot: desktopAudioRoot,
+          localFilesRoots: [desktopAudioRoot, configuredAudioRoot]
+        } : {})
+      }
+    },
+    __studifyBackendClient: { getDownloadCache() { return cache; } },
+    __studifyModeStore: { get() { return modeValue; } },
+    __studifyBridge: { setStatus(message) { statusCalls.push(message); } },
+    Spicetify: {
+      Platform: {
+        LocalFilesAPI: localFiles,
+        PlayerAPI: {
+          async play(...args) {
+            playCalls.push(args);
+            const selected = args[0].pages[0].items.find((item) => item.uri === args[2].skipTo.uri);
+            player.data.item = selected;
+            player.data.isPaused = false;
+            emitPlayer("songchange");
+          },
+          async pause(...args) {
+            pauseCalls.push(args);
+            player.data.isPaused = true;
+            emitPlayer("onplaypause");
+          },
+          async resume(...args) {
+            resumeCalls.push(args);
+            player.data.isPaused = false;
+            emitPlayer("onplaypause");
+          }
+        },
+        History: history
+      },
+      Player: player
+    },
+    getComputedStyle(node) {
+      const row = node.closest && node.closest("[data-testid='tracklist-row']");
+      const playable = row && row.getAttribute("data-studify-native-local-playable") === "true";
+      const active = row && (row.getAttribute("data-studify-native-local-playing") === "true" || row.getAttribute("data-studify-native-local-paused") === "true");
+      const accentTarget = node.classNames && (node.classNames.has("main-trackList-rowMarker") || node.classNames.has("main-trackList-rowMainContentTitle"));
+      return { opacity: playable ? "1" : row ? "0.4" : "1", color: active && accentTarget ? "rgb(30, 215, 96)" : "rgb(255, 255, 255)" };
+    },
+    addEventListener(name, handler) {
+      if (!globalListeners.has(name)) globalListeners.set(name, []);
+      globalListeners.get(name).push(handler);
+    },
+    removeEventListener(name, handler) {
+      globalListeners.set(name, (globalListeners.get(name) || []).filter((candidate) => candidate !== handler));
+    },
+    setTimeout(handler, delay) {
+      const requested = Number(delay || 0);
+      const effective = options.throttleRenderFrames && requested === 32 ? 1000 : Math.min(requested, 10);
+      return setTimeout(handler, effective);
+    },
+    clearTimeout,
+    Promise,
+    Map,
+    Set,
+    URL,
+    console
+  };
+  window.window = window;
+  const context = vm.createContext(window);
+  new vm.Script(source, { filename: "nativeLocalFilesPlayback.js" }).runInContext(context);
+  return {
+    window,
+    document,
+    dom,
+    addFolderCalls,
+    removeFolderCalls,
+    indexRequestCalls,
+    playCalls,
+    pauseCalls,
+    resumeCalls,
+    setLocalFilesEnabledCalls,
+    statusCalls,
+    setPublicPlayable(value) {
+      if (!indexedTracks[0]) return;
+      delete indexedTracks[0].playable;
+      if (value === "missing") delete indexedTracks[0].isPlayable;
+      else indexedTracks[0].isPlayable = value;
+    },
+    setRawPlayability(flags = {}) {
+      if (!rawTracks[0]) return;
+      rawTracks[0].metadata = rawTracks[0].metadata || {};
+      for (const [name, value] of Object.entries(flags)) {
+        if (name === "rawPlayable") {
+          if (value === "missing") delete rawTracks[0].metadata.playable;
+          else rawTracks[0].metadata.playable = value;
+        }
+        else if (value === "missing") delete rawTracks[0].metadata[name];
+        else rawTracks[0].metadata[name] = value;
+      }
+    },
+    presentationWriteCount() {
+      if (!dom) return 0;
+      const names = new Set([
+        "aria-label",
+        "title",
+        "data-studify-native-local-control-state",
+        "data-studify-native-local-playing",
+        "data-studify-native-local-paused"
+      ]);
+      return [dom.headerButton, ...dom.rows.flatMap((row) => [row.row, row.playButton])]
+        .reduce((count, node) => count + node.attributeWrites.filter((write) => names.has(write.name)).length, 0);
+    },
+    emitPlayer,
+    advance(milliseconds = 401) { fakeNow += milliseconds; },
+    setMode(next) { modeValue = next; },
+    dispatchGlobal(name, detail) { (globalListeners.get(name) || []).slice().forEach((handler) => handler({ detail })); },
+    navigate(uri) {
+      const id = uri.split(":").pop();
+      history.location.pathname = `/playlist/${id}`;
+      window.location.pathname = `/playlist/${id}`;
+      window.location.href = `https://xpui.app.spotify.com/playlist/${id}`;
+    }
+  };
+}
+
+function flush() { return new Promise((resolve) => setImmediate(resolve)); }
+
+async function waitForPresentation(harness, minimumCount, timeoutMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (harness.window.__studifyNativeLocalFiles.getState().presentationApplyCount >= minimumCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(`presentationApplyCount did not reach ${minimumCount}`);
+}
+
+test("maps canonical schema-v3 audio to Spotify Local Files without changing Local Files settings", async () => {
+  const harness = createHarness();
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(result.status, "ready");
+  assert.equal(result.folderRegistered, true);
+  assert.equal(result.indexedCount, 1);
+  assert.equal(result.mappedCount, 1);
+  assert.equal(harness.addFolderCalls.length, 1);
+  assert.match(harness.addFolderCalls[0].path, /studify-download-cache\\audio$/i);
+  const playlist = harness.window.__studifyNativeLocalFiles.getPlaylistState(playlistUri);
+  assert.equal(playlist.mappedCount, 1);
+  assert.equal(playlist.tracks[0].sourceUri, trackUri);
+  assert.equal(playlist.tracks[0].localUri, localUri);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.validatedMappingCount, 1);
+  assert.equal(state.validatedMappings.length, 1);
+  assert.equal(state.validatedMappings[0].sourceUri, trackUri);
+  assert.equal(state.validatedMappings[0].normalizedPath, "c:\\workspace\\studify-download-cache\\audio\\studify-test-aaaaaaaaaaaaaaaaaaaaaa.wav");
+  assert.equal(state.validatedMappings[0].uid, "row-1");
+  assert.equal(state.validatedMappings[0].rowId, "row-1");
+  assert.equal(state.validatedMappings[0].identity, "row-1");
+  assert.equal(state.validatedMappings[0].localUri, localUri);
+  assert.equal(state.validatedMappings[0].publicPlayable, true);
+  assert.equal(state.validatedMappings[0].rawPlayable, true);
+  assert.equal(state.validatedMappings[0].playableLocalTrack, true);
+  assert.equal(state.validatedMappings[0].locallyPlayable, true);
+  assert.equal(state.validatedMappings[0].rawAddTime, 1721646000);
+});
+
+test("registers configured and schema-declared roots and maps an exact Desktop relative path", async () => {
+  const harness = createHarness({ desktopMedia: true, multiRoot: true });
+  const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const playlist = harness.window.__studifyNativeLocalFiles.getPlaylistState(playlistUri);
+
+  assert.equal(state.status, "ready");
+  assert.equal(state.folderRegistered, true);
+  assert.deepEqual(
+    Array.from(state.folderPaths, (entry) => entry.toLowerCase()),
+    ["c:\\users\\fixture\\desktop\\spotify", "c:\\workspace\\studify-download-cache\\audio"]
+  );
+  assert.equal(harness.addFolderCalls.length, 2);
+  assert.equal(playlist.tracks[0].playable, true);
+  assert.equal(playlist.tracks[0].localRoot, "C:\\Users\\Fixture\\Desktop\\Spotify");
+  assert.equal(playlist.tracks[0].relativePath, "Chopin/studify-test-AAAAAAAAAAAAAAAAAAAAAA.wav");
+  assert.equal(playlist.tracks[0].path, "c:\\users\\fixture\\desktop\\spotify\\chopin\\studify-test-aaaaaaaaaaaaaaaaaaaaaa.wav");
+  assert.equal(state.validatedMappings[0].localRoot, "C:\\Users\\Fixture\\Desktop\\Spotify");
+  assert.equal(state.validatedMappings[0].durationMs, 266200);
+  assert.equal(state.validatedMappings[0].artworkIdentity, "spotify-image:fixture");
+});
+
+test("fails closed when the public Local Files UID join is ambiguous", async () => {
+  const harness = createHarness({ duplicatePublicIdentity: true });
+  const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(state.status, "ready");
+  assert.equal(state.mappedCount, 0);
+  assert.equal(state.validatedMappingCount, 0);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getPlaylistState(playlistUri).tracks[0].playable, false);
+});
+
+test("builds the Local Files queue from downloaded schema rows in canonical order only", async () => {
+  const harness = createHarness({ includeUnavailable: true, includeSecondDownloaded: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const playlist = harness.window.__studifyNativeLocalFiles.getPlaylistState(playlistUri);
+
+  assert.deepEqual(playlist.tracks.map((track) => [track.sourceUri, track.playable]), [
+    [trackUri, true],
+    [unavailableTrackUri, false],
+    [otherTrackUri, true]
+  ]);
+  assert.deepEqual(playlist.queueItems.map((item) => item.uri), [localUri, otherLocalUri]);
+  await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
+  assert.equal(harness.playCalls.length, 1);
+  assert.deepEqual(harness.window.__studifyNativeLocalFiles.getState().queueSourceUris, [trackUri, otherTrackUri]);
+});
+
+test("rejects retired deterministic v3 fixture paths even when Spotify has indexed them", async () => {
+  const harness = createHarness({ retiredFixture: true });
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const playlist = harness.window.__studifyNativeLocalFiles.getPlaylistState(playlistUri);
+
+  assert.equal(result.status, "ready");
+  assert.equal(playlist.mappedCount, 0);
+  assert.equal(playlist.queueItems.length, 0);
+  assert.equal(playlist.tracks[0].playable, false);
+  assert.equal(playlist.tracks[0].reason, "metadata-only");
+});
+
+test("maps the native Liked Songs route through spotify:collection:tracks", async () => {
+  const harness = createHarness({ includeLikedSongs: true, collectionRoute: true, withDom: true, mode: "offline" });
+  const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const liked = harness.window.__studifyNativeLocalFiles.getPlaylistState("spotify:collection:tracks");
+  assert.equal(liked.kind, "liked-songs");
+  assert.equal(liked.mappedCount, 1);
+  assert.equal(state.currentPlaylistUri, "spotify:collection:tracks");
+  assert.equal(state.currentPlaylistKind, "liked-songs");
+  assert.equal(state.currentTrackCount, 1);
+  assert.equal(state.nativeRoutePrepared, true);
+});
+
+test("fails closed without changing the Spotify Local Files setting", async () => {
+  const harness = createHarness({ localFilesEnabled: false });
+  const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(state.status, "failed");
+  assert.equal(state.localFilesEnabled, false);
+  assert.equal(state.localFilesEnabledByStudify, false);
+  assert.equal(state.lastFailureReason, "spotify-local-files-disabled");
+  assert.deepEqual(harness.setLocalFilesEnabledCalls, []);
+});
+
+test("requires explicit public and target-build raw playability flags", async (t) => {
+  const cases = [
+    ["missing public flag", { publicPlayable: "missing" }],
+    ["false public flag", { publicPlayable: false }],
+    ["missing metadata.playable", { rawPlayable: "missing" }],
+    ["false metadata.playable", { rawPlayable: false }],
+    ["string metadata.playable", { rawPlayable: "true" }],
+    ["missing playableLocalTrack", { playableLocalTrack: "missing" }],
+    ["false playableLocalTrack", { playableLocalTrack: false }],
+    ["string playableLocalTrack", { playableLocalTrack: "true" }],
+    ["missing locallyPlayable", { locallyPlayable: "missing" }],
+    ["false locallyPlayable", { locallyPlayable: false }],
+    ["string locallyPlayable", { locallyPlayable: "true" }],
+    ["legacy root-level raw flags", { legacyRootFlags: true }]
+  ];
+  for (const [name, options] of cases) {
+    await t.test(name, async () => {
+      const harness = createHarness(options);
+      const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+      assert.equal(state.mappedCount, 0);
+      assert.equal(state.validatedMappingCount, 0);
+      assert.equal(Array.isArray(state.validatedMappings), true);
+      assert.equal(state.validatedMappings.length, 0);
+    });
+  }
+
+  await t.test("accepts the public playable alias", async () => {
+    const harness = createHarness({ publicPlayableAlias: true });
+    const state = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+    assert.equal(state.validatedMappingCount, 1);
+  });
+});
+
+test("rejects a last-moment stale raw record before submitting PlayerAPI.play", async () => {
+  const harness = createHarness();
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  harness.setRawPlayability({ locallyPlayable: false });
+  await assert.rejects(harness.window.__studifyNativeLocalFiles.play(trackUri), /downloaded-track-not-mapped/);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(harness.playCalls.length, 0);
+  assert.equal(state.playRequestCount, 0);
+  assert.equal(state.validatedMappingCount, 0);
+  assert.equal(state.mappingInvalidatedCount, 1);
+  assert.equal(state.presentationAppliedAt, 0);
+  assert.equal(state.presentationSuspended, false);
+});
+
+test("uses the exact native PlayerAPI local-files context and suppresses duplicate start aliases", async () => {
+  const harness = createHarness();
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const first = await harness.window.__studifyNativeLocalFiles.play(trackUri);
+  const duplicate = await harness.window.__studifyNativeLocalFiles.play(trackUri);
+  assert.equal(first.ok, true);
+  assert.equal(duplicate.duplicateSuppressed, true);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.playCalls[0][0].uri, "spotify:internal:local-files");
+  assert.equal(harness.playCalls[0][0].pages[0].items.length, 1);
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].name, "Fixture Track");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].title, "Fixture Track");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].artists[0].name, "Fixture Artist");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].artists[0].uri, "spotify:local:artist");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].album.name, "Fixture Album");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].album.uri, "spotify:local:album");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].durationMs, 266200);
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].imageUrl, "http://127.0.0.1:43879/media-cache/artwork/tracks/fixture.jpg");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].provider, null);
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].__studifySourceTrackUri, undefined);
+  assert.equal(harness.playCalls[0][1].featureIdentifier, "local_files");
+  assert.equal(harness.playCalls[0][2].skipTo.uri, localUri);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.playRequestCount, 1);
+  assert.equal(state.duplicateSuppressedCount, 1);
+  assert.equal(state.activeSourceTrackUri, trackUri);
+  assert.equal(state.activeLocalPath, "c:\\workspace\\studify-download-cache\\audio\\studify-test-aaaaaaaaaaaaaaaaaaaaaa.wav");
+  assert.equal(state.activeSourceTitle, "Fixture Track");
+  assert.deepEqual(Array.from(state.activeSourceArtists), ["Fixture Artist"]);
+  assert.equal(state.activeSourceAlbum, "Fixture Album");
+  assert.equal(state.activeDurationMs, 266200);
+  assert.equal(state.activeArtworkIdentity, "spotify-image:fixture");
+  assert.equal(state.activeArtworkUrl, "http://127.0.0.1:43879/media-cache/artwork/tracks/fixture.jpg");
+});
+
+test("pauses one active remote item before the single Local Files queue start", async () => {
+  const remoteUri = "spotify:track:FFFFFFFFFFFFFFFFFFFFFF";
+  const harness = createHarness({ initialPlayerUri: remoteUri, initialPlayerPlaying: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const result = await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
+  assert.equal(result.ok, true);
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.remotePreflightPauseCount, 1);
+  assert.equal(state.pauseRequestCount, 0);
+  assert.equal(state.playRequestCount, 1);
+});
+
+test("does not issue a compatibility pause when the prior remote item is already paused", async () => {
+  const harness = createHarness({ initialPlayerUri: "spotify:track:FFFFFFFFFFFFFFFFFFFFFF" });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
+  assert.equal(harness.pauseCalls.length, 0);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().remotePreflightPauseCount, 0);
+});
+
+test("skips compatibility pause when Spotify reports playing without a current item", async () => {
+  const harness = createHarness({ initialPlayerPlaying: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const result = await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
+  assert.equal(result.ok, true);
+  assert.equal(harness.pauseCalls.length, 0);
+  assert.equal(harness.playCalls.length, 1);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.playRequestCount, 1);
+  assert.equal(state.remotePreflightPauseCount, 0);
+  assert.equal(state.lastActivationFailureReason, "");
+});
+
+test("captures the strict playlist header control and toggles native pause and resume without replay", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true, includeUnavailable: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  let remoteFallthrough = 0;
+  harness.document.addEventListener("click", () => { remoteFallthrough += 1; });
+
+  const startEvent = harness.document.dispatch("click", harness.dom.headerIcon);
+  await waitForPresentation(harness, 1);
+  assert.equal(startEvent.defaultPrevented, true);
+  assert.equal(remoteFallthrough, 0);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.playCalls[0][2].skipTo.uri, localUri);
+  assert.equal(harness.dom.headerButton.getAttribute("aria-label"), "Pause Test");
+
+  harness.advance();
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 2);
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.pauseCalls[0].length, 0);
+  assert.equal(harness.dom.headerButton.getAttribute("aria-label"), "Play Test");
+
+  harness.advance();
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 3);
+  assert.equal(harness.resumeCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.resumeCalls[0].length, 0);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.activePlaylistUri, playlistUri);
+  assert.equal(state.lastActivationSurface, "playlist-header");
+  assert.equal(state.lastTransportAction, "resume");
+  assert.equal(state.routeBeforeActivation, state.routeAfterActivation);
+});
+
+test("header starts the first canonical download and a later row starts the exact second schema file", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true, includeUnavailable: true, includeSecondDownloaded: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 1);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(harness.playCalls[0][2].skipTo.uri, localUri);
+  assert.deepEqual(Array.from(harness.playCalls[0][0].pages[0].items, (item) => item.uri), [localUri, otherLocalUri]);
+
+  harness.advance();
+  harness.document.dispatch("click", harness.dom.rows[2].playButton);
+  await waitForPresentation(harness, 2);
+  assert.equal(harness.playCalls.length, 2);
+  assert.equal(harness.playCalls[1][2].skipTo.uri, otherLocalUri);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.activeSourceTrackUri, otherTrackUri);
+  assert.equal(state.activeLocalPath, "c:\\workspace\\studify-download-cache\\audio\\studify-test-dddddddddddddddddddddd.wav");
+  assert.equal(state.activeSourceTitle, "Other Fixture");
+  assert.equal(state.lastActivationSurface, "row");
+  assert.equal(state.routeBeforeActivation, state.routeAfterActivation);
+});
+
+test("playlist activation replaces another adapter-owned local context with the mounted playlist", async () => {
+  const harness = createHarness({ includeSecondPlaylist: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activatePlaylist(otherPlaylistUri);
+  assert.equal(harness.playCalls[0][2].skipTo.uri, otherLocalUri);
+  harness.advance();
+  await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
+  assert.equal(harness.playCalls.length, 2);
+  assert.equal(harness.playCalls[1][2].skipTo.uri, localUri);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().activePlaylistUri, playlistUri);
+});
+
+test("playlist header fails closed when the mounted playlist has no mapped downloads", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true, noDownloads: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  let remoteFallthrough = 0;
+  harness.document.addEventListener("click", () => { remoteFallthrough += 1; });
+  const event = harness.document.dispatch("click", harness.dom.headerButton);
+  await flush();
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(remoteFallthrough, 0);
+  assert.equal(harness.playCalls.length, 0);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().lastFailureReason, "no-downloaded-tracks");
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().playlistHeaderState, "unavailable");
+  assert.ok(harness.statusCalls.includes("No downloaded tracks available."));
+});
+
+test("does not capture unrelated primary, row-selection, menu, or bottom-player-like controls", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  let nativeEvents = 0;
+  harness.document.addEventListener("click", () => { nativeEvents += 1; });
+  const unrelated = element(harness.document, "button", {
+    "aria-label": "Play something else",
+    "data-encore-id": "buttonPrimary",
+    "data-is-icon-only": "true"
+  });
+  harness.dom.root.appendChild(unrelated);
+  const unrelatedEvent = harness.document.dispatch("click", unrelated);
+  const selectionEvent = harness.document.dispatch("click", harness.dom.rows[0].row);
+  const menuEvent = harness.document.dispatch("click", harness.dom.rows[0].moreButton);
+  assert.equal(unrelatedEvent.defaultPrevented, false);
+  assert.equal(selectionEvent.defaultPrevented, false);
+  assert.equal(menuEvent.defaultPrevented, false);
+  assert.equal(nativeEvents, 3);
+  assert.equal(harness.playCalls.length, 0);
+});
+
+test("row activation starts once, toggles pause/resume, ignores active double-click, and keeps unavailable rows inert", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true, includeUnavailable: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const firstRow = harness.dom.rows[0];
+  const unavailableRow = harness.dom.rows[1];
+
+  const startEvent = harness.document.dispatch("dblclick", firstRow.row);
+  await waitForPresentation(harness, 1);
+  assert.equal(startEvent.defaultPrevented, true);
+  assert.equal(harness.playCalls.length, 1);
+  harness.document.dispatch("dblclick", firstRow.row);
+  await flush();
+  assert.equal(harness.playCalls.length, 1);
+
+  harness.advance();
+  harness.document.dispatch("dblclick", firstRow.row);
+  await flush();
+  assert.equal(harness.pauseCalls.length, 0);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().lastTransportAction, "active-doubleclick-ignored");
+
+  harness.advance();
+  harness.document.dispatch("click", firstRow.playButton);
+  await waitForPresentation(harness, 2);
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(firstRow.playButton.getAttribute("aria-label"), "Play Fixture Track");
+
+  harness.advance();
+  harness.document.dispatch("dblclick", firstRow.row);
+  await waitForPresentation(harness, 3);
+  assert.equal(harness.resumeCalls.length, 1);
+  assert.equal(firstRow.playButton.getAttribute("aria-label"), "Pause Fixture Track");
+
+  harness.advance();
+  const unavailableEvent = harness.document.dispatch("dblclick", unavailableRow.row);
+  await flush();
+  assert.equal(unavailableEvent.defaultPrevented, true);
+  assert.equal(harness.playCalls.length, 1);
+  assert.ok(harness.statusCalls.includes("This track has not been downloaded."));
+});
+
+test("undims only mapped rows, exposes native active visuals, and restores all owned state online and on destroy", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true, includeUnavailable: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const style = harness.document.getElementById("studify-native-local-files-style");
+  assert.ok(style);
+  assert.match(style.textContent, /main-trackList-rowSectionStart>/);
+  assert.match(style.textContent, /text-bright-accent/);
+  assert.doesNotMatch(style.textContent, /playable='true'\]\s+\*\{pointer-events/);
+  assert.ok(harness.dom.rows[0].row.classNames.has("main-trackList-disabled"));
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().fullyVisiblePlayableRowCount, 1);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().unavailableRowCount, 1);
+  harness.dom.rows[0].visualNodes.forEach((node) => assert.equal(harness.window.getComputedStyle(node).opacity, "1"));
+  harness.dom.rows[1].visualNodes.forEach((node) => assert.equal(harness.window.getComputedStyle(node).opacity, "0.4"));
+
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().activeAccentRowCount, 1);
+  assert.equal(harness.window.getComputedStyle(harness.dom.rows[0].title).color, "rgb(30, 215, 96)");
+  assert.equal(harness.dom.headerButton.getAttribute("aria-label"), "Pause Test");
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", { mode: "online" });
+  assert.equal(harness.dom.rows[0].row.hasAttribute("data-studify-native-local-row"), false);
+  assert.equal(harness.dom.rows[0].playButton.getAttribute("aria-label"), "Play Fixture Track");
+  assert.equal(harness.dom.rows[0].playButton.getAttribute("title"), "Play Fixture Track");
+  assert.equal(harness.dom.headerButton.getAttribute("aria-label"), "Play Test");
+  assert.equal(harness.dom.headerButton.getAttribute("title"), "Play Test");
+  assert.equal(harness.dom.headerButton.hasAttribute("data-studify-native-local-control-state"), false);
+  assert.equal(harness.window.Spicetify.Player.isPlaying(), true);
+
+  harness.window.__studifyNativeLocalFiles.destroy();
+  harness.window.__studifyNativeLocalFiles.destroy();
+  assert.equal(harness.document.getElementById("studify-native-local-files-style"), null);
+  harness.setMode("offline");
+  const afterDestroy = harness.document.dispatch("click", harness.dom.headerButton);
+  assert.equal(afterDestroy.defaultPrevented, false);
+});
+
+test("applies offline row presentation without waiting for throttled background render frames", async () => {
+  const harness = createHarness({ withDom: true, includeUnavailable: true, throttleRenderFrames: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().enhancedRowCount, 0);
+
+  harness.setMode("offline");
+  harness.dispatchGlobal("studify:modechange", { mode: "offline" });
+  harness.dispatchGlobal("studify:offlinechange", { offline: true });
+  await waitForPresentation(harness, 1, 200);
+
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.currentPlaylistUri, playlistUri);
+  assert.equal(state.fullyVisiblePlayableRowCount, 1);
+  assert.equal(state.unavailableRowCount, 1);
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(state.transportTransition, "");
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("applies confirmed playback presentation once and ignores duplicate player-event writes", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const before = harness.presentationWriteCount();
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  const afterPlayback = harness.presentationWriteCount();
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.presentationApplyCount, 1);
+  assert.equal(state.presentationAppliedAt, 1000);
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(state.transportTransition, "");
+  assert.ok(afterPlayback > before);
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-playing"), "true");
+  assert.equal(harness.dom.rows[0].playButton.getAttribute("aria-label"), "Pause Fixture Track");
+
+  harness.emitPlayer("onprogress");
+  assert.equal(harness.presentationWriteCount(), afterPlayback);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().presentationApplyCount, 1);
+});
+
+test("fails closed when Spotify indexes a local item but reports that its file cannot be opened", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true });
+  harness.window.Spicetify.Platform.PlayerAPI.play = async (...args) => {
+    harness.playCalls.push(args);
+    harness.window.Spicetify.Player.data.item = Object.assign({}, args[0].pages[0].items[0], {
+      metadata: { availability_restrictions: "local_file_not_found" }
+    });
+    harness.window.Spicetify.Player.data.isPaused = true;
+  };
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const presentationWrites = harness.presentationWriteCount();
+  await assert.rejects(harness.window.__studifyNativeLocalFiles.play(trackUri), /spotify-local-file-not-found/);
+  const failedState = harness.window.__studifyNativeLocalFiles.getState();
+  assert.ok(harness.presentationWriteCount() > presentationWrites);
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-playing"), "false");
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-paused"), "false");
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-playable"), "false");
+  assert.equal(harness.dom.headerButton.getAttribute("data-studify-native-local-control-state"), "unavailable");
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 0 });
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.lastFailureReason, "spotify-local-file-not-found");
+  assert.equal(state.lastActivationFailureReason, "spotify-local-file-not-found");
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(failedState.restrictionObservedAt, 1000);
+  assert.equal(failedState.mappingInvalidatedCount, 1);
+  assert.equal(failedState.validatedMappingCount, 0);
+  assert.equal(failedState.activeAccentRowCount, 0);
+  assert.equal(failedState.presentationAppliedAt, 0);
+  assert.equal(failedState.presentationApplyCount, 0);
+  assert.equal(failedState.presentationSuspended, false);
+  assert.equal(failedState.transportTransition, "");
+});
+
+test("reconciles a delayed native local-file restriction after playback initially starts", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  assert.equal(harness.window.__studifyNativeLocalFiles.getState().activeSourceTrackUri, trackUri);
+
+  harness.window.Spicetify.Player.data.item = Object.assign({}, harness.window.Spicetify.Player.data.item, {
+    metadata: { availability_restrictions: "local_file_not_found" }
+  });
+  harness.window.Spicetify.Player.data.isPaused = true;
+  harness.emitPlayer("songchange");
+
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.lastFailureReason, "spotify-local-file-not-found");
+  assert.equal(state.lastActivationFailureReason, "spotify-local-file-not-found");
+  assert.equal(state.lastTransportAction, "failed");
+  assert.equal(state.activePlaylistUri, "");
+  assert.equal(state.activeSourceTrackUri, "");
+  assert.equal(state.activeLocalUri, "");
+  assert.equal(state.lastContextUri, "");
+  assert.equal(state.mappingInvalidatedCount, 1);
+  assert.equal(state.validatedMappingCount, 0);
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-playing"), "false");
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-paused"), "false");
+  assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-playable"), "false");
+});
+
+test("fails closed when Spotify private Local Files path metadata is unavailable", async () => {
+  const harness = createHarness({ withoutPrivateClient: true });
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(result.status, "failed");
+  assert.equal(result.mappedCount, 0);
+  assert.equal(result.lastFailureReason, "spotify-local-files-api-unavailable");
+});
+
+test("keeps an already registered owned folder idempotent", async () => {
+  const harness = createHarness({ initialFolderRegistered: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(harness.addFolderCalls.length, 0);
+  assert.equal(harness.removeFolderCalls.length, 0);
+});
+
+test("polls for expected cache tracks without recycling Spotify folder identities", async () => {
+  const harness = createHarness({ initialFolderRegistered: true, requireRecycleForTracks: true });
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 0,
+    waitForSourceUris: [trackUri]
+  });
+  assert.equal(result.mappedCount, 0);
+  assert.equal(result.folderRescanCount, 0);
+  assert.equal(harness.removeFolderCalls.length, 0);
+  assert.equal(harness.addFolderCalls.length, 0);
+});
+
+test("requests native indexing explicitly without recycling folder identities", async () => {
+  const harness = createHarness({ initialFolderRegistered: true, requireIndexRequestForTracks: true });
+  const passive = await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 0, waitForSourceUris: [trackUri] });
+  assert.equal(passive.mappedCount, 0);
+  assert.equal(harness.indexRequestCalls.length, 0);
+
+  const indexed = await harness.window.__studifyNativeLocalFiles.refresh({ requestIndex: true, timeoutMs: 20, waitForSourceUris: [trackUri] });
+  assert.equal(indexed.mappedCount, 1);
+  assert.equal(indexed.indexRequestCount, 1);
+  assert.equal(harness.indexRequestCalls.length, 1);
+  assert.equal(harness.removeFolderCalls.length, 0);
+  assert.equal(harness.addFolderCalls.length, 0);
+  assert.equal(indexed.validatedMappings[0].uid, "row-1");
+  assert.equal(indexed.validatedMappings[0].localUri, localUri);
+});
+
+test("coalesces a cache-update index request with an exact mapping wait", async () => {
+  const harness = createHarness({ initialFolderRegistered: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 0 });
+  harness.dispatchGlobal("studify:download-cache-updated", {});
+  const indexed = await harness.window.__studifyNativeLocalFiles.refresh({
+    requestIndex: true,
+    waitForSourceUris: [trackUri],
+    timeoutMs: 20
+  });
+  assert.equal(indexed.mappedCount, 1);
+  assert.equal(indexed.indexRequestCount, 1);
+  assert.equal(harness.indexRequestCalls.length, 1);
+  assert.equal(harness.removeFolderCalls.length, 0);
+  assert.equal(harness.addFolderCalls.length, 0);
+});
+
+test("fails closed when an explicit native index request is unavailable", async () => {
+  const harness = createHarness({ initialFolderRegistered: true, withoutIndexTrigger: true });
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({ requestIndex: true, timeoutMs: 0 });
+  assert.equal(result.status, "failed");
+  assert.equal(result.lastFailureReason, "spotify-local-files-index-trigger-unavailable");
+  assert.equal(harness.removeFolderCalls.length, 0);
+  assert.equal(harness.addFolderCalls.length, 0);
+});
+
+test("fails closed for unplayable records instead of recycling their Spotify identities", async () => {
+  const harness = createHarness({ initialFolderRegistered: true, unplayableUntilRecycle: true });
+  const result = await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 0,
+    waitForSourceUris: [trackUri]
+  });
+  assert.equal(result.folderRescanCount, 0);
+  assert.equal(result.validatedMappingCount, 0);
+  assert.equal(harness.removeFolderCalls.length, 0);
+  assert.equal(harness.addFolderCalls.length, 0);
+});
+
+test("adapter source excludes prohibited playback and replacement-surface APIs", () => {
+  assert.doesNotMatch(source, /\bplayUri\s*\(/);
+  assert.doesNotMatch(source, /new\s+Audio\s*\(/);
+  assert.doesNotMatch(source, /AudioContext/);
+  assert.doesNotMatch(source, /\.setIsEnabled\s*\(/, "adapter must not modify Spotify's Local Files preference");
+  assert.doesNotMatch(source, /\.removeFolder\s*\(/);
+  assert.doesNotMatch(source, /__studifyPlaybackCoordinator/);
+  assert.doesNotMatch(source, /data-studify-test-seeded-fallback/);
+  assert.doesNotMatch(source, /\/cache\/reconcile|ffprobe|prepareLocalFilesFixture|syncOfflineCatalog/);
+  assert.doesNotMatch(source, /\bfetch\s*\(/, "offline playback must not scan or call services at activation time");
+});

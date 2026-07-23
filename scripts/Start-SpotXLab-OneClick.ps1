@@ -71,7 +71,18 @@ if ($needRecreate) {
     if (-not (Test-Path -LiteralPath $workspaceSpotify -PathType Container)) {
         throw "Patched Spotify workspace not found after patch run: $workspaceSpotify"
     }
-    Get-Date -Format o | Set-Content -LiteralPath $readyFlag
+    $preparedSpotifyExe = Get-ChildItem -Path $workspaceSpotify -Filter 'Spotify.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    $sourceSpotifyExe = Get-ChildItem -Path $SpotifySourcePath -Filter 'Spotify.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    $readyData = [ordered]@{
+        schemaVersion = 2
+        preparedAt = (Get-Date).ToUniversalTime().ToString('o')
+        profile = $Profile
+        sourceSpotifyPath = if ($sourceSpotifyExe) { $sourceSpotifyExe.FullName } else { '' }
+        sourceVersion = if ($sourceSpotifyExe) { [string]$sourceSpotifyExe.VersionInfo.FileVersion } else { '' }
+        workspaceSpotifyPath = if ($preparedSpotifyExe) { $preparedSpotifyExe.FullName } else { '' }
+        workspaceVersion = if ($preparedSpotifyExe) { [string]$preparedSpotifyExe.VersionInfo.FileVersion } else { '' }
+    }
+    [System.IO.File]::WriteAllText($readyFlag, (([pscustomobject]$readyData | ConvertTo-Json -Depth 5) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
     Write-Host "Workspace prepared: $workspaceProfile"
 }
 else {
@@ -129,18 +140,19 @@ else {
     'offline'
 }
 $probeEnabled = [bool]$Probe -and ($studifyRuntimeMode -eq 'offline')
-Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode $studifyRuntimeMode -ScriptsRoot $PSScriptRoot -ProbeEnabled:$probeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetStudifyDownloadCache
+Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode $studifyRuntimeMode -ScriptsRoot $PSScriptRoot -ProbeEnabled:$probeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetStudifyDownloadCache -DownloadCacheRoot $studifyDownloadCacheRoot -LocalMediaRoot $studifyLocalDownloadsPath
 
 if ($StudifyHelper) {
     Start-StudifyHelperServices
 }
 $disableStudifyHelper = $Online -and -not $StudifyHelper
-Update-SpotXLabOfflineHelper -SpotifyPath $spotifyExe.DirectoryName -FixturePath $offlineFixturePath -LabRoot $labRoot -WorkspaceProfilePath $workspaceProfile -SkipIfUnchanged:$FastStartup -DisableOfflineHelper:$disableStudifyHelper
+$helperUpdate = Update-SpotXLabOfflineHelper -SpotifyPath $spotifyExe.DirectoryName -FixturePath $offlineFixturePath -LabRoot $labRoot -WorkspaceProfilePath $workspaceProfile -SkipIfUnchanged:$FastStartup -DisableOfflineHelper:$disableStudifyHelper
 if ($disableStudifyHelper) {
     Write-Host "Studify offline helper removed from patched Spotify archive for online mode."
 }
 else {
-    Write-Host "Studify offline helper refreshed in patched Spotify archive."
+    $helperAction = if ($helperUpdate -and $helperUpdate.Changed) { 'refreshed' } else { 'unchanged' }
+    Write-Host "Studify connectivity helper $helperAction in patched Spotify archive."
 }
 Repair-SpotXLabArchivePathSeparators -SpotifyPath $spotifyExe.DirectoryName
 Assert-SpotXLabArchiveIntegrity -SpotifyPath $spotifyExe.DirectoryName -RequireStudifyHelper:(-not $disableStudifyHelper)

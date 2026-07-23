@@ -8,8 +8,8 @@
   const assertions = {
     homeLoaded(payload, state) {
       const online = modules.onlineReadiness && modules.onlineReadiness.probe();
-      const offlineReady = state.studifyMode === "offline" && state.studifyAdapterReady;
-      return result(offlineReady || online && online.ready, "Spotify is mounted online or the native offline adapters are ready");
+      const offlineReady = state.studifyMode === "offline" && state.navigatorOnline === false && state.studifyOwnedOfflineSurfaceCount === 0;
+      return result(offlineReady || online && online.ready, "Spotify is mounted online or owns the renderer-native offline state");
     },
     spotifyOnlineReady(payload, state) {
       const online = modules.onlineReadiness && modules.onlineReadiness.probe();
@@ -52,10 +52,10 @@
     },
     studifyNativeOfflineSurfacesReady(payload, state) {
       return result(
-        state.studifyMode === "offline" && state.studifyAdapterReady === true &&
-          Array.isArray(state.studifyAdapterFailures) && state.studifyAdapterFailures.length === 0 &&
-          state.studifyNativePlaylistRowsSubjugated === true && state.studifyNativeBottomPlayerSubjugatedCount > 0,
-        "every required native Spotify offline surface adapter is ready"
+        state.studifyMode === "offline" && state.navigatorOnline === false &&
+          state.studifyOfflineSignalActive === true && state.studifyOwnedOfflineSurfaceCount === 0 &&
+          state.studifyOfflineShellInstalled === false,
+        "Spotify owns offline rendering and no Studify offline adapter is installed"
       );
     },
     studifyToggleGreenOnline(payload, state) {

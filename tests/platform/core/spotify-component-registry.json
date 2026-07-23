@@ -1,10 +1,22 @@
 {
-  "version": "2.0.0",
-  "principle": "Production tests require native Spotify surfaces. Studify selectors are behavior attributes applied to those native nodes; no fallback renderer is accepted.",
+  "version": "3.0.0",
+  "principle": "Production connectivity tests observe Spotify-owned surfaces. Studify selectors are limited to the visible toggle and online download markers; no offline renderer or player adapter is accepted.",
   "components": {
     "Home": {
       "root": {
         "spotify": ["[data-testid='main-view-container']", "[data-testid='main']", "[role='main']", "main"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
+      },
+      "offlineHeading": {
+        "spotify": ["[data-testid='main-view-container'] h1", "[role='main'] h1", "main h1"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
+      },
+      "offlineSupportingMessage": {
+        "spotify": ["[data-testid='main-view-container'] p", "[role='main'] p", "main p"],
         "studify": [],
         "spotx": [],
         "fallback": []
@@ -13,7 +25,7 @@
     "Library": {
       "root": {
         "spotify": ["[data-testid='Root__nav-bar']", "[data-testid='left-sidebar']", "#Desktop_LeftSidebar_Id"],
-        "studify": ["[data-studify-native-sidebar='true']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
@@ -31,7 +43,7 @@
       },
       "playlistItemDownloadState": {
         "spotify": ["[data-testid='downloaded-indicator']", "[aria-label*='Downloaded']"],
-        "studify": ["[data-studify-playlist-key][data-studify-track-playable]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
@@ -45,7 +57,7 @@
     "Playlist": {
       "root": {
         "spotify": ["[data-testid='playlist-page']", "[data-testid='main-view-container']", "[role='main']"],
-        "studify": ["[data-studify-native-playlist='true']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
@@ -89,43 +101,43 @@
     "TrackRow": {
       "root": {
         "spotify": ["[data-testid='tracklist-row']", "[role='row'][data-testid='tracklist-row']", "[data-encore-id='listRow']"],
-        "studify": ["[data-studify-track-row]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "index": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='track-number']", "[data-testid='tracklist-row'] [role='gridcell']:nth-child(1)", "[role='row'] [role='gridcell']:first-child"],
-        "studify": ["[data-studify-track-row] [data-testid='track-number']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "title": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='track-title']", "[role='row'][data-testid='tracklist-row'] a", "[role='row'] [role='link']"],
-        "studify": ["[data-studify-track-row][data-studify-track-title]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "artists": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='track-artist']", "[role='row'][data-testid='tracklist-row'] [role='link']", "[role='row'] [dir='auto'] a"],
-        "studify": ["[data-studify-track-row]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "album": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='track-album']", "[role='row'][data-testid='tracklist-row'] [data-testid='album-name']", "[role='row'] [title]"],
-        "studify": ["[data-studify-track-row]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "dateAdded": {
         "spotify": ["[data-testid='tracklist-row'] [role='gridcell']:nth-child(4)", "[role='row'][data-testid='tracklist-row'] time"],
-        "studify": ["[data-studify-track-row]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "duration": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='track-duration']", "[role='row'][data-testid='tracklist-row'] [role='gridcell']:last-child"],
-        "studify": ["[data-studify-track-row]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
@@ -137,7 +149,7 @@
       },
       "playButton": {
         "spotify": ["[data-testid='tracklist-row'] [data-testid='play-button']", "[role='row'] [role='button'][aria-label*='Play']", "[role='row'] button[aria-label*='Play']"],
-        "studify": ["[data-studify-track-row][data-studify-track-playable='true']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       }
@@ -145,43 +157,49 @@
     "PlayerControls": {
       "root": {
         "spotify": ["[data-testid='player-controls']", "[data-testid='now-playing-bar']"],
-        "studify": ["[data-studify-native-bottom-player='true']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "playPause": {
         "spotify": ["[data-testid='control-button-playpause']", "[data-testid='play-pause-button']"],
-        "studify": ["[data-studify-bottom-control='playPause']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "next": {
         "spotify": ["[data-testid='control-button-skip-forward']", "[aria-label='Next']"],
-        "studify": ["[data-studify-bottom-control='next']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "previous": {
         "spotify": ["[data-testid='control-button-skip-back']", "[aria-label='Previous']"],
-        "studify": ["[data-studify-bottom-control='previous']"],
+        "studify": [],
+        "spotx": [],
+        "fallback": []
+      },
+      "shuffle": {
+        "spotify": ["[data-testid='control-button-shuffle']", "[aria-label*='shuffle' i]"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "repeat": {
         "spotify": ["[data-testid='control-button-repeat']", "[aria-label*='repeat' i]"],
-        "studify": ["[data-studify-bottom-control='repeat']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "progress": {
         "spotify": ["[data-testid='playback-progressbar']", "[data-testid='progress-bar']", "[role='slider'][aria-label*='seek' i]"],
-        "studify": ["[data-studify-bottom-control='progress']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       },
       "volume": {
         "spotify": ["[data-testid='volume-bar']", "[role='slider'][aria-label*='volume' i]"],
-        "studify": ["[data-studify-bottom-control='volume']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       }
@@ -189,7 +207,7 @@
     "NowPlaying": {
       "root": {
         "spotify": ["[data-testid='now-playing-widget']", "[data-testid='now-playing-bar']", "[data-testid='context-item-info-title']"],
-        "studify": ["[data-studify-native-now-playing='true']"],
+        "studify": [],
         "spotx": [],
         "fallback": []
       }

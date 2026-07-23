@@ -1,0 +1,39 @@
+{
+  "id": "studify-native-local-files-offline-row",
+  "description": "Start one exact persisted Desktop song through a native Spotify playlist row while offline.",
+  "metadata": {
+    "component": "StudifyNativeLocalFiles",
+    "runtimeMode": "online",
+    "testType": "native-local-files-offline-row"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "Spotify indexes at least one persisted Local Files mapping", "assert": "studifyNativeLocalFilesReady", "minPlayableRows": 1, "minValidatedMappings": 1, "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "select one persisted real Desktop mapping", "action": "selectPreparedNativeLocalFilesTracks", "minimumDownloads": 1 },
+    { "name": "capture expected row title", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].title)()" },
+    { "name": "capture expected row artist", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].artists.join(', '))()" },
+    { "name": "mark native Local Files transport baseline", "action": "markNativeLocalFilesPlaybackBaseline", "label": "before-row-offline-playback" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer enters native offline connectivity with playlist retained", "assert": "studifyNativeLocalConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "persisted downloaded rows are native and visible", "assert": "studifyNativeOfflineDownloadedRowsVisible", "minRows": 1, "minPlayableRows": 1, "minUnavailableRows": 0, "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "capture enhanced rows before row activation", "type": "screenshot" },
+    { "name": "hover deterministic downloaded native row", "type": "realHover", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']", "index": 0, "strictTarget": true },
+    { "name": "real-click deterministic downloaded row Play", "type": "realClick", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] button[aria-label*='play' i]", "index": 0, "strictTarget": true },
+    { "name": "exact Desktop row song starts once with native metadata artwork and duration", "assert": "studifyNativeLocalExactPlayback", "trackIndex": 0, "expectedSurface": "row", "expectedPlayDelta": 1, "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "playlist route remains stable after row Play", "assert": "studifyNativeLocalRouteStable", "timeoutMs": 2000, "intervalMs": 100 },
+    { "name": "mark exact row progress baseline", "action": "markNativeLocalProgressBaseline", "label": "row-playing" },
+    { "name": "native local playback progress advances", "assert": "studifyNativeLocalProgressAdvanced", "minimumAdvanceMs": 250, "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "Windows exposes the exact playing Spotify song", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected row title}}", "expectedArtist": "{{capture expected row artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "capture exact row and Spotify bottom player", "type": "screenshot" },
+    { "name": "Studify owns no replacement playlist player or audio element", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture row playback connectivity report", "action": "captureConnectivityReport", "label": "native-local-files-row-playing" },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "One real native row click plays the exact schema-v3 Desktop file through Spotify Local Files with matching native row, bottom player, artwork, duration, progress, and Windows metadata."
+  }
+}

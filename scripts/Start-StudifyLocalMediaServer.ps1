@@ -239,7 +239,7 @@ if (-not $RepoRootPath) {
     $RepoRootPath = Split-Path -Parent $PSScriptRoot
 }
 if (-not $CacheRootPath) {
-    $CacheRootPath = Join-Path $RepoRootPath 'labs\spotx-lab\workspace\default\studify-download-cache'
+    $CacheRootPath = Join-Path $RepoRootPath 'labs\spotx-lab\state\default\studify-download-cache'
 }
 if (-not (Test-Path -LiteralPath $CacheRootPath -PathType Container)) {
     New-Item -ItemType Directory -Path $CacheRootPath -Force | Out-Null

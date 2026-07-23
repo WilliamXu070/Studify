@@ -31,6 +31,20 @@ $stepResult = [ordered]@{
 }
 
 switch ($stepType) {
+    'hostAction' {
+        $actionName = if ($step.PSObject.Properties.Name -contains 'action') { [string]$step.action } else { '' }
+        switch ($actionName) {
+            'syncOfflineCatalog' {
+                $stepResult.result = Invoke-SyncOfflineCatalog -Session $session -Step $step -ArtifactsDir $ArtifactsDir
+            }
+            'reconcileOfflineCatalogMedia' {
+                $stepResult.result = Invoke-ReconcileOfflineCatalogMedia -Session $session -ArtifactsDir $ArtifactsDir
+            }
+            default {
+                throw "Unknown host action: $actionName"
+            }
+        }
+    }
     'semanticAction' {
         Install-SemanticRuntime -Session $session -PlatformRoot $PlatformRoot | Out-Null
         $actionName = [string]$step.action
@@ -63,6 +77,29 @@ switch ($stepType) {
                 [string]$result
             }
             throw "Semantic assert failed: $assertName. $details"
+        }
+    }
+    'networkEmulation' {
+        $offline = if ($step.PSObject.Properties.Name -contains 'offline') { [bool]$step.offline } else { $true }
+        $networkStateParams = [ordered]@{
+            offline = $offline
+            latency = 0
+            downloadThroughput = if ($offline) { 0 } else { -1 }
+            uploadThroughput = if ($offline) { 0 } else { -1 }
+            connectionType = if ($offline) { 'none' } else { 'wifi' }
+        } | ConvertTo-Json -Depth 10 -Compress
+        Invoke-Cdp -Session $session -Method 'Network.overrideNetworkState' -ParamsJson $networkStateParams -TimeoutMs 5000 | Out-Null
+        Start-Sleep -Milliseconds 250
+        $nativeEventExpression = if ($offline) {
+            'window.dispatchEvent(new Event("offline")); true'
+        } else {
+            'window.dispatchEvent(new Event("online")); true'
+        }
+        Invoke-CdpEvaluate -Session $session -Expression $nativeEventExpression -TimeoutMs 5000 | Out-Null
+        $stepResult.result = [ordered]@{
+            success = $true
+            offline = $offline
+            control = 'cdp-renderer-navigator-override-with-native-event'
         }
     }
     'playwrightAction' {
@@ -239,7 +276,8 @@ switch ($stepType) {
         $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
         $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
         $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
-        $result = Invoke-RealElementClick -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index
+        $strictTarget = if ($step.PSObject.Properties.Name -contains 'strictTarget') { [bool]$step.strictTarget } else { $false }
+        $result = Invoke-RealElementClick -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -StrictTarget:$strictTarget
         if (-not $result -or $result.success -ne $true) {
             $stepResult.status = 'fail'
             $stepResult.result = $result
@@ -249,6 +287,28 @@ switch ($stepType) {
                 [string]$result
             }
             throw "Real click action failed: $details"
+        }
+        $stepResult.result = $result
+    }
+    'realHover' {
+        $selectors = Get-SelectorCandidates -Step $step -SelectorMap $selectorMap
+        if (-not $selectors -or -not $selectors.Count) {
+            throw "Real hover step requires selector list selector/selectorKey in spotify-selectors.json."
+        }
+        $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+        $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
+        $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
+        $strictTarget = if ($step.PSObject.Properties.Name -contains 'strictTarget') { [bool]$step.strictTarget } else { $true }
+        $result = Invoke-RealElementHover -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -StrictTarget:$strictTarget
+        if (-not $result -or $result.success -ne $true) {
+            $stepResult.status = 'fail'
+            $stepResult.result = $result
+            $details = try {
+                $result | ConvertTo-Json -Depth 20 -Compress
+            } catch {
+                [string]$result
+            }
+            throw "Real hover action failed: $details"
         }
         $stepResult.result = $result
     }

@@ -92,8 +92,10 @@
       return {
         key: String(playlist.uri || key),
         name: String(playlist.name || playlist.title || key),
+        kind: String(playlist.kind || (String(playlist.uri || key) === "spotify:collection:tracks" ? "liked-songs" : "playlist")),
         trackCount: refs.length,
-        audioTrackCount: songs.filter((song) => Boolean(song.music && (song.music.local || song.music.localMediaUrl))).length
+        audioTrackCount: songs.filter((song) => Boolean(song.music && song.music.status === "audio" && (song.music.local || song.music.localMediaUrl))).length,
+        unavailableTrackCount: Math.max(0, refs.length - songs.filter((song) => Boolean(song.music && song.music.status === "audio" && (song.music.local || song.music.localMediaUrl))).length)
       };
     });
   };

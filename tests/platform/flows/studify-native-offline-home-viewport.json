@@ -1,0 +1,26 @@
+{
+  "id": "studify-native-offline-home-viewport",
+  "description": "Fast visual canary proving the visible toggle seeds Spotify's default centered Offline Home viewport.",
+  "metadata": {
+    "component": "NativeSpotifyConnectivity",
+    "runtimeMode": "online",
+    "testType": "native-offline-home-viewport-canary"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open Spotify Home", "action": "openHome" },
+    { "name": "normal online Home center is mounted", "assert": "spotifyHomeCenterMounted", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "record online center text bounds events and playback", "action": "captureSpotifyHomeViewport", "label": "viewport-canary-online" },
+    { "name": "capture online center viewport", "type": "visualIcon", "mode": "capture", "selectorKey": "home_root", "reference": "viewport-canary-online-center", "padding": 0, "scale": 1 },
+    { "name": "capture online full Spotify window", "type": "screenshot" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "wait only for Spotify native center viewport transition", "assert": "spotifyNativeOfflineHomeViewport", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "capture centered native Offline viewport", "type": "visualIcon", "mode": "capture", "selectorKey": "home_root", "reference": "viewport-canary-offline-center", "padding": 0, "scale": 1 },
+    { "name": "capture offline full Spotify window", "type": "screenshot" },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "native Offline viewport disappears", "assert": "spotifyNativeOfflineHomeCleared", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "The main Spotify viewport, excluding the sidebar, top navigation, toggle, toast, and bottom player, visibly transitions to and from Spotify's native Offline screen."
+  }
+}

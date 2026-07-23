@@ -191,8 +191,8 @@ function Export-StudifyDownloadCache {
     }
 
     $cache = $result.cache
-    if (-not $cache -or $cache.schemaVersion -ne 2) {
-        throw "Studify download cache export requires schemaVersion 2."
+    if (-not $cache -or $cache.schemaVersion -ne 3) {
+        throw "Studify download cache export requires schemaVersion 3."
     }
 
     $names = @($result.playlistNames | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() })

@@ -31,14 +31,39 @@ if (-not $SkipPrereqSmoke) {
 if (Get-Command node -ErrorAction SilentlyContinue) {
   Write-Host "Running JS tests..." -ForegroundColor Yellow
   node --test tests/unit/js/*.test.js
+  $nodeExit = $LASTEXITCODE
+  if ($nodeExit -ne 0) {
+    Write-Error "JavaScript tests FAILED (exit $nodeExit)."
+    exit $nodeExit
+  }
 } else {
   Write-Warning "Node.js not found. Skipping JS tests."
 }
 
 # Run PowerShell tests if Pester is installed
-if (Get-Command Invoke-Pester -ErrorAction SilentlyContinue) {
+if ($pesterCommand = Get-Command Invoke-Pester -ErrorAction SilentlyContinue) {
   Write-Host "Running PowerShell tests..." -ForegroundColor Yellow
-  Invoke-Pester -Output Detailed tests/unit/powershell -EnableExit
+  $pesterArguments = @{ PassThru = $true }
+  if ($pesterCommand.Parameters.ContainsKey('Path')) {
+    $pesterArguments.Path = 'tests/unit/powershell'
+  } else {
+    $pesterArguments.Script = 'tests/unit/powershell'
+  }
+  if ($pesterCommand.Parameters.ContainsKey('Output')) {
+    $pesterArguments.Output = 'Detailed'
+  }
+
+  try {
+    $pesterResult = Invoke-Pester @pesterArguments
+  } catch {
+    Write-Error "PowerShell tests FAILED to run: $($_.Exception.Message)"
+    exit 1
+  }
+  if (-not $pesterResult -or [int]$pesterResult.FailedCount -gt 0) {
+    $failedCount = if ($pesterResult) { [int]$pesterResult.FailedCount } else { -1 }
+    Write-Error "PowerShell tests FAILED (failed count $failedCount)."
+    exit 1
+  }
 } else {
   if ($Force) {
     Write-Warning "Pester module not found. Install-Module Pester -Force to run PowerShell tests."
@@ -47,3 +72,4 @@ if (Get-Command Invoke-Pester -ErrorAction SilentlyContinue) {
   }
 }
 
+exit 0

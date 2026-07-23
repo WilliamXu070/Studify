@@ -9,7 +9,9 @@ param(
     [bool]$ProbeEnabled = $false,
     [bool]$DisableOfflineHome = $false,
     [bool]$DisableOfflinePlaylists = $false,
-    [bool]$ResetPlaylistCaptureCache = $false
+    [bool]$ResetPlaylistCaptureCache = $false,
+    [string]$DownloadCacheRoot = '',
+    [string]$LocalMediaRoot = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,7 +96,14 @@ if ($null -ne $fixture) {
 }
 
 $parent = Split-Path -Parent $FixturePath
-$downloadCacheRoot = if ($parent) { Join-Path $parent 'studify-download-cache' } else { '' }
+$downloadCacheRoot = if ($DownloadCacheRoot) { [System.IO.Path]::GetFullPath($DownloadCacheRoot) } elseif ($parent) { Join-Path $parent 'studify-download-cache' } else { '' }
+$downloadAudioRoot = if ($downloadCacheRoot) { Join-Path $downloadCacheRoot 'audio' } else { '' }
+$localMediaRoot = if ($LocalMediaRoot) {
+    [System.IO.Path]::GetFullPath($LocalMediaRoot)
+}
+else {
+    Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
+}
 $canonicalCachePath = if ($downloadCacheRoot) { Join-Path $downloadCacheRoot 'studify-cache.json' } else { $null }
 $librarySidecarPath = if ($parent) { Join-Path $parent 'studify-library.json' } else { $null }
 
@@ -118,26 +127,42 @@ else {
 
 $isOffline = $Mode -eq 'offline'
 $enableProbe = [bool]$ProbeEnabled -and $isOffline
+$runtimeGeneratedAt = if ($fixture -and $fixture.studifyRuntimeConfig -and $fixture.studifyRuntimeConfig.generatedAt) {
+    [string]$fixture.studifyRuntimeConfig.generatedAt
+}
+else {
+    (Get-Date).ToUniversalTime().ToString('o')
+}
 
 $properties['enabled'] = $false
 $properties['runtimeMode'] = $Mode
 $properties['forceOffline'] = $false
 $properties['probe'] = $enableProbe
 $properties['studifyRuntimeConfig'] = [ordered]@{
-    schemaVersion = 2
+    schemaVersion = 3
     mode = $Mode
-    generatedAt = (Get-Date).ToUniversalTime().ToString('o')
+    generatedAt = $runtimeGeneratedAt
     backendBaseUrl = 'http://127.0.0.1:43879/studify'
     localMediaBaseUrl = 'http://127.0.0.1:43879/media'
     downloadCacheBaseUrl = 'http://127.0.0.1:43879/media-cache'
     windowsMediaBridgeBaseUrl = 'http://127.0.0.1:43880'
     downloadHandleBaseUrl = 'http://[::1]:8000'
     downloadCacheRoot = $downloadCacheRoot
+    downloadAudioRoot = $downloadAudioRoot
+    localMediaRoot = $localMediaRoot
+    localFilesRoots = @($localMediaRoot, $downloadAudioRoot) | Where-Object { $_ } | Select-Object -Unique
+    offlineCatalogSync = $false
+    offlineCatalogIncludeLikedSongs = $true
+    offlineCatalogSyncIntervalMs = 900000
     capabilities = [ordered]@{
         nativeSpotifySurfaces = $true
         offlineSignal = $true
-        offlineShell = $isOffline
-        playbackCoordinator = $true
+        nativeConnectivitySimulation = $true
+        nativeLocalFilesPlayback = $true
+        nativePlaylistRowEnhancement = $true
+        studifyOfflineSurfaces = $false
+        offlineShell = $false
+        playbackCoordinator = $false
         downloadHandle = $true
         probe = $enableProbe
         disableOfflineHome = [bool]$DisableOfflineHome

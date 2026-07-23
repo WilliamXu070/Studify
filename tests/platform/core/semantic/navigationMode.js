@@ -8,15 +8,6 @@
     const shared = context.shared;
     const name = String(payload.playlist || payload.playlistName || "").trim();
     const id = shared.playlistId(payload.playlistId || payload.playlistUri || payload.uri || payload.href);
-    const modeStore = global.__studifyModeStore;
-    const offline = modeStore && typeof modeStore.get === "function" && modeStore.get() === "offline";
-    const shell = global.__studifyOfflineShell;
-    if (offline && shell && typeof shell.openCachedPlaylistByName === "function") {
-      const opened = shell.openCachedPlaylistByName(name);
-      global.__studifyLastOpenedPlaylist = { name, href: id ? `/playlist/${id}` : "", source: "offline-routing", capturedAt: Date.now() };
-      return { success: opened === true, action: "openPlaylist", target: name, probe: context.probe() };
-    }
-
     const startedAt = Date.now();
     return new Promise((resolve) => {
       let target = null;
@@ -108,6 +99,31 @@
 
   const actions = {
     openPlaylist,
+    openHome(payload, context) {
+      const shared = context.shared;
+      const home = shared.queryVisible(["a[href='/']", "a[href='/home']", "[data-testid='home-tab']", "[aria-label='Home']"])[0] || null;
+      let source = "";
+      if (home && shared.interact(home, "click")) {
+        source = "native-home-link";
+      }
+      else {
+        try {
+          const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
+          if (history && typeof history.push === "function") {
+            history.push("/");
+            source = "spicetify-history";
+          }
+        }
+        catch (_) {}
+      }
+      return {
+        success: Boolean(source),
+        action: "openHome",
+        source,
+        route: String(global.location && global.location.href || ""),
+        probe: context.probe()
+      };
+    },
     toggleStudifyMode(payload, context) {
       const node = context.shared.choose(context.shared.selectors.modeToggle);
       return {

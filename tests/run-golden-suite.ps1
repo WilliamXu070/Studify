@@ -4,6 +4,7 @@
     [int]$RemoteDebugPort = 9223,
     [string]$SpotifySourcePath = (Join-Path $env:APPDATA 'Spotify'),
     [int]$StartupTimeoutSeconds = 90,
+    [switch]$Attach,
     [switch]$NoStopSession,
     [switch]$ForceRecreate,
     [string]$ArtifactsDir = (Join-Path (Get-Location) 'tests/platform/artifacts'),
@@ -11,6 +12,10 @@
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Attach -and $ForceRecreate) {
+    throw '-Attach cannot be combined with -ForceRecreate. Use the full launcher for the clean acceptance gate.'
+}
 
 $scriptDir = Split-Path -Path $PSScriptRoot -Parent
 $scriptDirLeaf = Split-Path -Leaf -Path $PSScriptRoot
@@ -180,6 +185,9 @@ foreach ($flow in $suiteFlows) {
     }
     if ($NoStopSession) {
         $runArgs['NoStopSession'] = $true
+    }
+    if ($Attach) {
+        $runArgs['Attach'] = $true
     }
     if ($ForceRecreate -and $index -eq 1) {
         $runArgs['ForceRecreate'] = $true

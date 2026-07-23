@@ -1,5 +1,5 @@
 (function installStudifyBackendClient(global) {
-  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "1.8.0") {
+  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "2.1.0") {
     return;
   }
 
@@ -31,6 +31,24 @@
     downloaderInstalled: false,
     verifiedAt: ""
   };
+  const catalogState = {
+    status: "idle",
+    fingerprint: "",
+    playlistCount: 0,
+    likedSongsTrackCount: 0,
+    trackCount: 0,
+    fullPlaylistCount: 0,
+    partialPlaylistCount: 0,
+    emptyPlaylistCount: 0,
+    lastAttemptAt: "",
+    lastSuccessfulSyncAt: "",
+    failureReason: "",
+    syncCount: 0,
+    skippedCount: 0
+  };
+  let catalogSyncPromise = null;
+  let catalogSyncTimer = 0;
+  let catalogSyncInterval = 0;
 
   function toArray(value) {
     return Array.isArray(value) ? value : [];
@@ -350,6 +368,14 @@
     return "metadata";
   }
 
+  // The former deterministic fixture used short generated tones named
+  // studify-test-v3-*. They may still exist in an ignored profile cache after
+  // an upgrade, but they are never production downloads and must not make a
+  // Spotify row playable before the next service reconciliation.
+  function isRetiredFixtureAudioPath(value) {
+    return /(?:^|[\\/])studify-test-v3-[^\\/]+\.(?:wav|mp3|flac|m4a|ogg|opus|aac|webm)$/i.test(String(value || ""));
+  }
+
   function normalizeDownloadCache(parsed) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.schemaVersion !== 3) return null;
     if (!parsed.playlists || typeof parsed.playlists !== "object" || Array.isArray(parsed.playlists)) return null;
@@ -368,25 +394,31 @@
     cache.updatedAt = String(parsed.updatedAt || "");
     Object.keys(parsed.playlists).forEach(function normalizePlaylistRecord(key) {
       const playlist = parsed.playlists[key];
-      const uri = String(playlist.uri);
-      cache.playlists[uri] = Object.assign({}, playlist, {
+      const uri = playlistKeyFromUri(playlist.uri) || String(playlist.uri);
+      const normalizedTracks = playlist.tracks.map(function normalizeTrackRef(ref, index) {
+        return Object.assign({}, ref, {
+          uri: String(ref && ref.uri || ""),
+          position: Number(ref && ref.position || index + 1),
+          dateAdded: String(ref && ref.dateAdded || ""),
+          dateAddedTimestamp: ref && ref.dateAddedTimestamp != null ? Number(ref.dateAddedTimestamp) : null,
+          addedBy: String(ref && ref.addedBy || "")
+        });
+      }).filter(function hasUri(ref) { return Boolean(ref.uri); });
+      const previous = cache.playlists[uri];
+      const tracksByUri = new Map();
+      toArray(previous && previous.tracks).concat(normalizedTracks).forEach(function indexTrack(ref) { tracksByUri.set(ref.uri, ref); });
+      cache.playlists[uri] = Object.assign({}, previous || {}, playlist, {
         uri: uri,
+        kind: String(playlist.kind || (uri === "spotify:collection:tracks" ? "liked-songs" : "playlist")),
         image: Object.assign({ local: "", remote: "", candidates: [] }, playlist.image || {}),
-        tracks: playlist.tracks.map(function normalizeTrackRef(ref, index) {
-          return Object.assign({}, ref, {
-            uri: String(ref && ref.uri || ""),
-            position: Number(ref && ref.position || index + 1),
-            dateAdded: String(ref && ref.dateAdded || ""),
-            dateAddedTimestamp: ref && ref.dateAddedTimestamp != null ? Number(ref.dateAddedTimestamp) : null,
-            addedBy: String(ref && ref.addedBy || "")
-          });
-        }).filter(function hasUri(ref) { return Boolean(ref.uri); })
+        tracks: Array.from(tracksByUri.values()).sort(function byPosition(left, right) { return left.position - right.position; })
       });
     });
     Object.keys(parsed.songs).forEach(function normalizeSongRecord(key) {
       const song = parsed.songs[key];
       const uri = String(song.uri);
-      const local = String(song.music.local || "");
+      const declaredLocal = String(song.music.local || "");
+      const local = isRetiredFixtureAudioPath(declaredLocal) ? "" : declaredLocal;
       const status = normalizeDownloadStatus(song.music.status || (local ? "audio" : "metadata"));
       cache.songs[uri] = Object.assign({}, song, {
         uri: uri,
@@ -394,9 +426,16 @@
         image: Object.assign({ local: "", remote: "", candidates: [] }, song.image || {}),
         music: Object.assign({}, song.music, {
           local: local,
-          status: local && status === "audio" ? "audio" : status === "missing" ? "missing" : "metadata"
+          status: local && status === "audio" ? "audio" : status === "missing" ? "missing" : "metadata",
+          error: isRetiredFixtureAudioPath(declaredLocal)
+            ? "obsolete generated fixture; reconcile or download real local media"
+            : String(song.music.error || "")
         }),
-        playlists: toArray(song.playlists)
+        playlists: Array.from(new Map(toArray(song.playlists).map(function normalizeMembership(membership) {
+          const uri = playlistKeyFromUri(membership && membership.uri) || String(membership && membership.uri || "");
+          const normalized = Object.assign({}, membership, { uri: uri });
+          return [uri, normalized];
+        }).filter(function validMembership(entry) { return Boolean(entry[0]); })).values())
       });
     });
     return cache;
@@ -468,7 +507,7 @@
         if (parsed) {
           const merged = mergeEmbeddedAudio(parsed, embedded);
           const serialized = JSON.stringify(merged);
-          if (serialized !== JSON.stringify(parsed) && global.localStorage && global.localStorage.setItem) {
+          if (serialized !== raw && global.localStorage && global.localStorage.setItem) {
             global.localStorage.setItem(DOWNLOAD_CACHE_KEY, serialized);
           }
           return merged;
@@ -579,6 +618,133 @@
           return normalizeDownloadStatus(music.status) === "audio" && Boolean(music.local);
         }).length
       };
+    });
+  }
+
+  function modeIsOnline() {
+    try {
+      return !global.__studifyModeStore || global.__studifyModeStore.get() === "online";
+    }
+    catch (_) {
+      return true;
+    }
+  }
+
+  function physicalConnectivityAvailable() {
+    try {
+      const signal = global.__studifyOfflineSignal;
+      const snapshot = signal && typeof signal.getState === "function" ? signal.getState() : null;
+      if (snapshot && snapshot.physicalOnline === false) return false;
+      return !snapshot || snapshot.active !== true;
+    }
+    catch (_) {
+      return global.navigator ? global.navigator.onLine !== false : true;
+    }
+  }
+
+  function classifyCatalog(cache) {
+    const counts = { full: 0, partial: 0, empty: 0, liked: 0 };
+    Object.keys(cache && cache.playlists || {}).forEach(function classify(key) {
+      const playlist = cache.playlists[key] || {};
+      const refs = toArray(playlist.tracks);
+      if (playlist.kind === "liked-songs" || playlist.uri === "spotify:collection:tracks") counts.liked = refs.length;
+      if (!refs.length) return;
+      const playable = refs.filter(function available(ref) {
+        const song = cache.songs && cache.songs[ref.uri] || {};
+        return song.music && normalizeDownloadStatus(song.music.status) === "audio" && Boolean(song.music.local);
+      }).length;
+      if (playable === refs.length) counts.full += 1;
+      else if (playable > 0) counts.partial += 1;
+      else counts.empty += 1;
+    });
+    return counts;
+  }
+
+  function getOfflineCatalogState() {
+    return Object.assign({}, catalogState, {
+      inFlight: Boolean(catalogSyncPromise),
+      autoSyncEnabled: runtimeConfig().offlineCatalogSync === true && runtimeConfig().offlineCatalogAutoSync === true
+    });
+  }
+
+  function syncOfflineCatalog(options) {
+    const settings = options || {};
+    if (catalogSyncPromise) return catalogSyncPromise;
+    if (!modeIsOnline() || !physicalConnectivityAvailable()) {
+      catalogState.skippedCount += 1;
+      catalogState.status = "skipped-offline";
+      return Promise.resolve(Object.assign({ ok: false, skipped: true, reason: "offline" }, getOfflineCatalogState()));
+    }
+    catalogState.status = "syncing";
+    catalogState.failureReason = "";
+    catalogState.lastAttemptAt = new Date().toISOString();
+    catalogSyncPromise = requestJson(downloadHandleBaseUrl() + "/catalog/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        includeLikedSongs: settings.includeLikedSongs !== false,
+        force: settings.force === true
+      })
+    }).then(function synced(report) {
+      if (!report || report.ok !== true || report.complete !== true) {
+        throw new Error(report && report.error || "offline catalog synchronization was incomplete");
+      }
+      return fetchAndImportCache().then(function imported(cacheResult) {
+        const cache = getDownloadCache();
+        const classifications = classifyCatalog(cache);
+        catalogState.status = "ready";
+        catalogState.fingerprint = String(report.catalogFingerprint || "");
+        catalogState.playlistCount = Number(report.playlistCount || cacheResult.playlistCount || 0);
+        catalogState.likedSongsTrackCount = Number(report.likedTrackCount || classifications.liked || 0);
+        catalogState.trackCount = Number(report.trackCount || 0);
+        catalogState.fullPlaylistCount = classifications.full;
+        catalogState.partialPlaylistCount = classifications.partial;
+        catalogState.emptyPlaylistCount = classifications.empty;
+        catalogState.lastSuccessfulSyncAt = String(report.syncedAt || new Date().toISOString());
+        catalogState.failureReason = "";
+        catalogState.syncCount += 1;
+        try {
+          const adapter = global.__studifyNativeLocalFiles;
+          if (adapter && typeof adapter.refresh === "function") adapter.refresh({ requestIndex: false });
+        }
+        catch (_) {}
+        return Object.assign({ ok: true }, report, cacheResult, getOfflineCatalogState());
+      });
+    }).catch(function failed(error) {
+      catalogState.status = "failed";
+      catalogState.failureReason = String(error && error.message || error);
+      return Object.assign({ ok: false, complete: false, error: catalogState.failureReason }, getOfflineCatalogState());
+    }).finally(function clearInFlight() {
+      catalogSyncPromise = null;
+    });
+    return catalogSyncPromise;
+  }
+
+  function scheduleCatalogSync(delayMs) {
+    const config = runtimeConfig();
+    if (config.offlineCatalogSync !== true || config.offlineCatalogAutoSync !== true || catalogSyncTimer) return;
+    catalogSyncTimer = global.setTimeout(function scheduledSync() {
+      catalogSyncTimer = 0;
+      syncOfflineCatalog({ includeLikedSongs: config.offlineCatalogIncludeLikedSongs !== false });
+    }, Math.max(0, Number(delayMs || 0)));
+  }
+
+  function installCatalogSyncLifecycle() {
+    const config = runtimeConfig();
+    // Schema/download writes and the explicit legacy importer are authoritative.
+    // Keep catalog synchronization as a manual compatibility API unless a
+    // dedicated integration environment opts into background scheduling.
+    if (config.offlineCatalogSync !== true || config.offlineCatalogAutoSync !== true) return;
+    scheduleCatalogSync(5000);
+    const intervalMs = Math.max(60000, Number(config.offlineCatalogSyncIntervalMs || 900000));
+    catalogSyncInterval = global.setInterval(function recurringCatalogSync() {
+      scheduleCatalogSync(0);
+    }, intervalMs);
+    global.addEventListener("studify:offlinechange", function catalogOnline(event) {
+      if (event && event.detail && event.detail.offline === false) scheduleCatalogSync(1000);
+    });
+    global.addEventListener("online", function physicalCatalogOnline() {
+      scheduleCatalogSync(1000);
     });
   }
 
@@ -741,6 +907,36 @@
     return localServerOrigin() + "/media-cache/" + normalized.split("/").map(encodeURIComponent).join("/");
   }
 
+  function normalizedFsPath(value) {
+    return String(value || "").replace(/^file:\/{2,3}/i, "").replace(/\//g, "\\").replace(/\\+/g, "\\").replace(/\\+$/, "").toLowerCase();
+  }
+
+  function encodedMediaUrl(baseUrl, value) {
+    const raw = String(value || "");
+    if (!raw) return "";
+    const normalized = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+    return String(baseUrl || "").replace(/\/+$/, "") + "/" + normalized.split("/").map(encodeURIComponent).join("/");
+  }
+
+  function localAudioUrl(music) {
+    const record = music && typeof music === "object" ? music : {};
+    const local = String(record.local || "");
+    if (!local) return "";
+    const config = runtimeConfig();
+    const mediaRoot = normalizedFsPath(config.localMediaRoot);
+    const declaredRoot = normalizedFsPath(record.localRoot);
+    if (declaredRoot && mediaRoot && declaredRoot === mediaRoot) {
+      return encodedMediaUrl(config.localMediaBaseUrl || localServerOrigin() + "/media", local);
+    }
+    if (/^[A-Za-z]:[\\/]/.test(local) && mediaRoot) {
+      const normalizedLocal = normalizedFsPath(local);
+      if (normalizedLocal.indexOf(mediaRoot + "\\") === 0) {
+        return encodedMediaUrl(config.localMediaBaseUrl || localServerOrigin() + "/media", local.slice(String(config.localMediaRoot || "").length));
+      }
+    }
+    return mediaCacheUrl(local);
+  }
+
   function imageObjectCandidates(image) {
     if (!image || typeof image !== "object") return [];
     return toArray(image.candidates).map(function mapCandidate(candidate) {
@@ -855,6 +1051,32 @@
       downloadState.lastJob = Object.assign({}, result, { id: "browser-cache-import", metadataOnly: true });
       return fetchAndImportCache().then(function withCache(cacheResult) {
         return Object.assign({}, result, cacheResult, { ok: true, status: "completed", metadataOnly: true });
+      });
+    });
+  }
+
+  function persistDownloadCache(cache) {
+    if (!normalizeDownloadCache(cache)) {
+      return Promise.reject(new Error("Studify cache persistence requires canonical schema v3 data."));
+    }
+    return importCacheToBackend(cache);
+  }
+
+  function reconcileDownloadedMedia(options) {
+    const settings = options || {};
+    const playlistKey = String(settings.playlistKey || settings.playlistUri || "");
+    return requestJson(downloadHandleBaseUrl() + "/cache/reconcile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playlistKey: playlistKey })
+    }).then(function importReconciledCache(report) {
+      return fetchAndImportCache().then(function withImportedCache(cacheResult) {
+        return Object.assign({}, report, {
+          cacheImported: true,
+          playlistCount: cacheResult.playlistCount,
+          downloadCount: cacheResult.downloadCount,
+          audioCount: cacheResult.audioCount
+        });
       });
     });
   }
@@ -1048,8 +1270,8 @@
   function playlistKeyFromUri(uri) {
     const raw = String(uri || "").trim();
     if (!raw || isGenericPlaylistHref(raw)) return "";
-    if (/collection\/tracks/i.test(raw) || /spotify:collection:tracks/i.test(raw)) {
-      return "studify:special:liked-songs";
+    if (/collection\/tracks/i.test(raw) || /spotify:collection:tracks/i.test(raw) || /studify:special:liked-songs/i.test(raw)) {
+      return "spotify:collection:tracks";
     }
     const playlistId = playlistIdFromValue(raw);
     if (playlistId) return "spotify:playlist:" + playlistId;
@@ -1155,7 +1377,7 @@
       const song = cache.songs && cache.songs[trackKey] || {};
       const music = song.music || {};
       const artistList = toArtistList(song.authors);
-      const localUrl = mediaCacheUrl(music.local || "");
+      const localUrl = localAudioUrl(music);
       const status = normalizeDownloadStatus(music.status || (localUrl ? "audio" : "metadata"));
       const image = song.image || {};
       const imageCandidatesList = [mediaCacheUrl(image.local || ""), String(image.remote || "")]
@@ -1297,8 +1519,9 @@
     if (skipAudio) {
       request.skipAudio = true;
     }
-    if (Number.isFinite(configuredLimit) && configuredLimit > 0) {
-      request.limit = Math.floor(configuredLimit);
+    const requestedLimit = Number(context && context.limit || playlist.limit || configuredLimit || 0);
+    if (Number.isFinite(requestedLimit) && requestedLimit > 0) {
+      request.limit = Math.floor(requestedLimit);
     }
     downloadState.status = "queued";
     downloadState.lastRequest = Object.assign({}, request, {
@@ -1340,9 +1563,10 @@
   if (runtimeConfig().downloadAudio === true) {
     installSpotifyTokenCapture();
   }
+  installCatalogSyncLifecycle();
 
   global.__studifyBackendClient = {
-    version: "1.8.0",
+    version: "2.1.0",
     getOfflineState: getOfflineState,
     getPlaylistState: getPlaylistState,
     getPlaylists: getPlaylists,
@@ -1350,6 +1574,10 @@
     setMode: setMode,
     startDownload: startDownload,
     importDownloadCache: importDownloadCache,
+    persistDownloadCache: persistDownloadCache,
+    reconcileDownloadedMedia: reconcileDownloadedMedia,
+    syncOfflineCatalog: syncOfflineCatalog,
+    getOfflineCatalogState: getOfflineCatalogState,
     fetchAndImportCache: fetchAndImportCache,
     getLibrary: getLibrary,
     getDownloadCache: getDownloadCache,

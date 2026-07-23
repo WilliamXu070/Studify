@@ -47,6 +47,56 @@ function Wait-StudifyHttpEndpoint {
     return $false
 }
 
+function Test-StudifyServiceCacheRoot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$ExpectedCacheRoot,
+        [string]$ExpectedLocalMediaRoot = ''
+    )
+
+    try {
+        $health = Invoke-RestMethod -Uri $Uri -TimeoutSec 2 -ErrorAction Stop
+        $actual = if ($health.PSObject.Properties.Name -contains 'cacheRoot') { [string]$health.cacheRoot } else { '' }
+        if (-not $actual) { return $false }
+        if ([System.IO.Path]::GetFullPath($actual).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($ExpectedCacheRoot).TrimEnd('\')) {
+            return $false
+        }
+        if ($ExpectedLocalMediaRoot) {
+            $actualMediaRoot = if ($health.PSObject.Properties.Name -contains 'localMediaRoot') { [string]$health.localMediaRoot } else { '' }
+            if (-not $actualMediaRoot) { return $false }
+            if ([System.IO.Path]::GetFullPath($actualMediaRoot).TrimEnd('\') -ine [System.IO.Path]::GetFullPath($ExpectedLocalMediaRoot).TrimEnd('\')) {
+                return $false
+            }
+        }
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
+function Stop-StudifyMismatchedService {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [Parameter(Mandatory = $true)][string]$ExpectedCacheRoot,
+        [string]$ExpectedLocalMediaRoot = ''
+    )
+
+    if ((Test-StudifyHttpEndpoint -Uri $Uri) -and -not (Test-StudifyServiceCacheRoot -Uri $Uri -ExpectedCacheRoot $ExpectedCacheRoot -ExpectedLocalMediaRoot $ExpectedLocalMediaRoot)) {
+        $listenerPid = Get-StudifyListenerProcessId -Port $Port
+        if ($listenerPid -gt 0) {
+            try {
+                Stop-Process -Id $listenerPid -Force -ErrorAction Stop
+            }
+            catch {
+                throw "Studify service PID $listenerPid on port $Port uses a different cache root and could not be stopped. Open PowerShell as Administrator, run: taskkill /PID $listenerPid /F ; then rerun Start-SpotXLab-Dev.ps1. $($_.Exception.Message)"
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
 function Get-PowerShellExe {
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     if (Test-Path -LiteralPath $pwsh -PathType Leaf) {
@@ -71,6 +121,31 @@ function Get-StudifyLogTail {
     return ((Get-Content -LiteralPath $Path -Tail 20 -ErrorAction SilentlyContinue) -join [Environment]::NewLine)
 }
 
+function Set-StudifyServicePid {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [int]$ProcessId
+    )
+
+    if (-not (Test-Path -LiteralPath $studifyServiceStateDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $studifyServiceStateDir -Force | Out-Null
+    }
+    $pidPath = Join-Path $studifyServiceStateDir ($Name + '.pid')
+    [System.IO.File]::WriteAllText($pidPath, [string]$ProcessId, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Get-StudifyListenerProcessId {
+    param([Parameter(Mandatory = $true)][int]$Port)
+
+    $listener = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($listener -and $listener.OwningProcess -gt 0) {
+        return [int]$listener.OwningProcess
+    }
+    return 0
+}
+
 function Start-StudifyHelperServices {
     if (-not (Test-Path -LiteralPath $studifyServiceLogDir -PathType Container)) {
         New-Item -ItemType Directory -Path $studifyServiceLogDir -Force | Out-Null
@@ -80,7 +155,10 @@ function Start-StudifyHelperServices {
     }
 
     $mediaHealth = "http://127.0.0.1:$studifyLocalMediaPort/health"
+    Stop-StudifyMismatchedService -Uri $mediaHealth -Port $studifyLocalMediaPort -ExpectedCacheRoot $studifyDownloadCacheRoot -ExpectedLocalMediaRoot $studifyLocalDownloadsPath
     if (Test-StudifyHttpEndpoint -Uri $mediaHealth) {
+        $mediaPid = Get-StudifyListenerProcessId -Port $studifyLocalMediaPort
+        if ($mediaPid -gt 0) { Set-StudifyServicePid -Name 'media-server' -ProcessId $mediaPid }
         Write-Host "Studify local media server already listening at $mediaHealth."
     }
     else {
@@ -110,11 +188,15 @@ function Start-StudifyHelperServices {
             $tail = Get-StudifyLogTail -Path $mediaStderr
             throw "Studify local media server did not become ready on $mediaHealth. PID=$($mediaProcess.Id). $tail"
         }
+        Set-StudifyServicePid -Name 'media-server' -ProcessId $mediaProcess.Id
         Write-Host "Studify local media server started. PID=$($mediaProcess.Id) URL=$mediaHealth"
     }
 
     $downloadHealth = "http://[::1]:$downloadHandlePort/health"
+    Stop-StudifyMismatchedService -Uri $downloadHealth -Port $downloadHandlePort -ExpectedCacheRoot $studifyDownloadCacheRoot -ExpectedLocalMediaRoot $studifyLocalDownloadsPath
     if (Test-StudifyHttpEndpoint -Uri $downloadHealth) {
+        $downloadPid = Get-StudifyListenerProcessId -Port $downloadHandlePort
+        if ($downloadPid -gt 0) { Set-StudifyServicePid -Name 'download-handle' -ProcessId $downloadPid }
         Write-Host "Studify download-handle already listening at $downloadHealth."
         return
     }
@@ -138,22 +220,31 @@ function Start-StudifyHelperServices {
     $previousCacheRoot = $env:STUDIFY_DOWNLOAD_CACHE_ROOT
     $previousHost = $env:DOWNLOAD_HANDLE_HOST
     $previousPort = $env:DOWNLOAD_HANDLE_PORT
+    $previousSoulseekBin = $env:STUDIFY_SLDL_BIN
+    $previousLocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT
     try {
         $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $studifyDownloadCacheRoot
+        $env:STUDIFY_LOCAL_MEDIA_ROOT = $studifyLocalDownloadsPath
         $env:DOWNLOAD_HANDLE_HOST = $downloadHandleHost
         $env:DOWNLOAD_HANDLE_PORT = [string]$downloadHandlePort
+        if ($studifySoulseekBinaryPath) {
+            $env:STUDIFY_SLDL_BIN = $studifySoulseekBinaryPath
+        }
         $downloadProcess = Start-Process -FilePath $nodeCommand.Source -ArgumentList @('server.js') -WorkingDirectory $downloadHandleRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $downloadStdout -RedirectStandardError $downloadStderr
     }
     finally {
         $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $previousCacheRoot
         $env:DOWNLOAD_HANDLE_HOST = $previousHost
         $env:DOWNLOAD_HANDLE_PORT = $previousPort
+        $env:STUDIFY_SLDL_BIN = $previousSoulseekBin
+        $env:STUDIFY_LOCAL_MEDIA_ROOT = $previousLocalMediaRoot
     }
 
     if (-not (Wait-StudifyHttpEndpoint -Uri $downloadHealth -TimeoutSeconds 10)) {
         $tail = Get-StudifyLogTail -Path $downloadStderr
         throw "download-handle did not become ready on $downloadHealth. PID=$($downloadProcess.Id). $tail"
     }
+    Set-StudifyServicePid -Name 'download-handle' -ProcessId $downloadProcess.Id
     Write-Host "Studify download-handle started. PID=$($downloadProcess.Id) URL=$downloadHealth"
 }
 
