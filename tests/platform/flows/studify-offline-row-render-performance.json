@@ -1,0 +1,52 @@
+{
+  "id": "studify-offline-row-render-performance",
+  "description": "Measure warm native offline row classification for an already mounted playlist, offline playlist navigation, and Home-to-playlist navigation.",
+  "metadata": {
+    "component": "StudifyNativeLocalFiles",
+    "runtimeMode": "online",
+    "testType": "offline-row-render-performance"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist online", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist rows mount online", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 20000, "intervalMs": 100 },
+    { "name": "warm mappings are prepared", "assert": "studifyNativeLocalFilesReady", "minPlayableRows": 1, "minValidatedMappings": 1, "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "reset mounted-playlist timing", "action": "resetOfflineRowPerformance", "label": "mounted-playlist", "clearSamples": true },
+    { "name": "enter Offline from mounted playlist", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "mounted playlist enters native offline connectivity", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 50 },
+    { "name": "mounted rows classify within budget", "assert": "studifyOfflineRowsClassifiedWithinBudget", "maximumMs": 150, "timeoutMs": 5000, "intervalMs": 25 },
+    { "name": "capture mounted-playlist sample", "action": "captureOfflineRowPerformanceSample", "label": "mounted-playlist" },
+    { "name": "capture mounted-playlist classified rows", "type": "screenshot" },
+
+    { "name": "reset offline route timing", "action": "resetOfflineRowPerformance", "label": "offline-route-change" },
+    { "name": "open overlap target while offline", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='row'],[role='button']", "playlistAlias": "overlapTargetPlaylist" },
+    { "name": "overlap target title mounts offline", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "overlapTargetPlaylist", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "overlap target rows mount offline", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "overlapTargetPlaylist", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "offline route rows classify within budget", "assert": "studifyOfflineRowsClassifiedWithinBudget", "maximumMs": 150, "timeoutMs": 5000, "intervalMs": 25 },
+    { "name": "capture offline route sample", "action": "captureOfflineRowPerformanceSample", "label": "offline-route-change" },
+    { "name": "capture offline route classified rows", "type": "screenshot" },
+
+    { "name": "return Online before Home scenario", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 100 },
+    { "name": "open Spotify Home", "action": "openHome" },
+    { "name": "online Home center mounts", "assert": "spotifyHomeCenterMounted", "timeoutMs": 20000, "intervalMs": 100 },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "offline-row-performance-home" },
+    { "name": "capture native library before Home Offline", "action": "captureNativeLibrarySelectionState", "label": "offline-row-performance-home" },
+    { "name": "enter Offline from Home", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "native Offline Home appears", "assert": "spotifyNativeOfflineHomeViewport", "timeoutMs": 15000, "intervalMs": 50 },
+    { "name": "native library entries are restored outside the measured interval", "assert": "studifyNativeLibrarySelectionPreserved", "beforeLabel": "offline-row-performance-home", "timeoutMs": 30000, "intervalMs": 100 },
+    { "name": "reset Home-to-playlist timing", "action": "resetOfflineRowPerformance", "label": "home-to-playlist" },
+    { "name": "open primary playlist from offline Home", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='row'],[role='button']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "primary playlist rows remount offline", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "Home-to-playlist rows classify within budget", "assert": "studifyOfflineRowsClassifiedWithinBudget", "maximumMs": 150, "timeoutMs": 5000, "intervalMs": 25 },
+    { "name": "capture Home-to-playlist sample", "action": "captureOfflineRowPerformanceSample", "label": "home-to-playlist" },
+    { "name": "capture Home-to-playlist classified rows", "type": "screenshot" },
+    { "name": "summarize offline row performance", "action": "summarizeOfflineRowPerformance", "maximumP95Ms": 150 },
+    { "name": "Offline timing caused no playback", "assert": "studifyOfflineToggleDidNotMutatePlayback", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "return Online", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer finishes online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 100 }
+  ],
+  "expected": {
+    "outcome": "Warm schema and Local Files mappings classify every mounted native Spotify row within 150 ms p95 without Local Files API work, replacement surfaces, or playback mutation."
+  }
+}

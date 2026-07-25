@@ -94,7 +94,26 @@ if ([string]$initialState.helperFingerprint -ne $expectedFingerprint) {
 }
 
 $resetExpression = @'
-(() => {
+(async () => {
+  const authorization = window.__studifyConnectRunnerAuthorization || null;
+  const virtualAuthorized = Boolean(
+    authorization &&
+    authorization.authorized === true &&
+    authorization.runnerGenerated === true &&
+    authorization.connectHarness === "Virtual"
+  );
+  try {
+    const adapter = window.__studifyNativeConnectOwnership || window.__studifyConnectOwnership || window.__studifyNativeConnect || null;
+    if (virtualAuthorized && adapter && typeof adapter.clearVirtualProvider === "function") await adapter.clearVirtualProvider({ reason: "attached-session-reuse" });
+    else if (virtualAuthorized && adapter && typeof adapter.stopVirtualConnectSession === "function") await adapter.stopVirtualConnectSession({ reason: "attached-session-reuse" });
+  } catch (_) {}
+  try {
+    const provider = window.__studifyVirtualConnectProvider || null;
+    if (virtualAuthorized && provider && typeof provider.destroy === "function") await provider.destroy({ reason: "attached-session-reuse" });
+    else if (virtualAuthorized && provider && typeof provider.clear === "function") await provider.clear({ reason: "attached-session-reuse" });
+  } catch (_) {}
+  try { delete window.__studifyVirtualConnectProvider; } catch (_) { window.__studifyVirtualConnectProvider = null; }
+  try { delete window.__studifyConnectRunnerAuthorization; } catch (_) { window.__studifyConnectRunnerAuthorization = null; }
   try { sessionStorage.setItem("studify-mode", "online"); } catch (_) {}
   try { if (window.__studifyOfflineSignal) window.__studifyOfflineSignal.setOffline(false); } catch (_) {}
   try { if (window.__studifyModeStore) window.__studifyModeStore.set("online"); } catch (_) {}

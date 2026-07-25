@@ -7,6 +7,10 @@
     [switch]$Attach,
     [switch]$NoStopSession,
     [switch]$ForceRecreate,
+    [ValidateSet('PreserveRemote', 'RequireLocal', 'TransferLocal', 'NativeIsolation')]
+    [string]$ConnectPolicy = 'PreserveRemote',
+    [ValidateSet('None', 'Virtual')]
+    [string]$ConnectHarness = 'None',
     [string]$ArtifactsDir = (Join-Path (Get-Location) 'tests/platform/artifacts'),
     [switch]$ContinueOnFailure
 )
@@ -151,6 +155,8 @@ foreach ($flow in $suiteFlows) {
     $isOnline = if (Test-JsonProp $flow 'online') { [bool](Get-JsonProp $flow 'online') } else { $false }
     $useStudifyHelper = if (Test-JsonProp $flow 'studifyHelper') { [bool](Get-JsonProp $flow 'studifyHelper') } else { $isOnline }
     $studifyInitialMode = if (Test-JsonProp $flow 'studifyInitialMode') { [string](Get-JsonProp $flow 'studifyInitialMode') } elseif ($useStudifyHelper -and $isOnline) { 'online' } else { '' }
+    $flowConnectPolicy = if (Test-JsonProp $flow 'connectPolicy') { [string](Get-JsonProp $flow 'connectPolicy') } else { $ConnectPolicy }
+    $flowConnectHarness = if (Test-JsonProp $flow 'connectHarness') { [string](Get-JsonProp $flow 'connectHarness') } else { $ConnectHarness }
     $artifactsDir = Join-Path $runArtifactsRoot ("{0:D2}-{1}" -f $index, $flowName)
     New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 
@@ -159,7 +165,9 @@ foreach ($flow in $suiteFlows) {
     $actualSuccess = $false
     $errorText = ''
     $attempt = 0
-    $maxAttempts = if ($expectedSuccess) { 2 } else { 1 }
+    $requiredSuccessfulRuns = if ($expectedSuccess -and $Attach -and $flowConnectHarness -eq 'Virtual') { 2 } else { 1 }
+    $successfulRuns = 0
+    $maxAttempts = if ($expectedSuccess) { $requiredSuccessfulRuns + 1 } else { 1 }
 
     $runArgs = @{
         Flow = $flowName
@@ -169,6 +177,8 @@ foreach ($flow in $suiteFlows) {
         StartupTimeoutSeconds = $StartupTimeoutSeconds
         ArtifactsDir = $artifactsDir
         SuiteContext = [string]$suiteId
+        ConnectPolicy = $flowConnectPolicy
+        ConnectHarness = $flowConnectHarness
     }
     if ($isOnline) {
         $runArgs['Online'] = $true
@@ -193,19 +203,20 @@ foreach ($flow in $suiteFlows) {
         $runArgs['ForceRecreate'] = $true
     }
 
-    while (-not $actualSuccess -and $attempt -lt $maxAttempts) {
+    while ($successfulRuns -lt $requiredSuccessfulRuns -and $attempt -lt $maxAttempts) {
         $attempt++
         $runArgs['ArtifactsDir'] = if ($attempt -eq 1) { $artifactsDir } else { Join-Path $artifactsDir "retry-$attempt" }
         try {
             & (Join-Path $testsRoot 'run-platform.ps1') @runArgs
-            $actualSuccess = $true
+            $successfulRuns++
+            $actualSuccess = $successfulRuns -ge $requiredSuccessfulRuns
             $resultStatus = 'passed'
             $errorText = ''
         }
         catch {
             $resultStatus = 'failed'
             $errorText = $_.ToString()
-            if ($attempt -lt $maxAttempts) {
+            if ($attempt -lt $maxAttempts -and $successfulRuns -lt $requiredSuccessfulRuns) {
                 Write-Host "Retrying transient flow failure: flow=$flowName attempt=$($attempt + 1)/$maxAttempts"
                 Start-Sleep -Seconds 2
             }
@@ -223,10 +234,14 @@ foreach ($flow in $suiteFlows) {
         actualSuccess = $actualSuccess
         status = $resultStatus
         attempts = $attempt
+        requiredSuccessfulRuns = $requiredSuccessfulRuns
+        successfulRuns = $successfulRuns
         matchedExpectation = $resultMatched
         online = $isOnline
         studifyHelper = $useStudifyHelper
         studifyInitialMode = $studifyInitialMode
+        connectPolicy = $flowConnectPolicy
+        connectHarness = $flowConnectHarness
         artifacts = $artifactsDir
         error = $errorText
     })

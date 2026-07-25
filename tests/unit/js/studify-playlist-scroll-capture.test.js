@@ -149,7 +149,26 @@ test("playlist capture persists canonical v3 and preserves existing audio", asyn
   const songUri = "spotify:track:one";
   const existing = v3Cache(
     { [playlistUri]: { uri: playlistUri, name: "Primary", owner: "", image: { local: "", remote: "", candidates: [] }, tracks: [{ uri: songUri, position: 1 }] } },
-    { [songUri]: { uri: songUri, name: "One", authors: ["Artist"], album: "", image: { local: "", remote: "", candidates: [] }, music: { local: "audio/one.mp3", status: "audio" }, playlists: [{ uri: playlistUri, name: "Primary", position: 1 }] } }
+    {
+      [songUri]: {
+        uri: songUri,
+        name: "One",
+        authors: ["Artist"],
+        album: "",
+        image: { local: "artwork/one.jpg", remote: "", candidates: [] },
+        music: {
+          local: "Artist/One.mp3",
+          localRoot: "C:\\Users\\Fixture\\Desktop\\Spotify",
+          status: "audio",
+          durationMs: 183000,
+          size: 123456,
+          mtimeMs: 1770000000000,
+          artworkIdentity: "spotify-image:one",
+          provenance: { type: "desktop-import", fingerprint: "fixture" }
+        },
+        playlists: [{ uri: playlistUri, name: "Primary", position: 1 }]
+      }
+    }
   );
   const harness = createHarness({ initialCache: existing, initialRows: [row(1, "One", "Artist", "one"), row(2, "Two", "Artist", "two")] });
   await harness.api.start({ playlist: { uri: playlistUri, name: "Primary" } }, { maxSteps: 1, delayMs: 1, maxElapsedMs: 100 });
@@ -159,8 +178,42 @@ test("playlist capture persists canonical v3 and preserves existing audio", asyn
   assert.equal("downloads" in persisted, false);
   assert.equal("songPlaylists" in persisted, false);
   assert.deepEqual(persisted.playlists[playlistUri].tracks.map((ref) => ref.uri), [songUri, "spotify:track:two"]);
-  assert.equal(persisted.songs[songUri].music.local, "audio/one.mp3");
+  assert.deepEqual(persisted.songs[songUri].music, existing.songs[songUri].music);
   assert.equal(persisted.songs["spotify:track:two"].music.status, "metadata");
+});
+
+test("playlist capture normalization never strips schema-v3 Desktop media identity", () => {
+  const playlistUri = "spotify:playlist:primary";
+  const songUri = "spotify:track:one";
+  const music = {
+    local: "Artist/One.flac",
+    localRoot: "C:\\Users\\Fixture\\Desktop\\Spotify",
+    status: "audio",
+    duration: 183,
+    durationMs: 183000,
+    size: 654321,
+    mtime: 1770000000,
+    mtimeMs: 1770000000000,
+    artworkIdentity: "spotify-image:one",
+    provenance: { type: "soulseek-download", jobId: "job-one" }
+  };
+  const cache = v3Cache(
+    { [playlistUri]: { uri: playlistUri, name: "Primary", tracks: [{ uri: songUri, position: 1 }] } },
+    {
+      [songUri]: {
+        uri: songUri,
+        name: "One",
+        authors: ["Artist"],
+        image: {},
+        music,
+        playlists: [{ uri: playlistUri, position: 1 }]
+      }
+    }
+  );
+
+  const { api, storage } = createHarness({ initialCache: cache });
+  assert.deepEqual(JSON.parse(JSON.stringify(api.getDownloadCache().songs[songUri].music)), music);
+  assert.deepEqual(JSON.parse(storage.get(cacheKey)).songs[songUri].music, music);
 });
 
 test("playlist capture isolates playlists and records shared-song memberships", async () => {

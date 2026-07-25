@@ -408,14 +408,20 @@
     });
     Object.keys(parsed.songs).forEach(function normalizeSongRecord(key) {
       const song = parsed.songs[key];
+      const local = String(song.music.local || "");
+      const status = normalizeDownloadStatus(song.music.status || (local ? "audio" : "metadata"));
       cache.songs[String(song.uri)] = Object.assign({}, song, {
         uri: String(song.uri),
         authors: toArray(song.authors),
         image: Object.assign({ local: "", remote: "", candidates: [] }, song.image || {}),
-        music: {
-          local: String(song.music.local || ""),
-          status: song.music.local && normalizeDownloadStatus(song.music.status) === "audio" ? "audio" : "metadata"
-        },
+        // Playlist capture owns membership metadata, not media identity. Keep
+        // every schema-v3 media field written by the downloader/importer so a
+        // later capture cannot silently erase Desktop-root validation,
+        // duration, artwork, file signatures, or provenance.
+        music: Object.assign({}, song.music, {
+          local: local,
+          status: local && status === "audio" ? "audio" : status === "missing" ? "missing" : "metadata"
+        }),
         playlists: Array.from(new Map(toArray(song.playlists).map(function normalizeMembership(membership) {
           const uri = playlistKeyFromUri(membership && membership.uri) || String(membership && membership.uri || "");
           const normalized = Object.assign({}, membership, { uri: uri });

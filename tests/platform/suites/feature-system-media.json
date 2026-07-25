@@ -1,9 +1,13 @@
 {
   "id": "feature-system-media",
   "name": "Spotify Local Files native transport and Windows media ownership",
-  "version": "4.0.0",
-  "requiredFlowIds": ["studify-native-local-files-transport-controls"],
+  "version": "5.0.0",
+  "requiredFlowIds": [
+    "studify-native-local-files-transport-controls",
+    "studify-native-local-files-repeat-modes"
+  ],
   "flows": [
-    { "id": "studify-native-local-files-transport-controls", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
+    { "id": "studify-native-local-files-transport-controls", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-local-files-repeat-modes", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
   ]
 }

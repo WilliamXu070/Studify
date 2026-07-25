@@ -109,4 +109,20 @@ test('download interceptor suppresses playlist download clicks and records the b
     'studify:download-intercept',
     'studify:playlist-download-requested',
   ]);
+
+  const downloadedPlaylistRow = {
+    textContent: 'Test Downloaded Playlist',
+    innerText: 'Test Downloaded Playlist',
+    getAttribute(name) {
+      if (name === 'aria-label') return 'Test';
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    closest() {
+      return null;
+    }
+  };
+  assert.equal(context.__studifyDownloadInterceptor.isDownloadButton(downloadedPlaylistRow), false);
 });

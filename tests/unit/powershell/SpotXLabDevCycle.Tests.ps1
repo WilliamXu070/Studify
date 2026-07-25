@@ -94,4 +94,12 @@ Describe 'SpotX Lab development cycle' {
             $readArchive.Dispose()
         }
     }
+
+    It 'keeps the Spicetify custom-nav renderer hook-free across native Offline Home swaps' {
+        $source = Get-Content -LiteralPath $helperInjectionPath -Raw
+        $source | Should Match 'Spicetify\\\._renderNavLinks'
+        $source | Should Match 'return null;'
+        $source | Should Match 'React error'
+        $source | Should Not Match 'renderReplacement = .*useReducer'
+    }
 }

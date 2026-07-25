@@ -13,6 +13,7 @@ from studify_exporter.studify_library import (
     build_studify_cache,
     merge_studify_caches,
     read_studify_cache,
+    write_studify_cache,
 )
 from studify_exporter.spotdl_runner import SpotdlRunResult, write_songs_file
 from studify_exporter.validator import validate_csv
@@ -267,6 +268,52 @@ def test_cache_merge_preserves_local_artwork_when_live_capture_has_only_remote_i
 
     assert merged["playlists"][playlist_uri]["image"]["local"] == "artwork/playlists/playlist-id-123.jpg"
     assert merged["songs"][song_uri]["image"]["local"] == "artwork/tracks/2MSgFefjK0T7Iwjvr3OKqV.jpg"
+
+
+def test_schema_v3_round_trip_preserves_desktop_audio_identity_and_catalog_metadata(tmp_path: Path):
+    playlist = Playlist(
+        id="playlist-id-123",
+        name="test",
+        tracks_total=1,
+        owner_name="William",
+        uri="spotify:playlist:playlist-id-123",
+    )
+    cache = build_studify_cache(playlist, [sample_track_item()], download_images=False)
+    playlist_uri = "spotify:playlist:playlist-id-123"
+    song_uri = "spotify:track:2MSgFefjK0T7Iwjvr3OKqV"
+    cache["playlists"][playlist_uri].update(
+        {
+            "kind": "playlist",
+            "catalogSource": "spotify-user-playlists",
+            "catalogSeenAt": "2026-07-23T04:45:44Z",
+            "nativeMountedAt": "2026-07-23T04:40:00Z",
+        }
+    )
+    cache["songs"][song_uri]["music"] = {
+        "local": "Nocturne.mp3",
+        "localRoot": r"C:\Users\Fixture\Desktop\Spotify",
+        "status": "audio",
+        "duration": 266.2,
+        "durationMs": 266200,
+        "size": 4416589,
+        "mtime": "2026-06-07T17:27:20.334Z",
+        "mtimeMs": 1780853240334,
+        "artworkIdentity": song_uri,
+        "provenance": {
+            "source": "legacy-desktop-import",
+            "method": "exact-title-artist",
+        },
+        "error": "",
+    }
+    cache_path = tmp_path / "studify-cache.json"
+
+    write_studify_cache(cache, cache_path)
+    restored = read_studify_cache(cache_path)
+
+    assert restored["playlists"][playlist_uri]["catalogSource"] == "spotify-user-playlists"
+    assert restored["playlists"][playlist_uri]["catalogSeenAt"] == "2026-07-23T04:45:44Z"
+    assert restored["playlists"][playlist_uri]["nativeMountedAt"] == "2026-07-23T04:40:00Z"
+    assert restored["songs"][song_uri]["music"] == cache["songs"][song_uri]["music"]
 
 
 def test_cli_exports_first_three_studify_json(monkeypatch, tmp_path: Path):

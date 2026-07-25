@@ -1,0 +1,27 @@
+{
+  "id": "studify-offline-unavailable-media-isolated",
+  "description": "Click metadata-only Windows media while virtual macOS plays and prove there is no local queue or online/remote fallback.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "NativeIsolation",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "offline-unavailable-media-isolated", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open primary playlist online", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "prepare remote owner and isolated Windows", "action": "setVirtualConnectScenario", "localOnline": false, "remoteOnline": true, "activeOwner": "remote", "nativeIsolation": true },
+    { "name": "start virtual macOS playback", "action": "emitVirtualRemotePlayback", "event": "play", "trackUri": "spotify:track:0000000000000000000001" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "unavailable-media-isolated" },
+    { "name": "capture native library before Offline", "action": "captureNativeLibrarySelectionState", "label": "before-offline" },
+    { "name": "enter Windows Offline", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "wait for complete native library restoration", "assert": "studifyNativeLibraryEntriesRestored", "beforeLabel": "before-offline", "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "open primary playlist offline", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='row'],[role='button']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "capture state before unavailable media click", "action": "captureConnectState", "label": "before-unavailable-media" },
+    { "name": "click one metadata-only inert native row", "type": "realClick", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='false']", "index": 0, "strictTarget": true },
+    { "name": "unavailable media fails locally", "assert": "studifyConnectUnavailableMediaFailsLocally", "beforeLabel": "before-unavailable-media", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture unavailable-media report", "action": "captureConnectivityReport", "label": "offline-unavailable-media-isolated" },
+    { "name": "return Windows Online", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "Metadata-only and missing files remain inert and never affect virtual macOS or invoke online playback." }
+}

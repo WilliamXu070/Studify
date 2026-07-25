@@ -83,6 +83,11 @@
   }
 
   function toggleStudifyMode() {
+    try {
+      const signal = global.__studifyOfflineSignal;
+      if (signal && typeof signal.markToggleClicked === "function") signal.markToggleClicked();
+    }
+    catch (_) {}
     return applyMode(getStudifyMode() === "offline" ? "online" : "offline");
   }
 

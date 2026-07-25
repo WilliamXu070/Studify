@@ -1,0 +1,22 @@
+{
+  "id": "studify-online-reconnect-remote-wins",
+  "description": "Return Windows Online and accept virtual macOS as Spotify's settled Connect owner without forcing a transfer.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "NativeIsolation",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "online-reconnect-remote-wins", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "prepare remote owner and isolated Windows", "action": "setVirtualConnectScenario", "localOnline": false, "remoteOnline": true, "activeOwner": "remote", "nativeIsolation": true },
+    { "name": "start virtual macOS playback", "action": "emitVirtualRemotePlayback", "event": "play", "trackUri": "spotify:track:0000000000000000000001" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "reconnect-remote-wins" },
+    { "name": "enter Windows Offline", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "return Windows Online without transfer", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "Spotify settles virtual macOS as winner", "action": "reconnectVirtualDevice", "device": "local", "winner": "remote" },
+    { "name": "remote owner wins reconnection", "assert": "studifyConnectReconnectRemoteOwner", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture remote-wins report", "action": "captureConnectivityReport", "label": "online-reconnect-remote-wins" },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "Online recovery clears isolation and follows the Spotify-reported remote owner without an automatic local pull." }
+}

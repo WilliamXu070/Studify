@@ -70,6 +70,20 @@ function Add-StudifyResolvedAliasFields {
     }
 }
 
+function Add-StudifyResolvedNamedAliasFields {
+    param(
+        [Parameter(Mandatory = $true)] $Step,
+        [Parameter(Mandatory = $true)] [string]$Prefix,
+        [Parameter(Mandatory = $true)] $Alias
+    )
+
+    $Step | Add-Member -NotePropertyName "${Prefix}Playlist" -NotePropertyValue $Alias.name -Force
+    $Step | Add-Member -NotePropertyName "${Prefix}PlaylistName" -NotePropertyValue $Alias.name -Force
+    $Step | Add-Member -NotePropertyName "${Prefix}PlaylistUri" -NotePropertyValue $Alias.uri -Force
+    $Step | Add-Member -NotePropertyName "${Prefix}CacheKey" -NotePropertyValue $Alias.cacheKey -Force
+    $Step | Add-Member -NotePropertyName "${Prefix}MinPlayableRows" -NotePropertyValue $Alias.minPlayableRows -Force
+}
+
 function Resolve-StudifyFlowAliases {
     param(
         [Parameter(Mandatory = $true)] [string]$FlowPath,
@@ -88,6 +102,19 @@ function Resolve-StudifyFlowAliases {
     $profile = Get-Content -LiteralPath $ProfilePath -Raw -Encoding UTF8 | ConvertFrom-Json
     $aliasMap = Get-StudifyAliasMap -Profile $profile
     $usedAliases = [ordered]@{}
+
+    if (Test-StudifyJsonProperty -Object $profile -Name 'offlineOverlapCase') {
+        $overlap = $profile.offlineOverlapCase
+        foreach ($requiredField in @('sourcePlaylistAlias', 'targetPlaylistAlias', 'sharedTrackUri')) {
+            if (-not (Test-StudifyJsonProperty -Object $overlap -Name $requiredField) -or
+                [string]::IsNullOrWhiteSpace([string]$overlap.$requiredField)) {
+                throw "Profile '$($profile.name)' offlineOverlapCase is missing required field '$requiredField'."
+            }
+        }
+        if ([string]$overlap.sharedTrackUri -notmatch '^spotify:track:[A-Za-z0-9]{22}$') {
+            throw "Profile '$($profile.name)' offlineOverlapCase sharedTrackUri is not canonical."
+        }
+    }
 
     foreach ($step in @($flow.actions)) {
         if (Test-StudifyJsonProperty -Object $step -Name 'playlistAlias') {
@@ -116,6 +143,23 @@ function Resolve-StudifyFlowAliases {
             $step | Add-Member -NotePropertyName playlists -NotePropertyValue @($resolvedList | ForEach-Object { $_.name }) -Force
             $step | Add-Member -NotePropertyName playlistUris -NotePropertyValue @($resolvedList | ForEach-Object { $_.uri }) -Force
             $step | Add-Member -NotePropertyName playlistCacheKeys -NotePropertyValue @($resolvedList | ForEach-Object { $_.cacheKey }) -Force
+        }
+
+        foreach ($namedAlias in @(
+            @{ Field = 'sourcePlaylistAlias'; Prefix = 'source' },
+            @{ Field = 'targetPlaylistAlias'; Prefix = 'target' }
+        )) {
+            if (-not (Test-StudifyJsonProperty -Object $step -Name $namedAlias.Field)) {
+                continue
+            }
+            $requestedAlias = [string]$step.($namedAlias.Field)
+            $aliasKey = $requestedAlias.ToLowerInvariant()
+            if (-not $aliasMap.ContainsKey($aliasKey)) {
+                throw "Flow '$($flow.id)' references unknown $($namedAlias.Field) '$requestedAlias'."
+            }
+            $alias = $aliasMap[$aliasKey]
+            Add-StudifyResolvedNamedAliasFields -Step $step -Prefix $namedAlias.Prefix -Alias $alias
+            $usedAliases[$alias.alias] = $alias
         }
     }
 

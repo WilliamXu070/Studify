@@ -1,7 +1,7 @@
 (function installStudifyNativeLocalFilesPlayback(global) {
   "use strict";
 
-  const VERSION = "1.8.0";
+  const VERSION = "2.1.0";
   if (!global || global.__studifyNativeLocalFiles && global.__studifyNativeLocalFiles.version === VERSION) {
     return;
   }
@@ -22,13 +22,25 @@
     playableRowCount: 0,
     unavailableRowCount: 0,
     enhancedRowCount: 0,
+    visibleNativeRowCount: 0,
     currentPlaylistUri: "",
     currentPlaylistKind: "",
     currentTrackCount: 0,
     nativeRoutePrepared: false,
     activePlaylistUri: "",
+    previousActivePlaylistUri: "",
     activeSourceTrackUri: "",
     activeLocalUri: "",
+    previousQueueSourceUris: [],
+    lastQueueSourceUris: [],
+    previousQueueFingerprint: "",
+    activeQueueFingerprint: "",
+    contextSwitchCount: 0,
+    lastContextSwitchFrom: "",
+    lastContextSwitchTo: "",
+    selectedQueuePosition: 0,
+    targetPredecessorSourceUri: "",
+    restartPositionMs: null,
     lastActivationSurface: "",
     lastTransportAction: "",
     routeBeforeActivation: "",
@@ -49,6 +61,7 @@
     presentationApplyCount: 0,
     restrictionObservedAt: 0,
     presentationSuspended: false,
+    presentationConfirmationPending: false,
     transportTransition: "",
     offlineRenderSequence: 0,
     renderPending: false,
@@ -62,6 +75,41 @@
     destroyed: false,
     refreshPromise: null,
     refreshIncludesIndex: false,
+    mappingGeneration: 0,
+    mappingCacheFingerprint: "",
+    mappingSource: "missing",
+    mappingReadyAt: 0,
+    apiCallCounts: {},
+    apiCallDurationMs: {},
+    observerCallbackCount: 0,
+    observerRelevantCount: 0,
+    observerIgnoredCount: 0,
+    incrementalRenderCount: 0,
+    scheduledRenderCount: 0,
+    completedRenderCount: 0,
+    skippedRenderCount: 0,
+    totalRenderDurationMs: 0,
+    lastRenderDurationMs: 0,
+    maxRenderDurationMs: 0,
+    renderSnapshots: [],
+    routeChangedAt: 0,
+    modeChangeReceivedAt: 0,
+    offlineChangeReceivedAt: 0,
+    warmRenderCount: 0,
+    coldRefreshCount: 0,
+    firstNativeRowMountedAt: 0,
+    firstRowClassifiedAt: 0,
+    allVisibleRowsClassifiedAt: 0,
+    lastClassificationLatencyMs: null,
+    pendingRowMountAt: 0,
+    classificationLatenciesMs: [],
+    lastRenderSignature: "",
+    lastRenderedRoute: "",
+    lastRenderedMappingGeneration: 0,
+    renderedRows: [],
+    renderedHost: null,
+    observerRoot: null,
+    observerBindTimer: 0,
     renderTimer: 0,
     bootstrapTimer: 0,
     observer: null,
@@ -78,7 +126,9 @@
 
   const ROW_SELECTOR = "[data-testid='tracklist-row'],[role='row'][aria-rowindex]";
   const ENHANCED_SELECTOR = "[data-studify-native-local-row='true']";
-  const PLAYLIST_ROOT_SELECTOR = "[data-testid='playlist-page'],[data-testid='main-view-container'],main,[role='main']";
+  const PLAYLIST_PAGE_SELECTOR = "[data-testid='playlist-page']";
+  const CENTER_ROOT_SELECTOR = "[data-testid='main-view-container'],.main-view-container,main,[role='main']";
+  const TRACK_LIST_SELECTOR = "[role='grid'][aria-label],.main-trackList-trackList";
   const PLAYLIST_HEADER_WRAPPER_SELECTOR = ".main-playButton-PlayButton";
   const PLAYLIST_HEADER_BUTTON_SELECTOR = "button[data-encore-id='buttonPrimary'][data-is-icon-only='true']";
   const ROW_CONTROL_SELECTOR = "button[aria-label*='play' i],button[aria-label*='pause' i],button[data-testid*='play' i]";
@@ -91,6 +141,31 @@
       global.__studifyRuntimeConfig || {};
   }
 
+  function now() {
+    return Date.now();
+  }
+
+  function percentile(values, fraction) {
+    const sorted = (values || []).map(Number).filter(Number.isFinite).sort(function ascending(left, right) {
+      return left - right;
+    });
+    if (!sorted.length) return null;
+    return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * fraction) - 1))];
+  }
+
+  async function timedApiCall(name, callback) {
+    const key = String(name || "unknown");
+    const startedAt = now();
+    state.apiCallCounts[key] = Number(state.apiCallCounts[key] || 0) + 1;
+    try {
+      return await Promise.resolve(callback());
+    }
+    finally {
+      state.apiCallDurationMs[key] = Number(state.apiCallDurationMs[key] || 0) +
+        Math.max(0, now() - startedAt);
+    }
+  }
+
   function backendClient() {
     return global.__studifyBackendClient || null;
   }
@@ -101,6 +176,11 @@
 
   function playerApi() {
     return global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.PlayerAPI || null;
+  }
+
+  function connectOwnership() {
+    const adapter = global.__studifyNativeConnectOwnership;
+    return adapter && typeof adapter.validatePlaybackState === "function" ? adapter : null;
   }
 
   function spotifyPlayer() {
@@ -133,19 +213,33 @@
     let text = String(value || "").trim();
     if (!text) return "";
     try { text = decodeURIComponent(text); } catch (_) {}
-    text = text.replace(/^file:\/{2,3}/i, "");
+    text = text.replace(/^file:\/\/localhost(?=\/)/i, "").replace(/^file:\/\//i, "");
     if (/^\/[A-Za-z]:[\\/]/.test(text)) text = text.slice(1);
-    return text.replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase();
+    if (/^[A-Za-z]:[\\/]/.test(text) || text.indexOf("\\") >= 0) {
+      return text.replace(/\//g, "\\").replace(/\\+/g, "\\").toLowerCase();
+    }
+    return text.replace(/\/+/g, "/");
+  }
+
+  function usesWindowsPath(value) {
+    const text = String(value || "").trim();
+    return /^[A-Za-z]:[\\/]/.test(text) || /^file:\/\/\/?[A-Za-z]:[\\/]/i.test(text) || text.indexOf("\\") >= 0;
+  }
+
+  function appendDisplayPath(root, relative) {
+    const left = String(root || "").replace(/[\\/]+$/, "");
+    const right = String(relative || "").replace(/^[\\/]+/, "");
+    const separator = usesWindowsPath(left) ? "\\" : "/";
+    return left + (left && right ? separator : "") + right;
   }
 
   function joinPath(root, relative) {
-    const left = String(root || "").replace(/[\\/]+$/, "");
-    const right = String(relative || "").replace(/^[\\/]+/, "");
-    return decodePath(left + (left && right ? "\\" : "") + right);
+    return decodePath(appendDisplayPath(root, relative));
   }
 
   function isAbsolutePath(value) {
-    return /^[A-Za-z]:[\\/]/.test(String(value || "")) || /^file:/i.test(String(value || ""));
+    const text = String(value || "");
+    return /^[A-Za-z]:[\\/]/.test(text) || text.charAt(0) === "/" || /^file:/i.test(text);
   }
 
   function uniquePaths(values) {
@@ -164,7 +258,7 @@
         .concat([
           config && config.localMediaRoot,
           config && config.downloadAudioRoot,
-          config && config.downloadCacheRoot ? String(config.downloadCacheRoot).replace(/[\\/]+$/, "") + "\\audio" : ""
+          config && config.downloadCacheRoot ? appendDisplayPath(config.downloadCacheRoot, "audio") : ""
         ])
     );
   }
@@ -217,6 +311,33 @@
     }
     catch (_) {}
     return null;
+  }
+
+  function cacheFingerprint(cache) {
+    if (!cache || cache.schemaVersion !== 3) return "";
+    const playlistKeys = Object.keys(cache.playlists || {});
+    const songKeys = Object.keys(cache.songs || {});
+    let audioCount = 0;
+    songKeys.forEach(function countAudio(key) {
+      const music = cache.songs[key] && cache.songs[key].music || {};
+      if (String(music.status || "").toLowerCase() === "audio" && music.local) audioCount += 1;
+    });
+    return [
+      String(cache.updatedAt || ""),
+      playlistKeys.length,
+      songKeys.length,
+      audioCount
+    ].join("|");
+  }
+
+  function warmMappingsAvailable() {
+    const cache = downloadCache();
+    return Boolean(
+      state.mappingGeneration > 0 &&
+      state.playlistStates.size > 0 &&
+      state.mappingCacheFingerprint &&
+      state.mappingCacheFingerprint === cacheFingerprint(cache)
+    );
   }
 
   function sourceIdentity(track) {
@@ -325,7 +446,7 @@
     // Real Soulseek/local media is reconciled by canonical track identity and
     // does not use the studify-test-v3 filename prefix.
     if (/(?:^|[\\/])studify-test-v3-[^\\/]+\.(?:wav|mp3|flac|m4a|ogg|opus|aac|webm)$/i.test(local)) return "";
-    if (/^[A-Za-z]:[\\/]/.test(local) || /^file:/i.test(local)) return decodePath(local);
+    if (isAbsolutePath(local)) return decodePath(local);
     const declaredRoot = resolveDeclaredRoot(music.localRoot, config);
     if (music.localRoot && !declaredRoot) return "";
     if (declaredRoot) return joinPath(declaredRoot, local);
@@ -421,11 +542,26 @@
           reason: playable ? "" : path ? indexed && indexed.ambiguous ? "ambiguous-local-file" : "local-file-not-indexed" : "metadata-only"
         };
       }).filter(function valid(track) { return Boolean(track.sourceUri); });
+      const trackBySourceUri = new Map();
+      const trackBySpotifyId = new Map();
+      const tracksByTitle = new Map();
+      tracks.forEach(function indexTrack(track) {
+        trackBySourceUri.set(track.sourceUri, track);
+        trackBySpotifyId.set(track.sourceUri.split(":").pop(), track);
+        const title = normalizeText(track.title);
+        if (!title) return;
+        const entries = tracksByTitle.get(title) || [];
+        entries.push(track);
+        tracksByTitle.set(title, entries);
+      });
       state.playlistStates.set(uri, {
         playlistUri: uri,
         name: String(playlist.name || ""),
         kind: String(playlist.kind || (uri === "spotify:collection:tracks" ? "liked-songs" : "playlist")),
         tracks: tracks,
+        trackBySourceUri: trackBySourceUri,
+        trackBySpotifyId: trackBySpotifyId,
+        tracksByTitle: tracksByTitle,
         queueItems: tracks.filter(function available(track) { return track.playable; }).map(function item(track) { return track.item; }),
         mappedCount: tracks.filter(function available(track) { return track.playable; }).length,
         unavailableCount: tracks.filter(function unavailable(track) { return !track.playable; }).length
@@ -438,15 +574,23 @@
     const previousSources = new Set(state.localBySource.keys());
     buildMappings(publicTracks, rawTracks);
     buildPlaylistStates();
+    state.mappingGeneration += 1;
+    state.mappingCacheFingerprint = cacheFingerprint(downloadCache());
+    state.mappingReadyAt = now();
     previousSources.forEach(function countInvalidated(sourceUri) {
       if (!state.localBySource.has(sourceUri)) state.mappingInvalidatedCount += 1;
     });
   }
 
-  async function queryAndRebuildMappings(api) {
-    const publicTracks = asArray(await Promise.resolve(api.getTracks()));
-    const rawTracks = asArray(await Promise.resolve(api._client.getTracks({ query: {} })));
+  async function queryAndRebuildMappings(api, source) {
+    const publicTracks = asArray(await timedApiCall("getTracks", function getPublicTracks() {
+      return api.getTracks();
+    }));
+    const rawTracks = asArray(await timedApiCall("getRawTracks", function getRawTracks() {
+      return api._client.getTracks({ query: {} });
+    }));
     rebuildMappings(publicTracks, rawTracks);
+    state.mappingSource = String(source || "refreshed");
     return { publicTracks: publicTracks, rawTracks: rawTracks };
   }
 
@@ -454,7 +598,9 @@
     if (!api || !api._client || typeof api._client.notifyDefaultSources !== "function") {
       throw new Error("spotify-local-files-index-trigger-unavailable");
     }
-    await Promise.resolve(api._client.notifyDefaultSources({}));
+    await timedApiCall("notifyDefaultSources", function notifySources() {
+      return api._client.notifyDefaultSources({});
+    });
     state.indexRequestCount += 1;
   }
 
@@ -496,7 +642,9 @@
     state.folderRegistrations = [];
     if (!state.folderPaths.length) throw new Error("local-files-roots-unconfigured");
     if (typeof api.getIsEnabled === "function") {
-      state.localFilesEnabled = (await Promise.resolve(api.getIsEnabled())) === true;
+      state.localFilesEnabled = (await timedApiCall("getIsEnabled", function getIsEnabled() {
+        return api.getIsEnabled();
+      })) === true;
       if (!state.localFilesEnabled) throw new Error("spotify-local-files-disabled");
     }
     else {
@@ -505,7 +653,9 @@
     let sources = [];
     if (typeof api.getSources === "function") {
       try {
-        const response = await Promise.resolve(api.getSources());
+        const response = await timedApiCall("getSources", function getSources() {
+          return api.getSources();
+        });
         sources = asArray(response).concat(asArray(response && response.folders), asArray(response && response.defaultSources));
       }
       catch (_) {}
@@ -516,9 +666,13 @@
       const alreadyRegistered = registered;
       if (!registered) {
         if (typeof api.addFolder !== "function") throw new Error("local-files-add-folder-unavailable");
-        await Promise.resolve(api.addFolder({ path: folderPath }));
+        await timedApiCall("addFolder", function addFolder() {
+          return api.addFolder({ path: folderPath });
+        });
         if (typeof api.getSources === "function") {
-          const updated = await Promise.resolve(api.getSources());
+          const updated = await timedApiCall("getSources", function confirmSources() {
+            return api.getSources();
+          });
           sources = asArray(updated).concat(asArray(updated && updated.folders), asArray(updated && updated.defaultSources));
           registered = sources.some(function same(source) { return sourcePath(source) === wanted; });
           if (!registered) throw new Error("local-files-folder-registration-not-confirmed");
@@ -547,15 +701,15 @@
       scopedControlSelectors("[data-studify-native-local-row='true'][data-studify-native-local-playable='true']") + "{pointer-events:auto!important;}",
       [
         "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:hover",
-        "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:focus-within",
-        "[data-studify-native-local-row='true'][data-studify-native-local-playing='true']",
-        "[data-studify-native-local-row='true'][data-studify-native-local-paused='true']"
-      ].map(scopedControlSelectors).join(",") + "{opacity:1!important;visibility:visible!important;}",
+        "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:focus-within"
+      ].map(scopedControlSelectors).join(",") + "{opacity:1!important;visibility:visible!important;top:0!important;}",
+      "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:hover .main-trackList-rowMarker>span,[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:focus-within .main-trackList-rowMarker>span{opacity:0!important;visibility:hidden!important;}",
       "[data-studify-native-local-row='true'][data-studify-native-local-playable='false']{opacity:.45!important;}",
       "[data-studify-native-local-row='true'][data-studify-native-local-playing='true'] .main-trackList-rowMarker,[data-studify-native-local-row='true'][data-studify-native-local-playing='true'] .main-trackList-rowMainContentTitle,[data-studify-native-local-row='true'][data-studify-native-local-paused='true'] .main-trackList-rowMarker,[data-studify-native-local-row='true'][data-studify-native-local-paused='true'] .main-trackList-rowMainContentTitle{color:var(--text-bright-accent)!important;}",
       "[data-studify-native-local-control-state='pause']{position:relative!important;}",
       "[data-studify-native-local-control-state='pause'] svg{visibility:hidden!important;}",
-      "[data-studify-native-local-control-state='pause']::after{content:'';position:absolute;left:50%;top:50%;width:12px;height:14px;transform:translate(-50%,-50%);background:linear-gradient(to right,currentColor 0 4px,transparent 4px 8px,currentColor 8px 12px);pointer-events:none;}"
+      "[data-studify-native-local-control-state='pause']::after{content:'';position:absolute;left:50%;top:50%;width:12px;height:14px;transform:translate(-50%,-50%);background:linear-gradient(to right,currentColor 0 4px,transparent 4px 8px,currentColor 8px 12px);pointer-events:none;}",
+      "[data-studify-native-local-control='playlist-header'][data-studify-native-local-control-state='pause']::after{background:linear-gradient(to right,#000 0 4px,transparent 4px 8px,#000 8px 12px);}"
     ].join("\n");
     global.document.head.appendChild(style);
   }
@@ -622,7 +776,7 @@
     }
   }
 
-  async function finishTransportTransition(applyPresentation) {
+  async function finishTransportTransition(applyPresentation, confirmedPlayerSnapshot) {
     const renderPending = state.renderPending;
     state.presentationSuspended = false;
     state.transportTransition = "";
@@ -635,7 +789,10 @@
       scheduleRender(80);
       return false;
     }
-    const result = renderRows({ confirmedPresentation: true });
+    const result = renderRows({
+      confirmedPresentation: true,
+      snapshot: confirmedPlayerSnapshot || null
+    });
     if (renderPending && (!result || !result.presentationApplied)) scheduleRender(80);
     return Boolean(result && result.presentationApplied);
   }
@@ -646,8 +803,63 @@
     state.renderPending = false;
   }
 
+  function visibleElement(node) {
+    if (!node || node.isConnected === false) return false;
+    if (typeof node.getBoundingClientRect === "function") {
+      const bounds = node.getBoundingClientRect();
+      if (!bounds || Number(bounds.width) <= 0 || Number(bounds.height) <= 0) return false;
+    }
+    if (typeof global.getComputedStyle === "function") {
+      const style = global.getComputedStyle(node);
+      if (style && (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function expectedPlaylistName() {
+    const playlistState = state.playlistStates.get(currentPlaylistUri());
+    return normalizeText(playlistState && playlistState.name || "");
+  }
+
+  function centerRoot() {
+    return global.document.querySelector(CENTER_ROOT_SELECTOR) || null;
+  }
+
   function playlistRoot() {
-    return global.document.querySelector(PLAYLIST_ROOT_SELECTOR) || null;
+    const expectedName = expectedPlaylistName();
+    const pages = Array.prototype.slice.call(global.document.querySelectorAll(PLAYLIST_PAGE_SELECTOR));
+    const exact = pages.find(function matchingHeading(page) {
+      return Array.prototype.some.call(page.querySelectorAll("h1"), function headingMatches(heading) {
+        return visibleElement(heading) && normalizeText(heading.textContent || "") === expectedName;
+      });
+    });
+    if (exact) return exact;
+    return pages.find(visibleElement) || centerRoot();
+  }
+
+  function trackListRoot() {
+    const page = playlistRoot();
+    if (!page) return null;
+    const grids = Array.prototype.slice.call(page.querySelectorAll(TRACK_LIST_SELECTOR)).filter(visibleElement);
+    const expectedName = expectedPlaylistName();
+    const exact = grids.find(function matchingLabel(grid) {
+      return normalizeText(grid.getAttribute && grid.getAttribute("aria-label") || "") === expectedName;
+    });
+    if (exact) return exact;
+    const playlistState = state.playlistStates.get(currentPlaylistUri());
+    if (playlistState && grids.length > 1) {
+      const ranked = grids.map(function score(grid) {
+        const matches = Array.prototype.reduce.call(grid.querySelectorAll(ROW_SELECTOR), function count(total, row) {
+          const uri = rowTrackUri(row);
+          return total + Number(Boolean(uri && playlistState.trackBySourceUri.has(uri)));
+        }, 0);
+        return { grid: grid, matches: matches };
+      }).sort(function descending(left, right) { return right.matches - left.matches; });
+      if (ranked[0] && ranked[0].matches > 0) return ranked[0].grid;
+    }
+    return grids[0] || page;
   }
 
   function nextRenderFrame() {
@@ -728,25 +940,49 @@
     }).length;
   }
 
-  function clearEnhancements() {
-    restoreControls();
-    Array.prototype.forEach.call(global.document.querySelectorAll(ENHANCED_SELECTOR), function clear(row) {
-      [
-        "data-studify-native-local-row",
-        "data-studify-native-local-playable",
-        "data-studify-native-local-source-uri",
-        "data-studify-native-local-uri",
-        "data-studify-native-local-playing",
-        "data-studify-native-local-paused",
-        "data-studify-native-local-map-method",
-        "data-studify-native-local-unavailable-reason"
-      ].forEach(function remove(name) { row.removeAttribute(name); });
+  function clearRowEnhancement(row) {
+    if (!row) return;
+    [
+      "data-studify-native-local-row",
+      "data-studify-native-local-playable",
+      "data-studify-native-local-source-uri",
+      "data-studify-native-local-uri",
+      "data-studify-native-local-playing",
+      "data-studify-native-local-paused",
+      "data-studify-native-local-map-method",
+      "data-studify-native-local-unavailable-reason"
+    ].forEach(function remove(name) { row.removeAttribute(name); });
+  }
+
+  function restoreControlsWithin(root) {
+    if (!root) {
+      restoreControls();
+      return;
+    }
+    Array.from(state.controlledNodes).forEach(function restoreScoped(control) {
+      const detached = global.document.body && typeof global.document.body.contains === "function" &&
+        !global.document.body.contains(control);
+      if (detached || (typeof root.contains === "function" && root.contains(control))) restoreControl(control);
     });
+  }
+
+  function clearEnhancements(root) {
+    const scope = root && typeof root.querySelectorAll === "function" ? root : global.document;
+    restoreControlsWithin(root || null);
+    Array.prototype.forEach.call(scope.querySelectorAll(ENHANCED_SELECTOR), clearRowEnhancement);
     state.playableRowCount = 0;
     state.unavailableRowCount = 0;
     state.enhancedRowCount = 0;
+    state.visibleNativeRowCount = 0;
     state.fullyVisiblePlayableRowCount = 0;
     state.activeAccentRowCount = 0;
+    if (!root || root === state.renderedHost) {
+      state.lastRenderSignature = "";
+      state.lastRenderedRoute = "";
+      state.lastRenderedMappingGeneration = 0;
+      state.renderedRows = [];
+      state.renderedHost = null;
+    }
   }
 
   function rowIdentityText(row) {
@@ -761,20 +997,72 @@
     return values.join(" ");
   }
 
+  function canonicalTrackUriFromRowProps(props) {
+    if (!props || typeof props !== "object") return "";
+    const candidates = [
+      props.uri,
+      props.item && props.item.uri,
+      props.track && props.track.uri,
+      props.spec && props.spec._path && props.spec._path[0] && props.spec._path[0].uri,
+      props.menu && props.menu.props && props.menu.props.item && props.menu.props.item.uri,
+      props.children && props.children.props && props.children.props.uri
+    ];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const uri = canonicalTrackUri(candidates[index]);
+      if (uri) return uri;
+    }
+    return "";
+  }
+
+  function reactTrackUriFromRow(row) {
+    if (!row || typeof Object.getOwnPropertyNames !== "function") return "";
+    let fiber = null;
+    try {
+      const key = Object.getOwnPropertyNames(row).find(function reactFiberKey(name) {
+        return /^__reactFiber\$/.test(name);
+      });
+      fiber = key ? row[key] : null;
+    } catch (_) {
+      return "";
+    }
+    for (let level = 0; fiber && level < 10; level += 1) {
+      const uri = canonicalTrackUriFromRowProps(fiber.memoizedProps) ||
+        canonicalTrackUriFromRowProps(fiber.pendingProps);
+      if (uri) return uri;
+      fiber = fiber.return;
+    }
+    return "";
+  }
+
+  function rowTrackUri(row) {
+    const identity = rowIdentityText(row);
+    const match = identity.match(/(?:spotify:track:|\/track\/)([A-Za-z0-9]{22})/i);
+    return match ? "spotify:track:" + match[1] : reactTrackUriFromRow(row);
+  }
+
+  function rowTitleText(row) {
+    const node = row && row.querySelector && row.querySelector(
+      "[data-testid='track-title'],.main-trackList-rowMainContentTitle,a[href*='/track/']"
+    );
+    return normalizeText(node && (node.textContent || node.innerText) || "");
+  }
+
   function mapNativeRows(rows, playlistState) {
     const used = new Set();
     return rows.map(function mapRow(row) {
-      const identity = rowIdentityText(row);
-      let candidates = playlistState.tracks.filter(function uriMatch(track) {
-        return !used.has(track.sourceUri) && (identity.indexOf(track.sourceUri) >= 0 || identity.indexOf(track.sourceUri.split(":").pop()) >= 0);
-      });
-      let method = "uri";
+      const rowUri = rowTrackUri(row);
+      let candidates = [];
+      if (rowUri) {
+        const track = playlistState.trackBySourceUri.get(rowUri);
+        if (track && !used.has(track.sourceUri)) candidates = [track];
+      }
+      let method = rowIdentityText(row).match(/(?:spotify:track:|\/track\/)([A-Za-z0-9]{22})/i) ? "uri" : "react-uri";
       if (candidates.length !== 1) {
         const text = normalizeText(row.textContent || row.innerText || "");
-        candidates = playlistState.tracks.filter(function textMatch(track) {
+        const title = rowTitleText(row);
+        const possibleTitles = title ? (playlistState.tracksByTitle.get(title) || []) : [];
+        candidates = possibleTitles.filter(function textMatch(track) {
           if (used.has(track.sourceUri)) return false;
-          const title = normalizeText(track.title);
-          if (!title || text.indexOf(title) < 0) return false;
           const artists = track.artists.map(normalizeText).filter(Boolean);
           return !artists.length || artists.some(function artist(name) { return text.indexOf(name) >= 0; });
         });
@@ -787,21 +1075,83 @@
   }
 
   function nativeRows() {
-    const root = playlistRoot() || global.document;
+    const root = trackListRoot() || playlistRoot() || global.document;
     return Array.prototype.slice.call(root.querySelectorAll(ROW_SELECTOR)).filter(function trackRow(row) {
       const text = normalizeText(row.textContent || "");
-      return text && !/^(# )?title album|date added|custom order$/.test(text);
+      if (!text || /^(# )?title album|date added|custom order$/.test(text)) return false;
+      return visibleElement(row);
     });
+  }
+
+  function sameRowNodes(left, right) {
+    if (!Array.isArray(left) || left.length !== right.length) return false;
+    return right.every(function same(row, index) { return left[index] === row; });
+  }
+
+  function beginRowMountCycle(timestamp) {
+    const mountedAt = Number(timestamp) || now();
+    if (!state.pendingRowMountAt || mountedAt < state.pendingRowMountAt) {
+      state.pendingRowMountAt = mountedAt;
+    }
+    if (!state.firstNativeRowMountedAt) state.firstNativeRowMountedAt = mountedAt;
+  }
+
+  function completeRowMountCycle(timestamp) {
+    if (!state.pendingRowMountAt) return;
+    const completedAt = Number(timestamp) || now();
+    const latency = Math.max(0, completedAt - state.pendingRowMountAt);
+    state.allVisibleRowsClassifiedAt = completedAt;
+    state.lastClassificationLatencyMs = latency;
+    state.classificationLatenciesMs.push(latency);
+    if (state.classificationLatenciesMs.length > 100) state.classificationLatenciesMs.shift();
+    state.pendingRowMountAt = 0;
   }
 
   function playerSnapshot() {
     const player = spotifyPlayer();
+    const playerApi = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.PlayerAPI;
+    let apiState = null;
     let item = null;
-    let playing = false;
-    try { item = player && player.data && player.data.item || null; } catch (_) {}
-    try { playing = Boolean(player && typeof player.isPlaying === "function" ? player.isPlaying() : player && player.data && player.data.isPaused === false); } catch (_) {}
+    let paused = null;
+    let buffering = false;
+    let progressMs = 0;
+    try {
+      const candidate = playerApi && typeof playerApi.getState === "function" ? playerApi.getState() : null;
+      apiState = candidate && typeof candidate.then !== "function" ? candidate : null;
+    } catch (_) {}
+    try { item = apiState && apiState.item || player && player.data && player.data.item || null; } catch (_) {}
+    try {
+      if (apiState && typeof apiState.isPaused === "boolean") paused = apiState.isPaused;
+      else if (player && player.data && typeof player.data.isPaused === "boolean") paused = player.data.isPaused;
+      else if (player && typeof player.isPlaying === "function") paused = !Boolean(player.isPlaying());
+    } catch (_) {}
+    try {
+      buffering = apiState && typeof apiState.isBuffering === "boolean"
+        ? apiState.isBuffering
+        : Boolean(player && player.data && player.data.isBuffering === true);
+    } catch (_) {}
+    try {
+      progressMs = Number(player && typeof player.getProgress === "function"
+        ? player.getProgress()
+        : player && player.data && (player.data.progressMs != null ? player.data.progressMs : player.data.progress)) || 0;
+    } catch (_) {}
     const restriction = String(item && item.metadata && item.metadata.availability_restrictions || "");
-    return { localUri: localTrackUri(item), playing: playing, restriction: restriction };
+    const localUri = localTrackUri(item);
+    const identityState = Object.assign({}, player && player.data || {}, apiState || {});
+    const context = identityState.context || {};
+    const unavailable = Boolean(localUri) &&
+      /local_file_not_found|not_available|unavailable|restricted/i.test(restriction);
+    return {
+      localUri: localUri,
+      playbackId: String(identityState.playbackId || identityState.playback_id || ""),
+      sessionId: String(identityState.sessionId || identityState.session_id || ""),
+      contextUri: String(identityState.contextUri || context.uri || ""),
+      playing: Boolean(localUri && paused === false && !buffering && !unavailable),
+      paused: paused,
+      buffering: buffering,
+      restriction: restriction,
+      progressMs: progressMs
+    };
   }
 
   function observeLocalFileRestriction(sourceUri) {
@@ -859,7 +1209,9 @@
 
   function syncPlayingRows(options) {
     if (state.presentationSuspended) return false;
-    const snapshot = playerSnapshot();
+    const snapshot = options && options.snapshot && options.snapshot.localUri
+      ? options.snapshot
+      : playerSnapshot();
     const sourceUri = state.sourceByLocal.get(snapshot.localUri) || (snapshot.localUri === state.activeLocalUri ? state.activeSourceTrackUri : "");
     if (/local_file_not_found/i.test(snapshot.restriction)) {
       observeLocalFileRestriction(sourceUri);
@@ -872,8 +1224,11 @@
     if (snapshot.localUri && state.activePlaylistUri && !playlistOwnsLocalUri(state.activePlaylistUri, snapshot.localUri)) {
       state.activePlaylistUri = "";
     }
-    Array.prototype.forEach.call(global.document.querySelectorAll(ENHANCED_SELECTOR), function sync(row) {
+    let matchedActiveRow = false;
+    const enhancedRows = Array.prototype.slice.call(global.document.querySelectorAll(ENHANCED_SELECTOR));
+    enhancedRows.forEach(function sync(row) {
       const same = Boolean(sourceUri && row.getAttribute("data-studify-native-local-source-uri") === sourceUri);
+      if (same) matchedActiveRow = true;
       setAttributeIfChanged(row, "data-studify-native-local-playing", same && snapshot.playing ? "true" : "false");
       setAttributeIfChanged(row, "data-studify-native-local-paused", same && !snapshot.playing ? "true" : "false");
       if (row.getAttribute("data-studify-native-local-playable") === "true") {
@@ -895,22 +1250,60 @@
     });
     syncPlaylistHeader(snapshot);
     updateVisualDiagnostics();
-    if (options && options.confirmedPresentation) {
+    if ((options && options.confirmedPresentation) || (matchedActiveRow && state.presentationConfirmationPending)) {
       state.presentationAppliedAt = Date.now();
       state.presentationApplyCount += 1;
+      if (matchedActiveRow) state.presentationConfirmationPending = false;
     }
     return true;
   }
 
+  function nativeRowSignature(rows, uri) {
+    return [
+      uri,
+      state.mappingGeneration,
+      rows.map(function rowIdentity(row) {
+        return [
+          row.getAttribute && row.getAttribute("aria-rowindex") || "",
+          rowTrackUri(row).split(":").pop() || "",
+          rowTitleText(row)
+        ].join(":");
+      }).join("|")
+    ].join(";");
+  }
+
+  function finishRender(startedAt, result) {
+    const duration = Math.max(0, now() - startedAt);
+    state.lastRenderDurationMs = duration;
+    state.totalRenderDurationMs += duration;
+    state.maxRenderDurationMs = Math.max(state.maxRenderDurationMs, duration);
+    state.completedRenderCount += 1;
+    return result;
+  }
+
   function renderRows(options) {
-    if (state.destroyed) return { ok: false, reason: "destroyed" };
+    const startedAt = now();
+    if (state.destroyed) return finishRender(startedAt, { ok: false, reason: "destroyed" });
     if (state.presentationSuspended) {
       state.renderPending = true;
-      return { ok: true, reason: "transport-transition", mappedCount: state.enhancedRowCount, presentationApplied: false };
+      return finishRender(startedAt, { ok: true, reason: "transport-transition", mappedCount: state.enhancedRowCount, presentationApplied: false });
     }
-    clearEnhancements();
-    if (mode() !== "offline") return { ok: true, reason: "online", mappedCount: 0 };
+    if (mode() !== "offline") {
+      clearEnhancements();
+      return finishRender(startedAt, { ok: true, reason: "online", mappedCount: 0 });
+    }
     const uri = currentPlaylistUri();
+    if (uri !== state.lastRenderedRoute) {
+      state.routeChangedAt = now();
+      state.firstNativeRowMountedAt = 0;
+      state.firstRowClassifiedAt = 0;
+      state.allVisibleRowsClassifiedAt = 0;
+      state.lastClassificationLatencyMs = null;
+      state.pendingRowMountAt = 0;
+      state.classificationLatenciesMs = [];
+      state.lastRenderSignature = "";
+      state.renderedRows = [];
+    }
     state.currentPlaylistUri = uri;
     const playlistState = state.playlistStates.get(uri);
     state.currentPlaylistKind = playlistState && playlistState.kind || "";
@@ -918,35 +1311,90 @@
     state.nativeRoutePrepared = false;
     if (!playlistState) {
       state.lastFailureReason = uri ? "playlist-not-cached" : "not-on-playlist-route";
-      return { ok: false, reason: state.lastFailureReason, mappedCount: 0 };
+      return finishRender(startedAt, { ok: false, reason: state.lastFailureReason, mappedCount: 0 });
     }
     ensureStyle();
+    const host = playlistRoot();
+    if (state.renderedHost && state.renderedHost !== host) clearEnhancements(state.renderedHost);
     const rows = nativeRows();
+    state.visibleNativeRowCount = rows.length;
     if (!rows.length) {
       state.lastFailureReason = "native-route-unavailable";
-      return { ok: false, reason: state.lastFailureReason, mappedCount: 0 };
+      return finishRender(startedAt, { ok: false, reason: state.lastFailureReason, mappedCount: 0 });
+    }
+    const rowNodesUnchanged = sameRowNodes(state.renderedRows, rows);
+    if (!rowNodesUnchanged) beginRowMountCycle(now());
+    const signature = nativeRowSignature(rows, uri);
+    if (!(options && options.force === true) &&
+        signature === state.lastRenderSignature &&
+        rowNodesUnchanged &&
+        state.lastRenderedRoute === uri &&
+        state.lastRenderedMappingGeneration === state.mappingGeneration) {
+      state.skippedRenderCount += 1;
+      syncPlayingRows(options);
+      return finishRender(startedAt, {
+        ok: state.enhancedRowCount > 0,
+        reason: state.lastFailureReason || "unchanged",
+        mappedCount: state.enhancedRowCount,
+        presentationApplied: true,
+        skipped: true
+      });
     }
     state.nativeRoutePrepared = true;
     const mapped = mapNativeRows(rows, playlistState);
+    const mappedRowsForSnapshot = new Set(mapped.map(function snapshotRow(entry) { return entry.row; }));
+    state.renderSnapshots.push({
+      at: now(),
+      route: uri,
+      rowCount: rows.length,
+      mappedCount: mapped.length,
+      rows: rows.map(function snapshotIdentity(row) {
+        return {
+          rowIndex: String(row.getAttribute && row.getAttribute("aria-rowindex") || ""),
+          title: rowTitleText(row),
+          mapped: mappedRowsForSnapshot.has(row)
+        };
+      })
+    });
+    if (state.renderSnapshots.length > 20) state.renderSnapshots.shift();
+    const mappedRows = new Set(mapped.map(function row(entry) { return entry.row; }));
+    Array.prototype.forEach.call(host.querySelectorAll(ENHANCED_SELECTOR), function clearStale(row) {
+      if (!mappedRows.has(row)) clearRowEnhancement(row);
+    });
     mapped.forEach(function annotate(entry) {
       const row = entry.row;
       const track = entry.track;
-      row.setAttribute("data-studify-native-local-row", "true");
-      row.setAttribute("data-studify-native-local-playable", track.playable ? "true" : "false");
-      row.setAttribute("data-studify-native-local-source-uri", track.sourceUri);
-      row.setAttribute("data-studify-native-local-uri", track.localUri || "");
-      row.setAttribute("data-studify-native-local-map-method", entry.method);
-      row.setAttribute("data-studify-native-local-unavailable-reason", track.reason || "");
+      setAttributeIfChanged(row, "data-studify-native-local-row", "true");
+      setAttributeIfChanged(row, "data-studify-native-local-playable", track.playable ? "true" : "false");
+      setAttributeIfChanged(row, "data-studify-native-local-source-uri", track.sourceUri);
+      setAttributeIfChanged(row, "data-studify-native-local-uri", track.localUri || "");
+      setAttributeIfChanged(row, "data-studify-native-local-map-method", entry.method);
+      setAttributeIfChanged(row, "data-studify-native-local-unavailable-reason", track.reason || "");
     });
     state.playableRowCount = mapped.filter(function playable(entry) { return entry.track.playable; }).length;
     state.unavailableRowCount = mapped.filter(function unavailable(entry) { return !entry.track.playable; }).length;
     state.enhancedRowCount = mapped.length;
     state.lastFailureReason = mapped.length ? "" : "native-rows-unmapped";
+    state.lastRenderSignature = signature;
+    state.lastRenderedRoute = uri;
+    state.lastRenderedMappingGeneration = state.mappingGeneration;
+    state.renderedRows = rows.slice();
+    state.renderedHost = host;
+    if (mapped.length && !state.firstRowClassifiedAt) state.firstRowClassifiedAt = now();
+    if (mapped.length === rows.length) {
+      completeRowMountCycle(now());
+    }
     const presentationApplied = syncPlayingRows(options);
-    return { ok: mapped.length > 0, reason: state.lastFailureReason || "ok", mappedCount: mapped.length, presentationApplied: presentationApplied };
+    return finishRender(startedAt, {
+      ok: mapped.length > 0,
+      reason: state.lastFailureReason || "ok",
+      mappedCount: mapped.length,
+      presentationApplied: presentationApplied
+    });
   }
 
   function scheduleRender(delay) {
+    state.scheduledRenderCount += 1;
     if (state.presentationSuspended) {
       state.renderPending = true;
       return;
@@ -962,7 +1410,7 @@
         return;
       }
       renderRows();
-    }, Number(delay || 80));
+    }, Math.max(0, Number(delay == null ? 16 : delay)));
   }
 
   async function refresh(options) {
@@ -990,7 +1438,7 @@
       const deadline = Date.now() + Math.max(0, Number(options && options.timeoutMs || 0));
       const wanted = new Set(options && Array.isArray(options.waitForSourceUris) ? options.waitForSourceUris.map(canonicalTrackUri).filter(Boolean) : []);
       do {
-        await queryAndRebuildMappings(api);
+        await queryAndRebuildMappings(api, options && options.mappingSource || "refreshed");
         const allWanted = !wanted.size || Array.from(wanted).every(function mapped(uri) { return state.localBySource.has(uri); });
         if (allWanted || Date.now() >= deadline) break;
         await new Promise(function wait(resolve) { global.setTimeout(resolve, 250); });
@@ -1111,11 +1559,10 @@
       throw new Error("spotify-local-files-api-unavailable");
     }
     if (state.refreshPromise) await state.refreshPromise;
-    await queryAndRebuildMappings(api);
+    await queryAndRebuildMappings(api, "playback-revalidation");
     const playlistState = state.playlistStates.get(playlistUri);
-    const playlistTrack = playlistState && playlistState.tracks.find(function matches(track) {
-      return track.sourceUri === sourceUri && track.playable;
-    });
+    const indexedPlaylistTrack = playlistState && playlistState.trackBySourceUri.get(sourceUri);
+    const playlistTrack = indexedPlaylistTrack && indexedPlaylistTrack.playable ? indexedPlaylistTrack : null;
     const mapping = state.localBySource.get(sourceUri);
     const queueTracks = playlistState && playlistState.tracks.filter(function playable(track) { return track.playable; }) || [];
     const queueValid = Boolean(playlistState && playlistState.queueItems.length && queueTracks.length === playlistState.queueItems.length && queueTracks.every(function valid(track) {
@@ -1156,16 +1603,56 @@
       playlistUri: state.activePlaylistUri,
       sourceUri: state.activeSourceTrackUri,
       localUri: state.activeLocalUri,
-      contextUri: state.lastContextUri
+      contextUri: state.lastContextUri,
+      queueSourceUris: state.lastQueueSourceUris.slice(),
+      queueFingerprint: state.activeQueueFingerprint
     };
     beginTransportTransition("play");
+    state.presentationConfirmationPending = true;
     try {
       const validated = await revalidatePlaybackSelection(sourceUri, uri);
       const validatedPlaylistState = validated.playlistState;
       const validatedMapping = validated.mapping;
-      await pauseActiveRemoteItem(api);
+      const targetQueueSources = validatedPlaylistState.tracks.filter(function playable(track) {
+        return track.playable;
+      }).map(function source(track) {
+        return track.sourceUri;
+      });
+      const targetPosition = targetQueueSources.indexOf(sourceUri);
+      const ownership = connectOwnership();
+      if (!ownership || typeof ownership.validatePlaybackState !== "function") {
+        throw new Error("connect-ownership-adapter-unavailable");
+      }
+      const ownershipValidation = await Promise.resolve(ownership.validatePlaybackState({
+        sourcePlaylistUri: uri,
+        sourceTrackUri: sourceUri,
+        expectedLocalUri: localTrackUri(validatedMapping.localTrack),
+        contextUri: LOCAL_FILES_CONTEXT_URI
+      }));
+      if (!ownershipValidation || ownershipValidation.ok !== true) {
+        throw new Error(ownershipValidation && ownershipValidation.failureReason || "connect-ownership-validation-failed");
+      }
+      // A confirmed isolated renderer may create its own Local Files queue, but
+      // the account-level current item can still belong to another device. Only
+      // a confirmed local Connect owner may receive this compatibility pause.
+      if (ownershipValidation.mayPauseAccountItem === true) {
+        await pauseActiveRemoteItem(api);
+      }
       state.playRequestCount += 1;
       state.lastTransportAction = "play";
+      state.previousActivePlaylistUri = previous.playlistUri;
+      state.previousQueueSourceUris = previous.queueSourceUris.slice();
+      state.previousQueueFingerprint = previous.queueFingerprint;
+      state.lastQueueSourceUris = targetQueueSources.slice();
+      state.activeQueueFingerprint = uri + "|" + targetQueueSources.join("|");
+      state.selectedQueuePosition = targetPosition >= 0 ? targetPosition + 1 : 0;
+      state.targetPredecessorSourceUri = targetPosition > 0 ? targetQueueSources[targetPosition - 1] : "";
+      state.restartPositionMs = null;
+      if (previous.playlistUri && previous.playlistUri !== uri) {
+        state.contextSwitchCount += 1;
+        state.lastContextSwitchFrom = previous.playlistUri;
+        state.lastContextSwitchTo = uri;
+      }
       state.activePlaylistUri = uri;
       state.activeSourceTrackUri = sourceUri;
       state.activeLocalUri = localTrackUri(validatedMapping.localTrack);
@@ -1177,10 +1664,28 @@
       ));
       const snapshot = await waitForPlayer(true, state.activeLocalUri, 1800);
       if (!snapshot.playing || snapshot.localUri !== state.activeLocalUri) throw new Error("spotify-local-files-playback-not-started");
+      if (typeof ownership.confirmLocalPlaybackSession !== "function") {
+        throw new Error("connect-local-session-confirmation-unavailable");
+      }
+      // PlayerAPI.play creates a fresh Spotify playback/session identity. Rebind
+      // the already-authorized local owner token before accepting player events
+      // so a previous local item cannot leave stale row state behind.
+      const confirmedSession = await Promise.resolve(ownership.confirmLocalPlaybackSession({
+        playbackId: snapshot.playbackId,
+        sessionId: snapshot.sessionId,
+        contextUri: snapshot.contextUri || LOCAL_FILES_CONTEXT_URI,
+        expectedLocalUri: snapshot.localUri,
+        sourcePlaylistUri: uri,
+        sourceTrackUri: sourceUri
+      }));
+      if (!confirmedSession || confirmedSession.ok !== true) {
+        throw new Error(confirmedSession && confirmedSession.failureReason || "connect-local-session-confirmation-failed");
+      }
+      state.restartPositionMs = snapshot.progressMs;
       state.lastFailureReason = "";
       state.lastActivationFailureReason = "";
       finishActivation();
-      await finishTransportTransition(true);
+      await finishTransportTransition(true, snapshot);
       return { ok: true, action: "play", sourceTrackUri: sourceUri, localUri: state.activeLocalUri, playlistUri: uri, contextUri: state.lastContextUri, queueCount: validatedPlaylistState.queueItems.length };
     }
     catch (error) {
@@ -1190,9 +1695,12 @@
       state.activeSourceTrackUri = previous.sourceUri;
       state.activeLocalUri = previous.localUri;
       state.lastContextUri = previous.contextUri;
+      state.lastQueueSourceUris = previous.queueSourceUris.slice();
+      state.activeQueueFingerprint = previous.queueFingerprint;
       state.lastFailureReason = reason;
       state.lastActivationFailureReason = reason;
       state.lastTransportAction = "failed";
+      state.presentationConfirmationPending = false;
       finishActivation();
       await finishTransportTransition(false);
       throw error;
@@ -1218,6 +1726,7 @@
     else state.resumeRequestCount += 1;
     state.lastTransportAction = action;
     beginTransportTransition(action);
+    state.presentationConfirmationPending = true;
     try {
       // PlayerAPI.pause/resume accept an optional native origin enum. The
       // local_files feature identifier belongs to PlayerAPI.play's options,
@@ -1228,7 +1737,7 @@
       state.lastFailureReason = "";
       state.lastActivationFailureReason = "";
       finishActivation();
-      await finishTransportTransition(true);
+      await finishTransportTransition(true, next);
       return { ok: true, action: action, playlistUri: state.activePlaylistUri, sourceTrackUri: state.activeSourceTrackUri, localUri: state.activeLocalUri, contextUri: state.lastContextUri };
     }
     catch (error) {
@@ -1237,6 +1746,7 @@
       state.lastFailureReason = reason;
       state.lastActivationFailureReason = reason;
       state.lastTransportAction = "failed";
+      state.presentationConfirmationPending = false;
       finishActivation();
       await finishTransportTransition(false);
       throw error;
@@ -1341,7 +1851,7 @@
     if (row && isRowPlayActivation(event, row)) {
       const sourceUri = row.getAttribute("data-studify-native-local-source-uri") || "";
       stopNativeActivation(event);
-      if (!claimGesture("row:" + sourceUri)) return;
+      if (!claimGesture("row:" + currentPlaylistUri() + ":" + sourceUri)) return;
       if (row.getAttribute("data-studify-native-local-playable") !== "true") {
         showFailure("This track has not been downloaded.");
         return;
@@ -1389,20 +1899,117 @@
     catch (_) {}
   }
 
+  function connectFilteredPlayerEvent(name) {
+    return function handlePlayerEvent() {
+      const ownership = connectOwnership();
+      if (!ownership || typeof ownership.validatePlayerEvent !== "function") {
+        state.lastFailureReason = "connect-ownership-adapter-unavailable";
+        return;
+      }
+      const snapshot = playerSnapshot();
+      Promise.resolve(ownership.validatePlayerEvent({
+        event: name,
+        playbackId: snapshot.playbackId,
+        sessionId: snapshot.sessionId,
+        expectedLocalUri: snapshot.localUri,
+        contextUri: snapshot.contextUri
+      })).then(function accepted(result) {
+        if (!result || result.ok !== true) return;
+        syncPlayingRows();
+      }).catch(function rejected(error) {
+        state.lastFailureReason = error && error.message || "connect-player-event-validation-failed";
+      });
+    };
+  }
+
   function addLifecycleListener(target, name, handler, options) {
     if (!target || typeof target.addEventListener !== "function") return;
     target.addEventListener(name, handler, options);
     state.lifecycleListeners.push({ target: target, name: name, handler: handler, options: options });
   }
 
+  function nodeTouchesNativeRows(node) {
+    if (!node || typeof node !== "object") return false;
+    if (typeof node.matches === "function" && node.matches(ROW_SELECTOR)) return true;
+    if (typeof node.closest === "function" && node.closest(ROW_SELECTOR)) return true;
+    return Boolean(typeof node.querySelector === "function" && node.querySelector(ROW_SELECTOR));
+  }
+
+  function relevantRowMutations(records) {
+    return (records || []).some(function relevant(record) {
+      if (nodeTouchesNativeRows(record && record.target)) return true;
+      return Array.prototype.some.call(record && record.addedNodes || [], nodeTouchesNativeRows) ||
+        Array.prototype.some.call(record && record.removedNodes || [], nodeTouchesNativeRows);
+    });
+  }
+
+  function bindPlaylistObserver() {
+    if (!global.MutationObserver || state.destroyed) return false;
+    const root = centerRoot() || playlistRoot();
+    if (!root) return false;
+    if (state.observer && state.observerRoot === root) return true;
+    if (state.observer) state.observer.disconnect();
+    state.observerRoot = root;
+    state.observer = new global.MutationObserver(function changed(records) {
+      state.observerCallbackCount += 1;
+      if (!relevantRowMutations(records)) {
+        state.observerIgnoredCount += 1;
+        return;
+      }
+      state.observerRelevantCount += 1;
+      const rows = nativeRows();
+      const rowsChanged = Boolean(rows.length && !sameRowNodes(state.renderedRows, rows));
+      if (rowsChanged) {
+        beginRowMountCycle(now());
+        if (mode() === "offline" && warmMappingsAvailable() && !state.presentationSuspended) {
+          state.incrementalRenderCount += 1;
+          renderRows({ incrementalMount: true });
+        }
+      }
+      // Keep one delayed consistency pass for removals, React node reuse, and
+      // presentation state that changes after the mount callback.
+      scheduleRender(16);
+    });
+    state.observer.observe(root, { childList: true, subtree: true });
+    return true;
+  }
+
+  function scheduleObserverBind() {
+    if (state.observerBindTimer) return;
+    state.observerBindTimer = global.setTimeout(function bindLater() {
+      state.observerBindTimer = 0;
+      bindPlaylistObserver();
+    }, 0);
+  }
+
+  function markRouteChanged() {
+    state.routeChangedAt = now();
+    state.firstNativeRowMountedAt = 0;
+    state.firstRowClassifiedAt = 0;
+    state.allVisibleRowsClassifiedAt = 0;
+    state.lastClassificationLatencyMs = null;
+    state.pendingRowMountAt = 0;
+    state.classificationLatenciesMs = [];
+    state.lastRenderSignature = "";
+    state.renderedRows = [];
+    scheduleObserverBind();
+    scheduleRender(16);
+  }
+
   function installLifecycle() {
     addLifecycleListener(global.document, "click", interceptActivation, true);
     addLifecycleListener(global.document, "dblclick", interceptActivation, true);
-    addLifecycleListener(global, "studify:download-cache-updated", function cacheUpdated() { refresh({ requestIndex: true, timeoutMs: 5000 }); });
-    addLifecycleListener(global, "popstate", function routeChanged() { scheduleRender(120); });
+    addLifecycleListener(global, "studify:download-cache-updated", function cacheUpdated() {
+      state.mappingCacheFingerprint = "";
+      state.mappingSource = "stale-cache";
+      refresh({ requestIndex: true, timeoutMs: 5000, mappingSource: "cache-update" });
+    });
+    addLifecycleListener(global, "popstate", markRouteChanged);
     addLifecycleListener(global, "studify:modechange", function modeChanged(event) {
       const next = event && event.detail && event.detail.mode || mode();
       if (next === "offline") {
+        state.modeChangeReceivedAt = now();
+        if (nativeRows().length) beginRowMountCycle(state.modeChangeReceivedAt);
         state.offlineRenderSequence += 1;
         beginTransportTransition("native-offline-render");
       }
@@ -1416,11 +2023,19 @@
     addLifecycleListener(global, "studify:offlinechange", function connectivityChanged(event) {
       const offline = Boolean(event && event.detail && event.detail.offline);
       if (!offline) return;
+      state.offlineChangeReceivedAt = now();
       const sequence = state.offlineRenderSequence;
-      const expectedPlaylistUri = currentPlaylistUri();
+      scheduleObserverBind();
       Promise.resolve().then(async function settleNativeOfflineRender() {
         if (sequence !== state.offlineRenderSequence || mode() !== "offline") return;
-        await refresh({ timeoutMs: 3000 });
+        if (warmMappingsAvailable()) {
+          state.mappingSource = "warm";
+          state.warmRenderCount += 1;
+        }
+        else {
+          state.coldRefreshCount += 1;
+          await refresh({ timeoutMs: 3000, mappingSource: "offline-cold-refresh" });
+        }
         if (sequence !== state.offlineRenderSequence || mode() !== "offline") return;
         if (state.presentationSuspended && state.transportTransition === "native-offline-render") {
           await finishTransportTransition(true);
@@ -1431,16 +2046,15 @@
         cancelTransportTransition();
       });
     });
-    if (global.MutationObserver && global.document.body) {
-      state.observer = new global.MutationObserver(function changed() { scheduleRender(100); });
-      state.observer.observe(global.document.body, { childList: true, subtree: true });
-    }
+    bindPlaylistObserver();
     try {
       const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
-      if (history && typeof history.listen === "function") state.historyUnlisten = history.listen(function changed() { scheduleRender(100); });
+      if (history && typeof history.listen === "function") state.historyUnlisten = history.listen(markRouteChanged);
     }
     catch (_) {}
-    ["songchange", "onplaypause", "onprogress"].forEach(function listen(name) { addPlayerListener(name, syncPlayingRows); });
+    ["songchange", "onplaypause", "onprogress"].forEach(function listen(name) {
+      addPlayerListener(name, connectFilteredPlayerEvent(name));
+    });
   }
 
   function getState() {
@@ -1483,6 +2097,7 @@
       playableRowCount: state.playableRowCount,
       unavailableRowCount: state.unavailableRowCount,
       enhancedRowCount: state.enhancedRowCount,
+      visibleNativeRowCount: state.visibleNativeRowCount,
       fullyVisiblePlayableRowCount: state.fullyVisiblePlayableRowCount,
       activeAccentRowCount: state.activeAccentRowCount,
       currentPlaylistUri: state.currentPlaylistUri,
@@ -1493,6 +2108,7 @@
         : [],
       nativeRoutePrepared: state.nativeRoutePrepared,
       activePlaylistUri: state.activePlaylistUri,
+      previousActivePlaylistUri: state.previousActivePlaylistUri,
       activeSourceTrackUri: state.activeSourceTrackUri,
       activeLocalUri: state.activeLocalUri,
       activeLocalPath: activeMapping && activeMapping.path || "",
@@ -1510,6 +2126,16 @@
       routeAfterActivation: state.routeAfterActivation,
       playlistHeaderState: state.playlistHeaderState,
       lastContextUri: state.lastContextUri,
+      previousQueueSourceUris: state.previousQueueSourceUris.slice(),
+      lastQueueSourceUris: state.lastQueueSourceUris.slice(),
+      previousQueueFingerprint: state.previousQueueFingerprint,
+      activeQueueFingerprint: state.activeQueueFingerprint,
+      contextSwitchCount: state.contextSwitchCount,
+      lastContextSwitchFrom: state.lastContextSwitchFrom,
+      lastContextSwitchTo: state.lastContextSwitchTo,
+      selectedQueuePosition: state.selectedQueuePosition,
+      targetPredecessorSourceUri: state.targetPredecessorSourceUri,
+      restartPositionMs: state.restartPositionMs,
       lastFailureReason: state.lastActivationFailureReason || state.lastFailureReason,
       lastActivationFailureReason: state.lastActivationFailureReason,
       refreshCount: state.refreshCount,
@@ -1523,6 +2149,51 @@
       validatedMappings: validatedMappings,
       validatedMappingCount: validatedMappings.length,
       mappingInvalidatedCount: state.mappingInvalidatedCount,
+      mappingGeneration: state.mappingGeneration,
+      mappingCacheFingerprint: state.mappingCacheFingerprint,
+      mappingSource: state.mappingSource,
+      mappingReadyAt: state.mappingReadyAt,
+      performance: {
+        apiCallCounts: Object.assign({}, state.apiCallCounts),
+        apiCallDurationMs: Object.assign({}, state.apiCallDurationMs),
+        observerCallbackCount: state.observerCallbackCount,
+        observerRelevantCount: state.observerRelevantCount,
+        observerIgnoredCount: state.observerIgnoredCount,
+        incrementalRenderCount: state.incrementalRenderCount,
+        scheduledRenderCount: state.scheduledRenderCount,
+        completedRenderCount: state.completedRenderCount,
+        skippedRenderCount: state.skippedRenderCount,
+        totalRenderDurationMs: state.totalRenderDurationMs,
+        lastRenderDurationMs: state.lastRenderDurationMs,
+        maxRenderDurationMs: state.maxRenderDurationMs,
+        renderSnapshots: state.renderSnapshots.map(function copy(snapshot) {
+          return {
+            at: snapshot.at,
+            route: snapshot.route,
+            rowCount: snapshot.rowCount,
+            mappedCount: snapshot.mappedCount,
+            rows: snapshot.rows.map(function copyRow(row) { return Object.assign({}, row); })
+          };
+        }),
+        routeChangedAt: state.routeChangedAt,
+        modeChangeReceivedAt: state.modeChangeReceivedAt,
+        offlineChangeReceivedAt: state.offlineChangeReceivedAt,
+        firstNativeRowMountedAt: state.firstNativeRowMountedAt,
+        firstRowClassifiedAt: state.firstRowClassifiedAt,
+        allVisibleRowsClassifiedAt: state.allVisibleRowsClassifiedAt,
+        classificationLatencyMs: state.lastClassificationLatencyMs,
+        classificationLatencySamplesMs: state.classificationLatenciesMs.slice(),
+        classificationMedianMs: percentile(state.classificationLatenciesMs, 0.5),
+        classificationP95Ms: percentile(state.classificationLatenciesMs, 0.95),
+        classificationMaximumMs: state.classificationLatenciesMs.length
+          ? Math.max.apply(Math, state.classificationLatenciesMs)
+          : null,
+        pendingRowMountAt: state.pendingRowMountAt,
+        warmRenderCount: state.warmRenderCount,
+        coldRefreshCount: state.coldRefreshCount,
+        observerScoped: Boolean(state.observerRoot),
+        renderedRoute: state.lastRenderedRoute
+      },
       presentationAppliedAt: state.presentationAppliedAt,
       presentationApplyCount: state.presentationApplyCount,
       restrictionObservedAt: state.restrictionObservedAt,
@@ -1532,12 +2203,41 @@
     };
   }
 
+  function resetPerformanceMetrics() {
+    state.apiCallCounts = {};
+    state.apiCallDurationMs = {};
+    state.observerCallbackCount = 0;
+    state.observerRelevantCount = 0;
+    state.observerIgnoredCount = 0;
+    state.incrementalRenderCount = 0;
+    state.scheduledRenderCount = 0;
+    state.completedRenderCount = 0;
+    state.skippedRenderCount = 0;
+    state.totalRenderDurationMs = 0;
+    state.lastRenderDurationMs = 0;
+    state.maxRenderDurationMs = 0;
+    state.renderSnapshots = [];
+    state.routeChangedAt = 0;
+    state.modeChangeReceivedAt = 0;
+    state.offlineChangeReceivedAt = 0;
+    state.firstNativeRowMountedAt = 0;
+    state.firstRowClassifiedAt = 0;
+    state.allVisibleRowsClassifiedAt = 0;
+    state.lastClassificationLatencyMs = null;
+    state.pendingRowMountAt = 0;
+    state.classificationLatenciesMs = [];
+    state.warmRenderCount = 0;
+    state.coldRefreshCount = 0;
+    return getState().performance;
+  }
+
   function destroy() {
     state.destroyed = true;
     cancelTransportTransition();
     resetInteractionDedup();
     if (state.bootstrapTimer) global.clearTimeout(state.bootstrapTimer);
     if (state.renderTimer) global.clearTimeout(state.renderTimer);
+    if (state.observerBindTimer) global.clearTimeout(state.observerBindTimer);
     if (state.observer) state.observer.disconnect();
     state.lifecycleListeners.forEach(function remove(record) {
       if (!record.target || typeof record.target.removeEventListener !== "function") return;
@@ -1570,6 +2270,7 @@
     play: play,
     renderRows: renderRows,
     clearEnhancements: clearEnhancements,
+    resetPerformanceMetrics: resetPerformanceMetrics,
     getState: getState,
     destroy: destroy
   };
@@ -1578,7 +2279,7 @@
   function bootstrap() {
     if (state.destroyed) return;
     if (localFilesApi() && playerApi()) {
-      refresh({ timeoutMs: 1500 });
+      refresh({ timeoutMs: 1500, mappingSource: "bootstrap" });
       return;
     }
     state.bootstrapTimer = global.setTimeout(bootstrap, 400);

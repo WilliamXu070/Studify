@@ -135,16 +135,20 @@
     if (!node) return false;
     if (node.getAttribute && node.getAttribute("data-studify-download-control") === "true") return true;
     if (isStudifyOwned(node)) return false;
-    const label = normalize(textOf(node));
-    if (!label || /\b(go back|back|forward|top-bar-back-button|top-bar-forward-button|home|search)\b/i.test(label)) {
+    const controlLabel = normalize([
+      node.getAttribute && node.getAttribute("aria-label"),
+      node.getAttribute && node.getAttribute("title"),
+      node.getAttribute && node.getAttribute("data-testid")
+    ].filter(Boolean).join(" "));
+    if (!controlLabel || /\b(go back|back|forward|top-bar-back-button|top-bar-forward-button|home|search)\b/i.test(controlLabel)) {
       return false;
     }
     if (node.closest && node.closest("[data-testid='top-bar'],[data-testid='global-nav-bar'],header")) {
       return false;
     }
-    if (label.includes("download") || label.includes("offline")) return true;
+    if (/\b(download|offline)\b/i.test(controlLabel)) return true;
     const svgLabel = normalize(Array.from(node.querySelectorAll ? node.querySelectorAll("svg,path") : []).map(textOf).join(" "));
-    if (svgLabel.includes("download") || svgLabel.includes("offline")) return true;
+    if (/\b(download|offline)\b/i.test(svgLabel)) return true;
     return false;
   }
 

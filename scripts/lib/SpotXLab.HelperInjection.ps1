@@ -13,20 +13,21 @@ function Update-SpotXLabOfflineHelper {
     )
 
     $templatePath = Join-Path $LabRoot 'helpers\js-helper\offlineFixture.js'
-    $offlineFixtureModulePaths = @(
-        (Join-Path $LabRoot 'helpers\js-helper\spotxOfflineFixture\bootstrap.js')
-    )
-    $studifyModulePaths = @(
-        (Join-Path $LabRoot 'helpers\js-helper\studify\offlineSignal.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\modeStore.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\backendClient.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\nativeLocalFilesPlayback.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistIconCache.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\bridge.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\reactPatch.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\downloadInterceptor.js'),
-        (Join-Path $LabRoot 'helpers\js-helper\studify\playlistScrollCapture.js')
-    )
+    $helperSourceRoot = Join-Path $LabRoot 'helpers\js-helper'
+    $helperManifestPath = Join-Path $helperSourceRoot 'studify\helper-manifest.json'
+    if (-not (Test-Path -LiteralPath $helperManifestPath -PathType Leaf)) {
+        throw "Studify helper manifest not found: $helperManifestPath"
+    }
+    $helperManifest = Get-Content -LiteralPath $helperManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $helperManifest -or [int]$helperManifest.schemaVersion -ne 1) {
+        throw "Unsupported Studify helper manifest: $helperManifestPath"
+    }
+    $offlineFixtureModulePaths = @($helperManifest.offlineFixtureModules | ForEach-Object {
+        Join-Path $helperSourceRoot ([string]$_)
+    })
+    $studifyModulePaths = @($helperManifest.studifyModules | ForEach-Object {
+        Join-Path $helperSourceRoot ([string]$_)
+    })
     $archivePath = Join-Path (Join-Path $SpotifyPath 'Apps') 'xpui.spa'
 
     function Get-OfflineHelperFingerprint {
@@ -60,7 +61,7 @@ function Update-SpotXLabOfflineHelper {
             }
         }) -join ',')
 
-        $fingerprintSource = $templateHash + '|' + $offlineFixtureModuleHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v18'
+        $fingerprintSource = $templateHash + '|' + $offlineFixtureModuleHash + '|' + $studifyModuleHash + '|' + $fixtureHash + '|disable=' + $DisableOfflineHelper + '|v20'
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($fingerprintSource)
         $sha256 = [System.Security.Cryptography.SHA256]::Create()
         try {
@@ -148,12 +149,17 @@ function Update-SpotXLabOfflineHelper {
                 $reader.Dispose()
                 $stream.Dispose()
 
-                if ($content -match 'Spicetify\._renderNavLinks = \(list, isTouchScreenUi\) => \{\r?\n\tif \(!Spicetify\.React \|\| typeof Spicetify\.React\.useReducer !== "function"\) return null;\r?\n\tconst \[, refresh\] = Spicetify\.React\.useReducer') {
+                if ($content -match 'Spicetify\._renderNavLinks = \(list, isTouchScreenUi\) => \{\r?\n\treturn null;') {
                     continue
                 }
 
-                $renderPattern = 'Spicetify\._renderNavLinks = \(list, isTouchScreenUi\) => \{\r?\n(?:\treturn null;\r?\n|\tif \(!Spicetify\.React \|\| typeof Spicetify\.React\.useReducer !== "function"\) return null;\r?\n)*\tconst \[, refresh\] = Spicetify\.React\.useReducer'
-                $renderReplacement = "Spicetify._renderNavLinks = (list, isTouchScreenUi) => {`n`tif (!Spicetify.React || typeof Spicetify.React.useReducer !== `"function`") return null;`n`tconst [, refresh] = Spicetify.React.useReducer"
+                # This renderer is invoked from Spotify-owned render paths. Its
+                # conditional useReducer changes the hook count when the native
+                # Offline Home replaces the online tree, producing React error
+                # 310 and Spotify's generic error boundary. Custom nav links are
+                # not used by Studify, so keep the wrapper's safe no-op form.
+                $renderPattern = 'Spicetify\._renderNavLinks = \(list, isTouchScreenUi\) => \{\r?\n'
+                $renderReplacement = "Spicetify._renderNavLinks = (list, isTouchScreenUi) => {`n`treturn null;`n"
                 $patched = [regex]::Replace($content, $renderPattern, $renderReplacement, 1)
                 if ($patched -eq $content) {
                     continue

@@ -1,14 +1,24 @@
 {
   "id": "smoke-offline",
   "name": "Fast native Offline viewport and exact Desktop playback smoke",
-  "version": "6.0.0",
+  "version": "7.1.0",
   "requiredFlowIds": [
     "studify-native-offline-home-viewport",
+    "studify-native-offline-library-selection",
+    "studify-offline-row-render-performance",
+    "studify-offline-remote-owner-entry",
+    "studify-offline-local-playback-isolated",
+    "studify-online-reconnect-remote-wins",
     "studify-native-local-files-offline-row",
     "studify-native-local-files-offline-playlist-button"
   ],
   "flows": [
     { "id": "studify-native-offline-home-viewport", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-native-offline-library-selection", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-offline-row-render-performance", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
+    { "id": "studify-offline-remote-owner-entry", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "PreserveRemote" },
+    { "id": "studify-offline-local-playback-isolated", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-online-reconnect-remote-wins", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
     { "id": "studify-native-local-files-offline-row", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" },
     { "id": "studify-native-local-files-offline-playlist-button", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online" }
   ]

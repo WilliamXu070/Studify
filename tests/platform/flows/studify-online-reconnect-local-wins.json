@@ -1,0 +1,21 @@
+{
+  "id": "studify-online-reconnect-local-wins",
+  "description": "Return Windows Online and accept Windows as Spotify's settled owner without rebuilding its Local Files queue.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "NativeIsolation",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "online-reconnect-local-wins", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "prepare remote owner and isolated Windows", "action": "setVirtualConnectScenario", "localOnline": false, "remoteOnline": true, "activeOwner": "remote", "nativeIsolation": true },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "reconnect-local-wins" },
+    { "name": "enter Windows Offline", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "return Windows Online without transfer", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "Spotify settles Windows as winner", "action": "reconnectVirtualDevice", "device": "local", "winner": "local" },
+    { "name": "local owner wins reconnection", "assert": "studifyConnectReconnectLocalOwner", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture local-wins report", "action": "captureConnectivityReport", "label": "online-reconnect-local-wins" },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "Online recovery follows the Spotify-reported local winner and does not issue another transfer or queue start." }
+}

@@ -139,9 +139,35 @@ def _image(local: Any = "", remote: Any = "", candidates: Any = None, cache_root
     }
 
 
-def _music(local: Any = "", status: Any = "metadata", cache_root: Path | None = None) -> dict[str, str]:
+def _music(
+    local: Any = "",
+    status: Any = "metadata",
+    cache_root: Path | None = None,
+    details: Any = None,
+) -> dict[str, Any]:
     local_text = _split_location(local, cache_root)
-    return {"local": local_text, "status": "audio" if local_text else "metadata"}
+    result: dict[str, Any] = {
+        "local": local_text,
+        "status": "audio" if local_text else "metadata",
+    }
+    source = details if isinstance(details, dict) else {}
+    if not local_text:
+        return result
+    for field in (
+        "localRoot",
+        "duration",
+        "durationMs",
+        "size",
+        "mtime",
+        "mtimeMs",
+        "artworkIdentity",
+        "error",
+    ):
+        if field in source and source[field] is not None:
+            result[field] = source[field]
+    if isinstance(source.get("provenance"), dict):
+        result["provenance"] = dict(source["provenance"])
+    return result
 
 
 def _merge_images(current: Any, incoming: Any) -> dict[str, Any]:
@@ -216,6 +242,10 @@ def _normalize_v3(cache: dict[str, Any], cache_root: Path | None = None) -> dict
             "id": str(source.get("id") or uri.rsplit(":", 1)[-1]),
             "name": str(source.get("name") or "Spotify playlist"),
             "owner": str(source.get("owner") or source.get("ownerName") or ""),
+            "kind": str(source.get("kind") or ("liked-songs" if uri == "spotify:collection:tracks" else "playlist")),
+            "catalogSource": str(source.get("catalogSource") or ""),
+            "catalogSeenAt": str(source.get("catalogSeenAt") or ""),
+            "nativeMountedAt": str(source.get("nativeMountedAt") or ""),
             "image": _image(image.get("local"), image.get("remote"), image.get("candidates"), cache_root),
             "tracks": tracks,
         }
@@ -235,7 +265,7 @@ def _normalize_v3(cache: dict[str, Any], cache_root: Path | None = None) -> dict
             "authors": _unique_strings(source.get("authors") or source.get("artists") or source.get("artistList")),
             "album": str(source.get("album") or ""),
             "image": _image(image.get("local"), image.get("remote"), image.get("candidates"), cache_root),
-            "music": _music(music.get("local"), music.get("status"), cache_root),
+            "music": _music(music.get("local"), music.get("status"), cache_root, music),
             "lengthMs": source.get("lengthMs", source.get("durationMs")),
             "lengthText": str(source.get("lengthText") or source.get("duration") or ""),
             "playlists": _merge_memberships(source.get("playlists")),

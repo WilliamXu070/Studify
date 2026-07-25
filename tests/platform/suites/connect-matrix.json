@@ -1,0 +1,33 @@
+{
+  "id": "connect-matrix",
+  "name": "Virtual Spotify Connect multi-device ownership matrix",
+  "version": "1.0.0",
+  "requiredFlowIds": [
+    "studify-connect-online-single-owner",
+    "studify-offline-remote-owner-entry",
+    "studify-offline-remote-owner-fail-closed",
+    "studify-offline-local-playback-isolated",
+    "studify-offline-local-controls-isolated",
+    "studify-offline-ignore-remote-events",
+    "studify-offline-remote-transfer-rejected",
+    "studify-online-reconnect-remote-wins",
+    "studify-online-reconnect-local-wins",
+    "studify-both-devices-offline",
+    "studify-offline-unavailable-media-isolated",
+    "studify-connect-stale-device-state"
+  ],
+  "flows": [
+    { "id": "studify-connect-online-single-owner", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "TransferLocal" },
+    { "id": "studify-offline-remote-owner-entry", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "PreserveRemote" },
+    { "id": "studify-offline-remote-owner-fail-closed", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "RequireLocal" },
+    { "id": "studify-offline-local-playback-isolated", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-offline-local-controls-isolated", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-offline-ignore-remote-events", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-offline-remote-transfer-rejected", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-online-reconnect-remote-wins", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-online-reconnect-local-wins", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-both-devices-offline", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-offline-unavailable-media-isolated", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+    { "id": "studify-connect-stale-device-state", "expectedSuccess": true, "online": true, "studifyHelper": true, "studifyInitialMode": "online", "connectHarness": "Virtual", "connectPolicy": "RequireLocal" }
+  ]
+}

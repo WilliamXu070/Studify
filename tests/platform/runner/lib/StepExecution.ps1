@@ -40,6 +40,12 @@ switch ($stepType) {
             'reconcileOfflineCatalogMedia' {
                 $stepResult.result = Invoke-ReconcileOfflineCatalogMedia -Session $session -ArtifactsDir $ArtifactsDir
             }
+            'prepareOfflinePlaylistOverlap' {
+                $stepResult.result = Invoke-PrepareOfflinePlaylistOverlap -Session $session -Step $step -ArtifactsDir $ArtifactsDir
+            }
+            'ensureLocalConnectOwner' {
+                $stepResult.result = Invoke-EnsureLocalConnectOwner -Session $session -Step $step -ArtifactsDir $ArtifactsDir
+            }
             default {
                 throw "Unknown host action: $actionName"
             }
@@ -322,7 +328,8 @@ switch ($stepType) {
         $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
         $deltaX = if ($step.PSObject.Properties.Name -contains 'deltaX' -and $null -ne $step.deltaX) { [double]$step.deltaX } else { 72 }
         $deltaY = if ($step.PSObject.Properties.Name -contains 'deltaY' -and $null -ne $step.deltaY) { [double]$step.deltaY } else { 38 }
-        $result = Invoke-RealElementDrag -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -DeltaX $deltaX -DeltaY $deltaY
+        $targetRatio = if ($step.PSObject.Properties.Name -contains 'targetRatio' -and $null -ne $step.targetRatio) { [double]$step.targetRatio } else { -1 }
+        $result = Invoke-RealElementDrag -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -DeltaX $deltaX -DeltaY $deltaY -TargetRatio $targetRatio
         if (-not $result -or $result.success -ne $true) {
             $stepResult.status = 'fail'
             $stepResult.result = $result

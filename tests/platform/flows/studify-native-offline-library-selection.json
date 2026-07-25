@@ -1,0 +1,34 @@
+{
+  "id": "studify-native-offline-library-selection",
+  "description": "Verify native Offline Home without Spotify auto-locking Your Library to Downloaded, then open two normal playlists from the preserved native sidebar.",
+  "metadata": {
+    "component": "StudifyConnectivity",
+    "runtimeMode": "online",
+    "testType": "native-offline-library-selection"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open Spotify Home", "action": "openHome" },
+    { "name": "normal online Home center is mounted", "assert": "spotifyHomeCenterMounted", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "online-home-library-selection" },
+    { "name": "capture native library before Offline", "action": "captureNativeLibrarySelectionState", "label": "before-offline" },
+    { "name": "mark Home route before Offline", "action": "markConnectivityRoute", "label": "library-selection-home" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer has one native offline connectivity transition", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "Spotify visibly renders native Offline Home", "assert": "spotifyNativeOfflineHomeViewport", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "transition-added Downloaded selection is removed and library entries remain", "assert": "studifyNativeLibrarySelectionPreserved", "beforeLabel": "before-offline", "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "capture preserved native library after Offline", "action": "captureNativeLibrarySelectionState", "label": "after-offline" },
+    { "name": "open Test from preserved native sidebar", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='row'],[role='button']", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "Test playlist title mounts offline", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "open Peak Humanity from preserved native sidebar", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='row'],[role='button']", "playlistAlias": "overlapTargetPlaylist" },
+    { "name": "Peak Humanity playlist title mounts offline", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "overlapTargetPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "Offline selection checks caused no playback", "assert": "studifyOfflineToggleDidNotMutatePlayback", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture preserved playlist selection view", "type": "screenshot" },
+    { "name": "capture library-preservation connectivity report", "action": "captureConnectivityReport", "label": "native-library-preserved" },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "Spotify owns native Offline Home, Studify removes only Spotify's transition-added Downloaded filter, and Test and Peak Humanity remain selectable from the native library without playback."
+  }
+}

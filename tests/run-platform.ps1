@@ -18,6 +18,10 @@ param(
     [switch]$ForceRecreate,
     [ValidateSet('', 'online', 'offline')]
     [string]$StudifyInitialMode = '',
+    [ValidateSet('PreserveRemote', 'RequireLocal', 'TransferLocal', 'NativeIsolation')]
+    [string]$ConnectPolicy = 'PreserveRemote',
+    [ValidateSet('None', 'Virtual')]
+    [string]$ConnectHarness = 'None',
     [string]$ArtifactsDir,
     [string]$SuiteContext = ''
 )
@@ -41,6 +45,8 @@ if (Test-Path -LiteralPath $ifRootCandidate -PathType Container) {
 $testsRoot = Join-Path $repoRoot 'tests'
 
 $runId = Get-Date -Format 'yyyyMMdd_HHmmss'
+$runnerSessionId = [guid]::NewGuid().ToString('N')
+$connectNonce = [guid]::NewGuid().ToString('N')
 $artifactsDir = if ($ArtifactsDir) { $ArtifactsDir } else { Join-Path $testsRoot "platform\\artifacts\\$runId" }
 New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 
@@ -248,6 +254,14 @@ try {
         forceRecreate = [bool]$ForceRecreate
         sessionMode = if ($Attach) { 'attached' } else { 'launched' }
         helperFingerprint = [string]$session.helperFingerprint
+        connectPolicy = [string]$ConnectPolicy
+        connectHarness = [string]$ConnectHarness
+        runnerSessionId = [string]$runnerSessionId
+        connect = [ordered]@{
+            connectPolicy = [string]$ConnectPolicy
+            connectHarness = [string]$ConnectHarness
+            sessionId = [string]$runnerSessionId
+        }
         spotifySourcePath = $SpotifySourcePath
         spotifyVersion = $spotifyVersion
         git = [ordered]@{
@@ -273,7 +287,11 @@ try {
         -FlowPath $resolvedFlowPath `
         -SelectorMapPath $selectorMapPath `
         -RemoteDebugPort $RemoteDebugPort `
-        -ArtifactsDir $artifactsDir
+        -ArtifactsDir $artifactsDir `
+        -ConnectPolicy $ConnectPolicy `
+        -ConnectHarness $ConnectHarness `
+        -RunnerSessionId $runnerSessionId `
+        -ConnectNonce $connectNonce
     Write-Host "Flow completed. Artifacts: $artifactsDir"
 }
 finally {

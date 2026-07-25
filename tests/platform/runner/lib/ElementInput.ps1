@@ -97,6 +97,16 @@ function Invoke-ElementAction {
   };
 
   const norm = (value) => String(value || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+  const exactDescendantText = (node, needle) => {
+    if (!node || !node.querySelectorAll || !needle) return false;
+    return Array.from(node.querySelectorAll('*')).some((child) => norm(child.textContent) === needle);
+  };
+  const containsWholeWords = (value, needle) => {
+    const words = norm(value).split(/[^a-z0-9]+/).filter(Boolean);
+    const wantedWords = norm(needle).split(/[^a-z0-9]+/).filter(Boolean);
+    if (!wantedWords.length || words.length < wantedWords.length) return false;
+    return words.some((_, index) => wantedWords.every((word, offset) => words[index + offset] === word));
+  };
 
   const scoreNode = (node) => {
     if (!playlistNeedles.length) return 0;
@@ -108,11 +118,15 @@ function Invoke-ElementAction {
     let best = 0;
     for (const needle of playlistNeedles) {
       const withPlay = ('play ' + needle);
-      if (aria === withPlay || title === withPlay || text === withPlay) return 3;
-      if (aria === needle || title === needle || text === needle || testid === needle || href === needle) return 2;
-      if (aria.includes(withPlay) || title.includes(withPlay) || text.includes(withPlay)) best = Math.max(best, 3);
-      if (aria.includes(needle) || title.includes(needle) || text.includes(needle) || testid.includes(needle) || href.includes(needle)) {
-        best = Math.max(best, 2);
+      if (aria === withPlay || title === withPlay || text === withPlay) return 12;
+      if (aria === needle || title === needle || text === needle || testid === needle || href === needle) return 11;
+      if (exactDescendantText(node, needle)) return 10;
+      if (containsWholeWords(aria, withPlay) || containsWholeWords(title, withPlay) || containsWholeWords(text, withPlay)) {
+        best = Math.max(best, 9);
+      }
+      if (containsWholeWords(aria, needle) || containsWholeWords(title, needle) || containsWholeWords(text, needle) ||
+          containsWholeWords(testid, needle) || containsWholeWords(href, needle)) {
+        best = Math.max(best, 8);
       }
     }
     return best;
@@ -189,10 +203,13 @@ function Invoke-ElementAction {
             if (combined === needle) {
               score = Math.max(score, 3);
             }
-            if (combined.indexOf(('play ' + needle)) >= 0) {
+            if (containsWholeWords(combined, ('play ' + needle))) {
               score = Math.max(score, 3);
             }
-            if (combined.indexOf(needle) >= 0) {
+            if (exactDescendantText(node, needle)) {
+              score = Math.max(score, 3);
+            }
+            if (containsWholeWords(combined, needle)) {
               score = Math.max(score, 2);
             }
           }
@@ -245,7 +262,13 @@ function Invoke-ElementAction {
         }
       }
       if (candidates.length > 0 && wanted) {
-        const byText = candidates.filter((item) => String(item.text).toLowerCase().indexOf(wanted) >= 0 || String(item.aria).toLowerCase().indexOf(wanted) >= 0 || String(item.title).toLowerCase().indexOf(wanted) >= 0 || String(item.testid).toLowerCase().indexOf(wanted) >= 0);
+        const byText = candidates.filter((item) =>
+          containsWholeWords(item.text, wanted) ||
+          containsWholeWords(item.aria, wanted) ||
+          containsWholeWords(item.title, wanted) ||
+          containsWholeWords(item.testid, wanted) ||
+          exactDescendantText(item.node, wanted)
+        );
         if (byText.length) {
           candidates = byText;
         }
@@ -361,6 +384,16 @@ function Resolve-RealClickTarget {
   const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : -1;
   const allowFallback = $allowFallbackJson;
   const normalize = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const exactDescendantText = (node, needle) => {
+    if (!node || !node.querySelectorAll || !needle) return false;
+    return Array.from(node.querySelectorAll('*')).some((child) => normalize(child.textContent) === needle);
+  };
+  const containsWholeWords = (value, needle) => {
+    const words = normalize(value).split(/[^a-z0-9]+/).filter(Boolean);
+    const wantedWords = normalize(needle).split(/[^a-z0-9]+/).filter(Boolean);
+    if (!wantedWords.length || words.length < wantedWords.length) return false;
+    return words.some((_, index) => wantedWords.every((word, offset) => words[index + offset] === word));
+  };
   const labelOf = (node) => [
     node.getAttribute && node.getAttribute('aria-label'),
     node.getAttribute && node.getAttribute('title'),
@@ -378,8 +411,9 @@ function Resolve-RealClickTarget {
     if (!wanted) return 1;
     const label = normalize(labelOf(node));
     const href = normalize(node.getAttribute ? node.getAttribute('href') : '');
-    if (label === wanted || href === wanted) return 10;
-    if (label.includes(wanted) || href.includes(wanted)) return 5;
+    if (label === wanted || href === wanted) return 12;
+    if (exactDescendantText(node, wanted)) return 11;
+    if (containsWholeWords(label, wanted) || containsWholeWords(href, wanted)) return 10;
     return 0;
   };
   const collect = [];
@@ -500,7 +534,8 @@ function Invoke-RealElementDrag {
         [string]$Text,
         [int]$Index = -1,
         [double]$DeltaX = 72,
-        [double]$DeltaY = 38
+        [double]$DeltaY = 38,
+        [double]$TargetRatio = -1
     )
 
     $selectorsJson = ($Selectors | ConvertTo-Json -Depth 20 -Compress)
@@ -527,6 +562,8 @@ function Invoke-RealElementDrag {
           selector,
           tag: node.tagName,
           text: String(node.textContent || '').trim().slice(0, 220),
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
           x: Math.round(rect.left + Math.min(rect.width - 4, Math.max(4, rect.width * 0.35))),
           y: Math.round(rect.top + Math.min(rect.height - 4, Math.max(4, rect.height * 0.5))),
           width: Math.round(rect.width),
@@ -547,10 +584,21 @@ function Invoke-RealElementDrag {
 
     $startX = [double]$resolved.target.x
     $startY = [double]$resolved.target.y
-    $midX = $startX + ($DeltaX / 2)
-    $midY = $startY + ($DeltaY / 2)
-    $endX = $startX + $DeltaX
-    $endY = $startY + $DeltaY
+    if ($TargetRatio -ge 0 -and $TargetRatio -le 1) {
+        $targetWidth = [double]$resolved.target.width
+        $targetLeft = [double]$resolved.target.left
+        $endX = $targetLeft + [Math]::Min(
+            [Math]::Max(2, $targetWidth - 2),
+            [Math]::Max(2, $targetWidth * $TargetRatio)
+        )
+        $endY = $startY
+    }
+    else {
+        $endX = $startX + $DeltaX
+        $endY = $startY + $DeltaY
+    }
+    $midX = $startX + (($endX - $startX) / 2)
+    $midY = $startY + (($endY - $startY) / 2)
 
     $events = @(
         @{ type = 'mouseMoved'; x = $startX; y = $startY; button = 'none' },
@@ -575,6 +623,7 @@ function Invoke-RealElementDrag {
         endY = $endY
         deltaX = $DeltaX
         deltaY = $DeltaY
+        targetRatio = $TargetRatio
         target = $resolved.target
         candidates = $resolved.candidates
     }

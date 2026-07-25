@@ -187,10 +187,15 @@ function Invoke-Cdp {
     while ($true) {
         $attempt++
         try {
+            $containsConnectAuthorizationSecret = (
+                $Method -eq 'Runtime.evaluate' -and
+                $ParamsJson -match '__studifyConnectRunnerAuthorization' -and
+                $ParamsJson -match '(?i)nonce'
+            )
             $Session.Hooks += [pscustomobject]@{
                 direction = 'out'
                 method = $Method
-                paramsJson = $ParamsJson
+                paramsJson = if ($containsConnectAuthorizationSecret) { '[REDACTED_CONNECT_RUNNER_AUTHORIZATION]' } else { $ParamsJson }
                 at = (Get-Date).ToString('o')
             }
 
@@ -201,7 +206,7 @@ function Invoke-Cdp {
 
             $Session.Hooks += [pscustomobject]@{
                 direction = 'in'
-                raw = $raw
+                raw = if ($containsConnectAuthorizationSecret) { '[REDACTED_CONNECT_RUNNER_AUTHORIZATION_RESULT]' } else { $raw }
                 at = (Get-Date).ToString('o')
             }
 

@@ -1,0 +1,23 @@
+{
+  "id": "studify-offline-remote-transfer-rejected",
+  "description": "Reject a virtual macOS transfer request targeting an isolated offline Windows device.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "NativeIsolation",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "offline-remote-transfer-rejected", "connectHarness": "Virtual", "connectPolicy": "NativeIsolation" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "prepare remote owner and unreachable isolated Windows", "action": "setVirtualConnectScenario", "localOnline": false, "remoteOnline": true, "localVisible": true, "activeOwner": "remote", "nativeIsolation": true },
+    { "name": "start virtual macOS playback", "action": "emitVirtualRemotePlayback", "event": "play", "trackUri": "spotify:track:0000000000000000000001" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "remote-transfer-rejected" },
+    { "name": "enter Windows Offline", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "capture state before remote transfer", "action": "captureConnectState", "label": "before-remote-transfer" },
+    { "name": "virtual macOS selects offline Windows", "action": "emitVirtualRemoteTransfer", "target": "local" },
+    { "name": "offline Windows rejects remote transfer", "assert": "studifyConnectRemoteTransferRejected", "beforeLabel": "before-remote-transfer", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture rejected transfer report", "action": "captureConnectivityReport", "label": "offline-remote-transfer-rejected" },
+    { "name": "return Windows Online", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "The stale visible Windows device receives no transfer, queue rebuild, or playback interruption while isolated offline." }
+}

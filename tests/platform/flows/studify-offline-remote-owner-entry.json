@@ -1,0 +1,24 @@
+{
+  "id": "studify-offline-remote-owner-entry",
+  "description": "Enter Windows Offline while virtual macOS owns playback and prove the toggle is playback-neutral.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "PreserveRemote",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "offline-remote-owner-entry", "connectHarness": "Virtual", "connectPolicy": "PreserveRemote" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "virtual macOS owns a playing session", "action": "setVirtualConnectScenario", "localOnline": true, "remoteOnline": true, "activeOwner": "remote", "remotePlayback": "playing", "remotePlaybackId": "remote-playback-entry", "remoteSessionId": "remote-session-entry" },
+    { "name": "start virtual macOS playback", "action": "emitVirtualRemotePlayback", "event": "play", "trackUri": "spotify:track:0000000000000000000001" },
+    { "name": "capture remote owner before Offline", "action": "captureConnectState", "label": "remote-before-offline" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "remote-owner-entry" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer enters native Offline Home", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "remote playback is preserved without transfer", "assert": "studifyConnectRemoteOwnerPreservedOffline", "beforeLabel": "remote-before-offline", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "Offline toggle mutates no playback", "assert": "studifyOfflineToggleDidNotMutatePlayback", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture remote-owner Offline report", "action": "captureConnectivityReport", "label": "offline-remote-owner-entry" },
+    { "name": "return Windows Online", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "Windows Offline does not pause, stop, transfer, or otherwise mutate the virtual macOS session." }
+}

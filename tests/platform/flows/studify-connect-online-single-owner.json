@@ -1,0 +1,17 @@
+{
+  "id": "studify-connect-online-single-owner",
+  "description": "Verify that online Spotify Connect settles on exactly one owner when Windows explicitly pulls playback.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "TransferLocal",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "connect-online-single-owner", "connectHarness": "Virtual", "connectPolicy": "TransferLocal" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "begin with virtual macOS as the sole active owner", "action": "setVirtualConnectScenario", "localOnline": true, "remoteOnline": true, "activeOwner": "remote", "remotePlayback": "playing" },
+    { "name": "explicitly transfer virtual Connect ownership to Windows", "action": "emitVirtualRemoteTransfer", "target": "local" },
+    { "name": "Connect exposes Windows as the sole settled owner", "assert": "studifyConnectSingleOnlineOwner", "expectedOwner": "local", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture single-owner Connect report", "action": "captureConnectivityReport", "label": "connect-online-single-owner" },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "The explicit online pull settles on Windows and two online active owners are never reported." }
+}

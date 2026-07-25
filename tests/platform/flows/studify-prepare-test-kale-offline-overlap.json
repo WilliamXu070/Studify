@@ -1,0 +1,36 @@
+{
+  "id": "studify-prepare-test-kale-offline-overlap",
+  "description": "Prepare the real Peak Humanity to Kale shared-track case using only the persistent schema, production downloader, genuine Desktop media, and Spotify Local Files.",
+  "metadata": {
+    "component": "StudifyNativeLocalFiles",
+    "runtimeMode": "online",
+    "testType": "real-media-overlap-preparation"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open Spotify Home before non-navigating preparation", "action": "openHome" },
+    {
+      "name": "prepare genuine Peak Humanity and Kale overlap media",
+      "type": "hostAction",
+      "action": "prepareOfflinePlaylistOverlap",
+      "sourcePlaylistAlias": "overlapSourcePlaylist",
+      "targetPlaylistAlias": "overlapTargetPlaylist",
+      "sharedTrackUri": "spotify:track:0FFRAdBmkWoMRNS5R6f14l",
+      "requireSourceFullyDownloaded": false,
+      "requireTargetDownloadedPredecessor": true
+    },
+    {
+      "name": "select and validate the persisted overlap case",
+      "action": "selectPreparedOfflineOverlapCase",
+      "sourcePlaylistAlias": "overlapSourcePlaylist",
+      "targetPlaylistAlias": "overlapTargetPlaylist",
+      "sharedTrackUri": "spotify:track:0FFRAdBmkWoMRNS5R6f14l",
+      "requireSourceFullyDownloaded": false
+    },
+    { "name": "Spotify remains online after preparation", "assert": "spotifyOnlineReady", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "capture prepared Home and persistent overlap diagnostics", "type": "screenshot" }
+  ],
+  "expected": {
+    "outcome": "Peak Humanity retains its genuine downloaded subset, the shared song has one Local Files identity in both Peak Humanity and Kale, Kale has a downloaded predecessor, both routes are prewarmed, and Spotify remains online on Home."
+  }
+}

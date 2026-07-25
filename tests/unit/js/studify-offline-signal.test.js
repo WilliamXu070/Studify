@@ -11,7 +11,8 @@ function loadOfflineSignal({
   physicalOnline = true,
   pendingRemoteFetch = false,
   preserveLocalPlaylist = false,
-  routePath = '/'
+  routePath = '/',
+  libraryGuard = null
 } = {}) {
   const events = [];
   const listeners = [];
@@ -135,6 +136,7 @@ function loadOfflineSignal({
     context.__studifyNativeLocalFiles = { getPlaylistState() { return { mappedCount: 3 }; } };
     context.Spicetify = { Platform: { History: { location: { pathname: routePath } } } };
   }
+  if (libraryGuard) context.__studifyNativeLibrarySelectionGuard = libraryGuard;
   context.window = context;
 
   vm.createContext(context);
@@ -180,6 +182,45 @@ test('offline signal dispatches one native transition before Studify diagnostics
   assert.equal(app.context.navigator.onLine, true);
   assert.equal(app.signal.getState().counts.nativeOnlineEvents, 1);
   assert.equal(app.attrs.get('data-studify-offline-signal'), 'false');
+});
+
+test('publishes offline readiness immediately while native library preservation settles independently', async () => {
+  let release;
+  const calls = [];
+  const guard = {
+    getState() { return { status: calls.at(-1) || 'ready' }; },
+    captureBeforeOffline(options) {
+      calls.push(`capture:${options.transitionSequence}`);
+    },
+    settleAfterNativeOffline(options) {
+      calls.push(`settle:${options.transitionSequence}`);
+      return new Promise((resolve) => {
+        release = () => {
+          calls.push(`preserved:${options.transitionSequence}`);
+          resolve({ status: 'preserved' });
+        };
+      });
+    },
+    handleOnline() {
+      calls.push('online');
+    }
+  };
+  const app = loadOfflineSignal({ libraryGuard: guard });
+
+  app.signal.setMode('offline');
+  assert.deepEqual(calls, ['capture:1', 'settle:1']);
+  assert.equal(app.events.filter((entry) => entry.event.type === 'offline').length, 1);
+  assert.equal(app.events.filter((entry) => entry.event.type === 'studify:offlinechange').length, 1);
+  const beforeRelease = app.signal.getState().timing;
+  assert.ok(beforeRelease.offlineChangeDispatchedAt >= beforeRelease.nativeOfflineEventDispatchedAt);
+  assert.equal(beforeRelease.libraryGuardFinishedAt, undefined);
+
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['capture:1', 'settle:1', 'preserved:1']);
+  assert.equal(app.events.filter((entry) => entry.event.type === 'studify:offlinechange').length, 1);
+  const afterRelease = app.signal.getState().timing;
+  assert.ok(afterRelease.libraryGuardFinishedAt >= afterRelease.libraryGuardStartedAt);
 });
 
 test('uses the same native connectivity transition on mounted mapped playlists', async () => {

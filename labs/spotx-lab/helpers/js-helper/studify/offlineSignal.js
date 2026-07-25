@@ -1,7 +1,7 @@
 (function installStudifyOfflineSignal(global) {
   "use strict";
 
-  const VERSION = "2.6.0";
+  const VERSION = "2.8.0";
   if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === VERSION)) {
     return;
   }
@@ -46,6 +46,7 @@
   let lastTransitionAt = 0;
   let transitionSequence = 0;
   let simulatedOfflineEventDispatched = false;
+  let transitionTiming = {};
   const remoteFetches = new Set();
   const remoteXhrs = new Set();
   const remoteSockets = new Set();
@@ -61,6 +62,22 @@
     suppressedOfflineEvents: 0
   };
   let lastOfflineEventSuppressionReason = "";
+
+  function now() {
+    return Date.now();
+  }
+
+  function markToggleClicked() {
+    transitionTiming = {
+      toggleClickedAt: now()
+    };
+    return transitionTiming.toggleClickedAt;
+  }
+
+  function markTiming(name) {
+    transitionTiming[name] = now();
+    return transitionTiming[name];
+  }
 
   function originalNavigatorOnline() {
     return physicalOnline;
@@ -290,6 +307,7 @@
   }
 
   function studifyEvent() {
+    markTiming(active ? "offlineChangeDispatchedAt" : "onlineChangeDispatchedAt");
     try {
       global.dispatchEvent(new CustomEvent("studify:offlinechange", {
         detail: {
@@ -303,6 +321,33 @@
     } catch (_) {}
   }
 
+  function librarySelectionGuard() {
+    const guard = global.__studifyNativeLibrarySelectionGuard;
+    return guard && typeof guard.getState === "function" ? guard : null;
+  }
+
+  function connectOwnershipGuard() {
+    const guard = global.__studifyNativeConnectOwnership;
+    return guard && typeof guard.captureBeforeOffline === "function" ? guard : null;
+  }
+
+  function settleOfflineLibrary(sequence) {
+    const guard = librarySelectionGuard();
+    if (!guard || typeof guard.settleAfterNativeOffline !== "function") return;
+    markTiming("libraryGuardStartedAt");
+    Promise.resolve(guard.settleAfterNativeOffline({ transitionSequence: sequence })).catch(function guardFailed() {
+      return null;
+    }).then(function librarySettled() {
+      if (transitionSequence !== sequence) return;
+      markTiming("libraryGuardFinishedAt");
+      transitionTiming.libraryGuardDurationMs = Math.max(
+        0,
+        Number(transitionTiming.libraryGuardFinishedAt || 0) -
+          Number(transitionTiming.libraryGuardStartedAt || 0)
+      );
+    });
+  }
+
   function setOffline(nextActive) {
     const normalized = nextActive === true;
     patchNavigator();
@@ -310,6 +355,23 @@
     if (active === normalized) {
       publish();
       return getState();
+    }
+    const requestedAt = now();
+    if (!transitionTiming.toggleClickedAt || requestedAt - transitionTiming.toggleClickedAt > 2000) {
+      transitionTiming = { toggleClickedAt: requestedAt };
+    }
+    else {
+      transitionTiming = { toggleClickedAt: transitionTiming.toggleClickedAt };
+    }
+    transitionTiming.transitionRequestedAt = requestedAt;
+    if (normalized) {
+      // Connect ownership must be captured while the renderer is still online.
+      // This snapshot is observational only: the visible toggle never pulls,
+      // pauses, plays, or otherwise transfers account playback.
+      const connectGuard = connectOwnershipGuard();
+      if (connectGuard) {
+        try { connectGuard.captureBeforeOffline({ transitionSequence: transitionSequence + 1 }); } catch (_) {}
+      }
     }
     active = normalized;
     lastTransitionAt = Date.now();
@@ -319,21 +381,39 @@
       // notifying Spotify so every listener observes blocked transports and
       // navigator.onLine=false.
       closeRemoteActivity();
+      markTiming("networkBlockedAt");
       publish();
+      const guard = librarySelectionGuard();
+      if (guard && typeof guard.captureBeforeOffline === "function") {
+        try { guard.captureBeforeOffline({ transitionSequence: transitionSequence }); } catch (_) {}
+      }
+      // Spotify's OfflineStatusProvider owns the native Home empty state. The
+      // library guard removes only the Downloaded filter that Spotify adds as
+      // a side effect after this event.
       lastOfflineEventSuppressionReason = "";
       simulatedOfflineEventDispatched = nativeEvent("offline");
+      markTiming("nativeOfflineEventDispatchedAt");
+      // Row readiness follows the connectivity state immediately. Native
+      // library-filter preservation continues independently and reports its
+      // eventual result through `studify:offline-library-preserved`.
+      studifyEvent();
+      settleOfflineLibrary(transitionSequence);
     } else {
       // The patched transports remain installed but become transparent as soon
       // as `active` is false. Publish the restored physical navigator state
       // before Spotify receives the matching online event.
       publish();
+      const guard = librarySelectionGuard();
+      if (guard && typeof guard.handleOnline === "function") {
+        try { guard.handleOnline(); } catch (_) {}
+      }
       lastOfflineEventSuppressionReason = "";
       if (simulatedOfflineEventDispatched && originalNavigatorOnline()) {
         nativeEvent("online");
       }
       simulatedOfflineEventDispatched = false;
+      studifyEvent();
     }
-    studifyEvent();
     return getState();
   }
 
@@ -354,12 +434,17 @@
       networkPatched: networkPatched,
       lastTransitionAt: lastTransitionAt,
       transitionSequence: transitionSequence,
+      timing: Object.assign({}, transitionTiming),
       simulatedOfflineEventDispatched: simulatedOfflineEventDispatched,
       activeRemoteFetchCount: remoteFetches.size,
       activeRemoteXhrCount: remoteXhrs.size,
       activeRemoteSocketCount: remoteSockets.size,
       counts: Object.assign({}, counts),
-      lastOfflineEventSuppressionReason: lastOfflineEventSuppressionReason
+      lastOfflineEventSuppressionReason: lastOfflineEventSuppressionReason,
+      librarySelection: (function libraryState() {
+        const guard = librarySelectionGuard();
+        try { return guard ? guard.getState() : null; } catch (_) { return null; }
+      })()
     };
   }
 
@@ -376,6 +461,7 @@
     version: VERSION,
     setMode: setMode,
     setOffline: setOffline,
+    markToggleClicked: markToggleClicked,
     getState: getState,
     isPhysicalOffline: function isPhysicalOffline() { return originalNavigatorOnline() === false; },
     isBlockedRemoteUrl: isBlockedRemoteUrl,

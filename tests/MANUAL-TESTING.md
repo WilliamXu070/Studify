@@ -6,6 +6,14 @@ In simulated Offline mode Studify blocks Spotify's remote traffic, reports `navi
 
 Catalog metadata, localized artwork, logs, and import state persist under `labs/spotx-lab/state/<profile>/studify-download-cache/`. Genuine audio remains under `C:\Users\William\Desktop\Spotify`. Recreating the Spotify workspace does not remove either location.
 
+## Spotify Connect ownership
+
+Studify Offline changes this Windows renderer's connectivity; it does not silently transfer account playback away from another Spotify Connect device. Before manual offline playback, open Spotify's device picker while online and make this Windows Spotify instance the active device. The helper captures that local ownership when Offline begins.
+
+If another device is still the active owner, the Offline toggle leaves its playback unchanged. Clicking a downloaded row or playlist Play then fails locally with `remote-connect-device-active`; Studify must not pause the other device, submit a local queue, or fall through to Spotify's online playback path. Returning Online follows Spotify's reported active device and never forces a transfer.
+
+Automated playback flows perform an explicit online preparation transfer before pressing the visible Offline toggle. Multi-device edge cases use a session-scoped virtual macOS Connect harness; the harness models ownership and events but never creates a second audio player.
+
 ## One-time bootstrap
 
 Run this after cloning, deleting the workspace, or changing Spotify base versions:
@@ -45,14 +53,15 @@ If playback reports `spotify-local-file-not-found`, try the same item on Spotify
 With the development Spotify window open:
 
 1. Confirm Spotify is online and the prepared playlist is visible.
-2. From Home, press the visible Studify globe toggle and confirm the center says "You're offline".
-3. Return Online, open the prepared playlist, then press Offline again.
-4. Confirm downloaded rows return to normal opacity while metadata-only rows remain grey.
-5. Press the playlist's green Play button. It should start the first downloaded row through Spotify Local Files; pressing it again should pause and then resume without switching to the online playlist path.
-6. Hover another downloaded row and press its native play affordance, or double-click the row. The active title and row marker should use Spotify's accent color while unavailable rows stay grey.
-7. Confirm Spotify's native bottom player, progress, Play/Pause, Next/Previous, Shuffle, Repeat, and Windows media notification control the same local queue.
-8. Confirm there is no Studify-created center playlist, right panel, playback banner, or bottom-player replacement.
-9. Press the same toggle again. Row and playlist-button annotations should clear without a forced route change or playback stop.
+2. In Spotify's device picker, select this Windows instance and verify it is the active Connect device.
+3. From Home, press the visible Studify globe toggle and confirm the center says "You're offline".
+4. Return Online, open the prepared playlist, then press Offline again.
+5. Confirm downloaded rows return to normal opacity while metadata-only rows remain grey.
+6. Press the playlist's green Play button. It should start the first downloaded row through Spotify Local Files; pressing it again should pause and then resume without switching to the online playlist path.
+7. Hover another downloaded row and press its native play affordance, or double-click the row. The active title and row marker should use Spotify's accent color while unavailable rows stay grey.
+8. Confirm Spotify's native bottom player, progress, Play/Pause, Next/Previous, Shuffle, Repeat, and Windows media notification control the same local queue.
+9. Confirm there is no Studify-created center playlist, right panel, playback banner, or bottom-player replacement.
+10. Press the same toggle again. Row and playlist-button annotations should clear without a forced route change, forced Connect transfer, or playback stop.
 
 ## Flow/assertion edit loop
 
@@ -89,6 +98,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-platform.ps1 -At
 ```
 
 The playback flows write connectivity/native-local-files reports and screenshots. They verify exact source URI, Desktop path, local URI, metadata, artwork, duration, progress, route stability, downloaded-only queue order, and Spotify's sole Windows media session.
+
+Run the virtual multi-device matrix without a physical Mac:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-golden-suite.ps1 -Attach -Suite connect-matrix -Profile default -RemoteDebugPort 9223 -ConnectHarness Virtual
+```
+
+Connect-enabled runs also write `connect-report.json` with the local and virtual-remote connectivity, visible devices, active owner, ownership/isolation strategy, playback and session IDs, transfer/transport counts, ignored remote events, and the latest failure reason. Virtual state is cleared before and after every run, including attached-session reuse.
 
 ## Final clean acceptance
 

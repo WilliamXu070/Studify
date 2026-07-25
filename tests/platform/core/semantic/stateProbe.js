@@ -73,10 +73,12 @@
       if (/enable shuffle|shuffle off/.test(label) || pressed === "false" || checked === "false") return "off";
     }
     if (kind === "repeat") {
-      if (/disable repeat one|repeat one on/.test(label)) return "one";
-      if (/disable repeat|repeat context/.test(label)) return "context";
-      if (/enable repeat one/.test(label)) return "context";
-      if (/enable repeat/.test(label)) return "off";
+      // Spotify's native tri-state checkbox is authoritative:
+      // false = Off, true = Repeat Context, mixed = Repeat One.
+      if (checked === "mixed" || /disable repeat one|repeat one on/.test(label)) return "one";
+      if (checked === "true" || /enable repeat one|repeat context/.test(label)) return "context";
+      if (checked === "false" || /^enable repeat$/.test(label)) return "off";
+      if (/disable repeat/.test(label)) return "one";
     }
     return "unknown";
   }
@@ -158,7 +160,57 @@
     const modeStore = global.__studifyModeStore || null;
     const signal = safeCall(global.__studifyOfflineSignal, "getState", {});
     const signalCounts = signal.counts || {};
+    const librarySelection = signal.librarySelection ||
+      safeCall(global.__studifyNativeLibrarySelectionGuard, "getState", {});
     const localFiles = safeCall(global.__studifyNativeLocalFiles, "getState", {});
+    const connectAdapter = global.__studifyNativeConnectOwnership ||
+      global.__studifyNativeConnect ||
+      global.__studifyConnectOwnership ||
+      null;
+    const connect = safeCall(connectAdapter, "getState", {});
+    const connectDevices = Array.isArray(connect.devices) ? connect.devices : [];
+    const connectLocal = connect.localDevice ||
+      connect.local ||
+      connectDevices.find((device) => device && device.isLocal === true) ||
+      {};
+    const connectRemote = connect.remoteDevice ||
+      connect.remote ||
+      connectDevices.find((device) => device && device.isLocal !== true) ||
+      {};
+    const connectVirtual = connect.virtual || connect.harnessState || {};
+    const connectVirtualScenario = connect.virtualScenario || connectVirtual.scenario || {};
+    const connectVirtualPlayback = connect.virtualRemotePlayback || connectVirtual.remotePlayback || {};
+    const connectSemanticDiagnostics = global.__studifyConnectSemanticDiagnostics || {};
+    const connectToken = connect.localOwnerToken || connect.ownerToken || {};
+    const connectActiveOwner = String(connect.activeOwner || connect.owner || "none").toLowerCase();
+    const connectLocalOnline = connectLocal.online != null
+      ? connectLocal.online === true
+      : connectLocal.isOnline != null
+        ? connectLocal.isOnline === true
+        : connect.localOnline === true || connectVirtualScenario.localOnline === true;
+    const connectRemoteOnline = connectRemote.online != null
+      ? connectRemote.online === true
+      : connectRemote.isOnline != null
+        ? connectRemote.isOnline === true
+        : connect.remoteOnline === true || connectVirtualScenario.remoteOnline === true;
+    const connectLocalReachable = connectLocal.reachable != null
+      ? connectLocal.reachable === true
+      : connectLocal.isReachable != null
+        ? connectLocal.isReachable === true
+        : connect.localReachable === true || (
+          connectLocalOnline &&
+          connectVirtualScenario.localOnline !== false &&
+          connectLocal.isAvailable !== false
+        );
+    const connectRemoteReachable = connectRemote.reachable != null
+      ? connectRemote.reachable === true
+      : connectRemote.isReachable != null
+        ? connectRemote.isReachable === true
+        : connect.remoteReachable === true || (
+          connectRemoteOnline &&
+          connectVirtualScenario.remoteOnline !== false &&
+          connectRemote.isAvailable !== false
+        );
     const validatedMappings = Array.isArray(localFiles.validatedMappings) ? localFiles.validatedMappings : [];
     const validatedMappingCount = Number(localFiles.validatedMappingCount == null
       ? validatedMappings.length
@@ -243,16 +295,50 @@
     const playlistHeaderButtons = mountedPlaylistPrimaryButtons(document, shared);
     const playlistHeaderButton = playlistHeaderButtons.length === 1 ? playlistHeaderButtons[0] : null;
     const spotifyPlayer = global.Spicetify && global.Spicetify.Player || null;
+    const spotifyPlayerApi = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.PlayerAPI || null;
+    let playerApiState = null;
     let playerItem = null;
+    let playerIsPaused = null;
+    let playerIsBuffering = false;
     let playerIsPlaying = false;
-    try { playerItem = spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.item || null; } catch (_) {}
+    let playerVolume = null;
     try {
-      playerIsPlaying = Boolean(spotifyPlayer && typeof spotifyPlayer.isPlaying === "function"
-        ? spotifyPlayer.isPlaying()
-        : spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.isPaused === false);
+      const candidate = spotifyPlayerApi && typeof spotifyPlayerApi.getState === "function"
+        ? spotifyPlayerApi.getState()
+        : null;
+      playerApiState = candidate && typeof candidate.then !== "function" ? candidate : null;
+    }
+    catch (_) {}
+    try {
+      const candidateVolume = spotifyPlayer && typeof spotifyPlayer.getVolume === "function"
+        ? spotifyPlayer.getVolume()
+        : spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.volume;
+      playerVolume = Number.isFinite(Number(candidateVolume)) ? Number(candidateVolume) : null;
+    }
+    catch (_) {}
+    try { playerItem = playerApiState && playerApiState.item || spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.item || null; } catch (_) {}
+    try {
+      if (playerApiState && typeof playerApiState.isPaused === "boolean") playerIsPaused = playerApiState.isPaused;
+      else if (spotifyPlayer && spotifyPlayer.data && typeof spotifyPlayer.data.isPaused === "boolean") playerIsPaused = spotifyPlayer.data.isPaused;
+      else if (spotifyPlayer && typeof spotifyPlayer.isPlaying === "function") playerIsPaused = !Boolean(spotifyPlayer.isPlaying());
+    }
+    catch (_) {}
+    try {
+      playerIsBuffering = playerApiState && typeof playerApiState.isBuffering === "boolean"
+        ? playerApiState.isBuffering
+        : Boolean(spotifyPlayer && spotifyPlayer.data && spotifyPlayer.data.isBuffering === true);
     }
     catch (_) {}
     const playerItemUri = String(playerItem && (playerItem.uri || playerItem.link) || localFiles.activeLocalUri || "");
+    const playerAvailabilityRestriction = String(playerItem && playerItem.metadata && playerItem.metadata.availability_restrictions || "");
+    const unavailableLocalPlayerItem = /^spotify:local(?::|$)/.test(playerItemUri) &&
+      /local_file_not_found|not_available|unavailable|restricted/i.test(playerAvailabilityRestriction);
+    playerIsPlaying = Boolean(
+      playerItemUri &&
+      playerIsPaused === false &&
+      !playerIsBuffering &&
+      !unavailableLocalPlayerItem
+    );
     const activeSourceRow = nativeEnhancedRows.find((row) => row.getAttribute("data-studify-native-local-source-uri") === localFiles.activeSourceTrackUri) || null;
     const activeSourceTitleNode = activeSourceRow && activeSourceRow.querySelector("a[href*='/track/'],[data-testid='internal-track-link'],[dir='auto']");
     const nativeNowPlayingNode = shared.choose(shared.selectors.nowPlaying);
@@ -314,10 +400,29 @@
       studifyOfflineSignalNavigatorOnline: signal.navigatorOnline,
       studifyOfflineSignalPhysicalOnline: signal.physicalOnline,
       studifyOfflineSignalTransitionSequence: Number(signal.transitionSequence || 0),
+      studifyOfflineSignalTiming: Object.assign({}, signal.timing || {}),
       studifyNativeOfflineEventCount: Number(signalCounts.nativeOfflineEvents || 0),
       studifyNativeOnlineEventCount: Number(signalCounts.nativeOnlineEvents || 0),
       studifySuppressedOfflineEventCount: Number(signalCounts.suppressedOfflineEvents || 0),
       studifyOfflineEventSuppressionReason: String(signal.lastOfflineEventSuppressionReason || ""),
+      studifyLibrarySelectionGuardInstalled: Boolean(global.__studifyNativeLibrarySelectionGuard),
+      studifyLibrarySelectionStatus: String(librarySelection.status || ""),
+      studifyLibrarySelectionSettleStartedAt: Number(librarySelection.settleStartedAt || 0),
+      studifyLibrarySelectionSettledAt: Number(librarySelection.settledAt || 0),
+      studifyLibrarySelectionSettleDurationMs: Number(librarySelection.settleDurationMs || 0),
+      studifyLibrarySelectionSettleInspectionCount: Number(librarySelection.settleInspectionCount || 0),
+      studifyLibrarySelectionPreFilters: Array.isArray(librarySelection.preSelectedFilters) ? librarySelection.preSelectedFilters.slice() : [],
+      studifyLibrarySelectionCurrentFilters: Array.isArray(librarySelection.currentSelectedFilters) ? librarySelection.currentSelectedFilters.slice() : [],
+      studifyLibrarySelectionDownloadedWasSelected: librarySelection.downloadedWasSelected === true,
+      studifyLibrarySelectionAutoDownloadedDetected: librarySelection.autoDownloadedDetected === true,
+      studifyLibrarySelectionRestorationAttempts: Number(librarySelection.restorationAttempts || 0),
+      studifyLibrarySelectionSuccessfulRestorations: Number(librarySelection.successfulRestorations || 0),
+      studifyLibrarySelectionUserDownloadedSelectionChanged: librarySelection.userDownloadedSelectionChanged === true,
+      studifyLibrarySelectionNativeOfflineHomeObserved: librarySelection.nativeOfflineHomeObserved === true,
+      studifyLibrarySelectionBeforeOfflineUris: Array.isArray(librarySelection.beforeOfflineUris) ? librarySelection.beforeOfflineUris.slice() : [],
+      studifyLibrarySelectionAfterOfflineUris: Array.isArray(librarySelection.afterOfflineUris) ? librarySelection.afterOfflineUris.slice() : [],
+      studifyLibrarySelectionMissingAfterOfflineUris: Array.isArray(librarySelection.missingAfterOfflineUris) ? librarySelection.missingAfterOfflineUris.slice() : [],
+      studifyLibrarySelectionFailureReason: String(librarySelection.lastFailureReason || ""),
       studifyBlockedFetchCount: Number(signalCounts.blockedFetch || 0),
       studifyBlockedXhrCount: Number(signalCounts.blockedXhr || 0),
       studifyBlockedWebSocketCount: Number(signalCounts.blockedWebSocket || 0),
@@ -340,6 +445,7 @@
       studifyOwnedOfflineSurfaceCount: studifyOwnedReplacementSurfaceCount,
       studifyOwnedReplacementSurfaceCount: studifyOwnedReplacementSurfaceCount,
       studifyNativeEnhancedRowCount: nativeEnhancedRows.length,
+      studifyNativeLocalVisibleRowCount: Number(localFiles.visibleNativeRowCount || 0),
       studifyNativeLocalPlayableRowCount: nativeLocalPlayableRows.length,
       studifyNativeLocalUnavailableRowCount: nativeLocalUnavailableRows.length,
       studifyNativeLocalPlayingRowCount: nativeLocalPlayingRows.length,
@@ -368,6 +474,11 @@
       studifyLocalFilesValidatedMappingCount: validatedMappingCount,
       studifyLocalFilesValidatedMappings: validatedMappings,
       studifyLocalFilesMappingInvalidatedCount: Number(localFiles.mappingInvalidatedCount || 0),
+      studifyLocalFilesMappingGeneration: Number(localFiles.mappingGeneration || 0),
+      studifyLocalFilesMappingCacheFingerprint: String(localFiles.mappingCacheFingerprint || ""),
+      studifyLocalFilesMappingSource: String(localFiles.mappingSource || ""),
+      studifyLocalFilesMappingReadyAt: Number(localFiles.mappingReadyAt || 0),
+      studifyLocalFilesPerformance: Object.assign({}, localFiles.performance || {}),
       studifyLocalFilesFolderRescanCount: Number(localFiles.folderRescanCount || 0),
       studifyLocalFilesRestrictionObservedAt: String(localFiles.restrictionObservedAt || ""),
       studifyLocalFilesPresentationAppliedAt: String(localFiles.presentationAppliedAt || ""),
@@ -377,10 +488,24 @@
       studifyLocalFilesQueueSourceUris: Array.isArray(localFiles.queueSourceUris) ? localFiles.queueSourceUris.slice() : [],
       studifyLocalFilesNativeRoutePrepared: localFiles.nativeRoutePrepared === true,
       studifyLocalFilesActivePlaylistUri: String(localFiles.activePlaylistUri || ""),
+      studifyLocalFilesPreviousActivePlaylistUri: String(localFiles.previousActivePlaylistUri || ""),
       studifyLocalFilesActiveSourceTrackUri: String(localFiles.activeSourceTrackUri || ""),
       studifyLocalFilesActiveSourceTitle: activeSourceTitleNode && activeSourceTitleNode.textContent || "",
       studifyLocalFilesActiveLocalUri: String(localFiles.activeLocalUri || ""),
+      studifyLocalFilesActiveDurationMs: Number(localFiles.activeDurationMs || 0),
+      studifyLocalFilesActiveArtworkIdentity: String(localFiles.activeArtworkIdentity || ""),
+      studifyLocalFilesActiveArtworkUrl: String(localFiles.activeArtworkUrl || ""),
       studifyLocalFilesContextUri: String(localFiles.lastContextUri || ""),
+      studifyLocalFilesPreviousQueueSourceUris: Array.isArray(localFiles.previousQueueSourceUris) ? localFiles.previousQueueSourceUris.slice() : [],
+      studifyLocalFilesLastQueueSourceUris: Array.isArray(localFiles.lastQueueSourceUris) ? localFiles.lastQueueSourceUris.slice() : [],
+      studifyLocalFilesPreviousQueueFingerprint: String(localFiles.previousQueueFingerprint || ""),
+      studifyLocalFilesActiveQueueFingerprint: String(localFiles.activeQueueFingerprint || ""),
+      studifyLocalFilesContextSwitchCount: Number(localFiles.contextSwitchCount || 0),
+      studifyLocalFilesLastContextSwitchFrom: String(localFiles.lastContextSwitchFrom || ""),
+      studifyLocalFilesLastContextSwitchTo: String(localFiles.lastContextSwitchTo || ""),
+      studifyLocalFilesSelectedQueuePosition: Number(localFiles.selectedQueuePosition || 0),
+      studifyLocalFilesTargetPredecessorSourceUri: String(localFiles.targetPredecessorSourceUri || ""),
+      studifyLocalFilesRestartPositionMs: localFiles.restartPositionMs == null ? null : Number(localFiles.restartPositionMs),
       studifyLocalFilesFailureReason: String(localFiles.lastFailureReason || ""),
       studifyLocalFilesLastActivationFailureReason: String(localFiles.lastActivationFailureReason || ""),
       studifyLocalFilesRefreshCount: Number(localFiles.refreshCount || 0),
@@ -401,20 +526,84 @@
       studifyLocalFilesPlayerItemArtwork: itemArtwork(playerItem),
       studifyLocalFilesPlayerItemDurationMs: itemDurationMs(playerItem),
       studifyLocalFilesPlayerProgressMs: Number.isFinite(playerProgressMs) ? playerProgressMs : 0,
-      studifyLocalFilesPlayerAvailabilityRestriction: String(playerItem && playerItem.metadata && playerItem.metadata.availability_restrictions || ""),
+      studifyLocalFilesPlayerAvailabilityRestriction: playerAvailabilityRestriction,
+      studifyLocalFilesPlayerIsPaused: playerIsPaused,
+      studifyLocalFilesPlayerIsBuffering: playerIsBuffering,
       studifyLocalFilesPlayerIsPlaying: playerIsPlaying,
+      studifyConnectInstalled: Boolean(connectAdapter),
+      studifyConnectStatus: String(connect.status || ""),
+      studifyConnectPolicy: String(connect.policy || connect.connectPolicy || ""),
+      studifyConnectHarness: String(connect.harness || connect.connectHarness || (connect.virtualSessionActive ? "Virtual" : "None")),
+      studifyConnectHarnessActive: connect.virtualSessionActive === true || connectVirtual.active === true || connect.harnessActive === true,
+      studifyConnectTestSessionId: String(connect.testSessionId || connectVirtual.sessionId || ""),
+      studifyConnectActiveOwner: connectActiveOwner,
+      studifyConnectSettledOwner: String(connect.settledOwner || connect.reconnectWinner || connectActiveOwner),
+      studifyConnectOnlineOwnerCount: Number(connect.onlineOwnerCount != null
+        ? connect.onlineOwnerCount
+        : ["local", "remote"].filter((owner) =>
+          connectActiveOwner === owner &&
+          (owner === "local" ? connectLocalOnline && connectLocalReachable : connectRemoteOnline && connectRemoteReachable)
+        ).length),
+      studifyConnectLocalDeviceId: String(connectLocal.id || connect.localDeviceId || connectVirtualScenario.localDeviceId || ""),
+      studifyConnectLocalVisible: connectLocal.visible !== false && connectLocal.isVisible !== false && connectLocal.isAvailable !== false,
+      studifyConnectLocalOnline: connectLocalOnline,
+      studifyConnectLocalReachable: connectLocalReachable,
+      studifyConnectRemoteDeviceId: String(connectRemote.id || connect.remoteDeviceId || connectVirtualScenario.remoteDeviceId || ""),
+      studifyConnectRemoteName: String(connectRemote.name || connect.remoteName || ""),
+      studifyConnectRemoteVisible: connectRemote.visible !== false && connectRemote.isVisible !== false && connectRemote.isAvailable !== false,
+      studifyConnectRemoteOnline: connectRemoteOnline,
+      studifyConnectRemoteReachable: connectRemoteReachable,
+      studifyConnectIsolationConfirmed: connect.isolationConfirmed === true || connect.nativeIsolationConfirmed === true,
+      studifyConnectIsolationStrategy: String(connect.isolationStrategy || ""),
+      studifyConnectLocalOwnerTokenDeviceId: String(connectToken.deviceId || ""),
+      studifyConnectLocalOwnerTokenPlaybackId: String(connectToken.playbackId || ""),
+      studifyConnectLocalOwnerTokenSessionId: String(connectToken.sessionId || ""),
+      studifyConnectLocalPlaybackId: String(connect.localPlaybackId || connectLocal.playbackId || connectVirtualScenario.localPlaybackId || ""),
+      studifyConnectLocalSessionId: String(connect.localSessionId || connectLocal.sessionId || connectVirtualScenario.localSessionId || ""),
+      studifyConnectRemotePlaybackId: String(connect.remotePlaybackId || connectRemote.playbackId || connectVirtualScenario.remotePlaybackId || ""),
+      studifyConnectRemoteSessionId: String(connect.remoteSessionId || connectRemote.sessionId || connectVirtualScenario.remoteSessionId || ""),
+      studifyConnectLocalPlaybackState: String(connect.localPlaybackState || connectLocal.playbackState || (playerIsPlaying ? "playing" : playerIsPaused === true ? "paused" : "stopped")),
+      studifyConnectRemotePlaybackState: String(connect.remotePlaybackState || connectRemote.playbackState ||
+        (connectVirtualPlayback.playing === true ? "playing" : connectVirtualPlayback.paused === true ? "paused" : "stopped")),
+      studifyConnectTransferCount: Number(connect.transferCount || connect.transferSuccessCount || 0),
+      studifyConnectTransferRequestCount: Number(connect.transferRequestCount || 0) + Number(connect.virtualTransferCount || 0),
+      studifyConnectTransportCount: Number(connect.transportCount || connect.localTransportCount || connect.transportValidationCount || 0),
+      studifyConnectRemoteTransportCount: Number(connect.remoteTransportCount || 0),
+      studifyConnectIgnoredRemoteEventCount: Number(connect.ignoredRemoteEventCount != null
+        ? connect.ignoredRemoteEventCount
+        : typeof connect.ignoredRemoteEvents === "number"
+          ? connect.ignoredRemoteEvents
+          : 0),
+      studifyConnectRejectedTransferCount: Number(connect.rejectedTransferCount || connectSemanticDiagnostics.rejectedTransferCount || 0),
+      studifyConnectStaleTokenRejectCount: Number(connect.staleTokenRejectCount || connect.staleSessionRejectionCount || 0),
+      studifyConnectIndependentSessionCount: Number(connect.independentSessionCount || (
+        connect.isolationConfirmed === true &&
+        connectVirtualScenario.localOnline === false &&
+        connectVirtualScenario.remoteOnline === false ? 2 : 0
+      )),
+      studifyConnectCrossSessionMutationCount: Number(connect.crossSessionMutationCount || 0),
+      studifyConnectFailureReason: String(connect.failureReason || connect.lastFailureReason ||
+        connectSemanticDiagnostics.lastResult && connectSemanticDiagnostics.lastResult.failureReason || ""),
       spotifyNativeNowPlayingText: nativeNowPlayingNode && shared.labelOf(nativeNowPlayingNode) || "",
       spotifyNativeBottomTitle: String(spotifyBottomTitleNode && spotifyBottomTitleNode.textContent || ""),
       spotifyNativeBottomArtist: String(spotifyBottomArtistNode && spotifyBottomArtistNode.textContent || ""),
+      spotifyNativeBottomText: String(spotifyBottom && spotifyBottom.textContent || ""),
       spotifyNativeBottomArtworkSrc: String(spotifyBottomArtworkNode && (spotifyBottomArtworkNode.currentSrc || spotifyBottomArtworkNode.src) || ""),
       spotifyNativeBottomArtworkNaturalWidth: Number(spotifyBottomArtworkNode && spotifyBottomArtworkNode.naturalWidth || 0),
       spotifyNativeBottomArtworkNaturalHeight: Number(spotifyBottomArtworkNode && spotifyBottomArtworkNode.naturalHeight || 0),
       spotifyNativeBottomDurationText: String(spotifyBottomDurationNode && spotifyBottomDurationNode.textContent || ""),
       spotifyNativeBottomProgressValue: Number(spotifyBottomProgressNode && (spotifyBottomProgressNode.getAttribute("aria-valuenow") || spotifyBottomProgressNode.value) || 0),
+      spotifyNativeVolume: playerVolume,
       spotifyNativeShuffleControlCount: spotifyShuffleControls.length,
       spotifyNativeShuffleState: nativeToggleState(spotifyShuffleControls.length === 1 ? spotifyShuffleControls[0] : null, "shuffle"),
       spotifyNativeRepeatControlCount: spotifyRepeatControls.length,
       spotifyNativeRepeatState: nativeToggleState(spotifyRepeatControls.length === 1 ? spotifyRepeatControls[0] : null, "repeat"),
+      spotifyNativeRepeatAria: spotifyRepeatControls.length === 1
+        ? String(spotifyRepeatControls[0].getAttribute("aria-label") || spotifyRepeatControls[0].getAttribute("title") || "")
+        : "",
+      spotifyNativeRepeatChecked: spotifyRepeatControls.length === 1
+        ? String(spotifyRepeatControls[0].getAttribute("aria-checked") || "")
+        : "",
       studifyOwnedHtmlAudioCount: document.querySelectorAll("audio[data-studify],audio[id*='studify' i],[data-studify-offline-root] audio").length,
       spotifyNativeUnavailableElementCount: nativeAvailabilitySignature.filter((entry) => entry.disabled || Number(entry.opacity) < 0.7 || entry.pointerEvents === "none").length,
       spotifyNativeAvailabilitySignature: nativeAvailabilitySignature,
@@ -521,5 +710,5 @@
     };
   }
 
-  modules.stateProbe = { probe };
+  modules.stateProbe = { probe, nativeToggleState };
 })(window);

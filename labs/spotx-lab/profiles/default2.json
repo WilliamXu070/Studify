@@ -17,7 +17,26 @@
       "name": "Peak Humanity",
       "cacheKey": "spotify:playlist:650W1JefkCez7aTnA0fhfy",
       "minPlayableRows": 1
+    },
+    "overlapSourcePlaylist": {
+      "uri": "spotify:playlist:650W1JefkCez7aTnA0fhfy",
+      "name": "Peak Humanity",
+      "cacheKey": "spotify:playlist:650W1JefkCez7aTnA0fhfy",
+      "minPlayableRows": 2
+    },
+    "overlapTargetPlaylist": {
+      "uri": "spotify:playlist:2K60tFVQKm3MzVSHkWNGbN",
+      "name": "Kale wll def like",
+      "cacheKey": "spotify:playlist:2K60tFVQKm3MzVSHkWNGbN",
+      "minPlayableRows": 2
     }
+  },
+  "offlineOverlapCase": {
+    "sourcePlaylistAlias": "overlapSourcePlaylist",
+    "targetPlaylistAlias": "overlapTargetPlaylist",
+    "sharedTrackUri": "spotify:track:0FFRAdBmkWoMRNS5R6f14l",
+    "requireSourceFullyDownloaded": false,
+    "requireTargetDownloadedPredecessor": true
   },
   "extraArgs": [
     "-podcasts_on",

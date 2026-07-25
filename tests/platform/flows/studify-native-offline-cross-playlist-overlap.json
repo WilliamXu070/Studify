@@ -1,0 +1,59 @@
+{
+  "id": "studify-native-offline-cross-playlist-overlap",
+  "description": "Start the real shared song in Peak Humanity, navigate to Kale through the preserved offline library, restart it into Kale's queue, then prove Previous follows that playlist's downloaded predecessor.",
+  "metadata": {
+    "component": "StudifyNativeLocalFiles",
+    "runtimeMode": "online",
+    "testType": "native-offline-cross-playlist-overlap"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "refresh persisted Spotify Local Files mappings", "action": "refreshNativeLocalFiles", "timeoutMs": 15000 },
+    {
+      "name": "select the prepared Peak Humanity to Kale overlap case",
+      "action": "selectPreparedOfflineOverlapCase",
+      "sourcePlaylistAlias": "overlapSourcePlaylist",
+      "targetPlaylistAlias": "overlapTargetPlaylist",
+      "sharedTrackUri": "spotify:track:0FFRAdBmkWoMRNS5R6f14l",
+      "requireSourceFullyDownloaded": false
+    },
+    { "name": "capture expected shared title", "type": "capture", "expression": "(() => window.__studifyOfflineOverlapCase.shared.title)()" },
+    { "name": "capture expected shared artist", "type": "capture", "expression": "(() => window.__studifyOfflineOverlapCase.shared.artists.join(', '))()" },
+    { "name": "transfer Spotify Connect ownership to this Windows workspace", "type": "hostAction", "action": "ensureLocalConnectOwner", "strategy": "transfer-local" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "online-home-overlap" },
+    { "name": "capture native library before Offline", "action": "captureNativeLibrarySelectionState", "label": "before-offline" },
+    { "name": "real-click visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer has one native offline connectivity transition", "assert": "nativeSpotifyConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "Spotify visibly renders native Offline Home", "assert": "spotifyNativeOfflineHomeViewport", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "native library remains selectable rather than Downloaded-only", "assert": "studifyNativeLibrarySelectionPreserved", "beforeLabel": "before-offline", "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "open prepared Peak Humanity from native sidebar", "action": "openPreparedOfflinePlaylist", "case": "source" },
+    { "name": "Peak Humanity playlist title is mounted offline", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "overlapSourcePlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "Peak Humanity native rows are loaded offline", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "overlapSourcePlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "mark source queue baseline", "action": "markNativeLocalFilesPlaybackBaseline", "label": "before-source-shared-row" },
+    { "name": "click shared downloaded row in Peak Humanity", "action": "clickPreparedOverlapRow", "case": "source" },
+    { "name": "shared song starts in the Peak Humanity queue", "assert": "studifyOfflineOverlapSourcePlayback", "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "Windows metadata matches the real shared song in Peak Humanity", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected shared title}}", "expectedArtist": "{{capture expected shared artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "mark source shared playback context", "action": "markOfflinePlaylistContext", "label": "source-playing" },
+    { "name": "open prepared Kale from native sidebar", "action": "openPreparedOfflinePlaylist", "case": "target" },
+    { "name": "Kale playlist title is mounted offline", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "overlapTargetPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "Kale native rows are loaded offline", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "overlapTargetPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "shared Peak Humanity playback continues while Kale is mounted", "assert": "studifyOfflineOverlapPlaybackContinuesOnTarget", "sourceLabel": "source-playing", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture continuing shared playback in Kale before switch", "type": "screenshot" },
+    { "name": "mark Kale route and transport baseline", "action": "markNativeLocalFilesPlaybackBaseline", "label": "before-target-context-switch" },
+    { "name": "click the same shared downloaded row in Kale", "action": "clickPreparedOverlapRow", "case": "target" },
+    { "name": "shared song restarts in Kale's queue exactly once", "assert": "studifyOfflineOverlapContextSwitched", "maximumRestartPositionMs": 2000, "timeoutMs": 8000, "intervalMs": 100 },
+    { "name": "Windows metadata remains the exact shared song after context switch", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected shared title}}", "expectedArtist": "{{capture expected shared artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "mark switched Kale queue context", "action": "markOfflinePlaylistContext", "label": "target-switched" },
+    { "name": "click Spotify native bottom Previous", "action": "clickSpotifyNativeBottomControl", "control": "previous" },
+    { "name": "Previous follows Kale's downloaded predecessor without queue rebuild", "assert": "studifyOfflineOverlapPreviousUsesTargetQueue", "switchedLabel": "target-switched", "timeoutMs": 7000, "intervalMs": 100 },
+    { "name": "capture Kale predecessor and Spotify bottom player", "type": "screenshot" },
+    { "name": "Studify owns no replacement playlist player or audio element", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture cross-playlist connectivity and queue report", "action": "captureConnectivityReport", "label": "offline-cross-playlist-overlap" },
+    { "name": "real-click visible Studify Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "The same real Desktop file starts in Peak Humanity, continues while Kale mounts, restarts once into Kale's queue when clicked there, and native Previous proves the active context changed."
+  }
+}

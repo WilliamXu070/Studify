@@ -68,6 +68,12 @@ function ConvertTo-NormalizedMediaText {
     return ([string]$Value).Trim().ToLowerInvariant() -replace '\s+', ' '
 }
 
+function ConvertTo-NormalizedMediaArtist {
+    param($Value)
+
+    return (ConvertTo-NormalizedMediaText $Value) -replace '\s*[,;]\s*', '|'
+}
+
 function Invoke-WindowsMediaSessionStep {
     param(
         [Parameter(Mandatory = $true)] [string]$PlatformRoot,
@@ -165,8 +171,8 @@ function Invoke-WindowsMediaSessionStep {
                 }
             }
             if ($expectedArtist) {
-                $actualArtist = ConvertTo-NormalizedMediaText ($current.artist)
-                $wantedArtist = ConvertTo-NormalizedMediaText $expectedArtist
+                $actualArtist = ConvertTo-NormalizedMediaArtist ($current.artist)
+                $wantedArtist = ConvertTo-NormalizedMediaArtist $expectedArtist
                 if ($actualArtist -ne $wantedArtist -and -not $actualArtist.Contains($wantedArtist)) {
                     $failReasons += "artist '$($current.artist)' did not match '$expectedArtist'"
                 }

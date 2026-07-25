@@ -23,8 +23,11 @@
     },
     spotifyPlaylistRowsLoaded(payload, state) {
       return result(
-        state.studifyMode === "online" && state.playlistRowCount > 0 && !state.legacyReplacementSurfaceVisible,
-        "native online Spotify playlist rows are visible"
+        (state.studifyMode === "online" || state.studifyMode === "offline") &&
+          state.playlistRowCount > 0 &&
+          !state.legacyReplacementSurfaceVisible &&
+          state.studifyOwnedReplacementSurfaceCount === 0,
+        "native Spotify playlist rows are visible in the current connectivity mode with no Studify replacement surface"
       );
     },
     spotifyPlaylistTitleMatches(payload, state) {

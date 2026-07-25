@@ -1,0 +1,22 @@
+{
+  "id": "studify-connect-stale-device-state",
+  "description": "Rotate virtual device and session IDs while leaving Windows visible, then require stale owner tokens and unreachable visibility to fail closed.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "RequireLocal",
+  "metadata": { "component": "StudifyConnectOwnership", "runtimeMode": "online", "testType": "connect-stale-device-state", "connectHarness": "Virtual", "connectPolicy": "RequireLocal" },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "start virtual macOS Connect session", "action": "startVirtualConnectSession", "remoteName": "Virtual macOS" },
+    { "name": "make Windows the current online owner", "action": "setVirtualConnectScenario", "localOnline": true, "remoteOnline": true, "activeOwner": "local", "localDeviceId": "virtual-local-current", "localPlaybackId": "local-playback-current", "localSessionId": "local-session-current" },
+    { "name": "capture a current local owner token", "type": "hostAction", "action": "ensureLocalConnectOwner", "strategy": "transfer-local" },
+    { "name": "rotate IDs but retain a stale visible Windows device", "action": "setVirtualConnectScenario", "localOnline": false, "localVisible": true, "remoteOnline": true, "activeOwner": "remote", "localDeviceId": "virtual-local-next", "localPlaybackId": "local-playback-next", "localSessionId": "local-session-next" },
+    { "name": "open Spotify Home before Offline", "action": "openHome" },
+    { "name": "capture online Home viewport baseline", "action": "captureSpotifyHomeViewport", "label": "stale-device-state" },
+    { "name": "enter Windows Offline", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "stale IDs and visibility are rejected", "assert": "studifyConnectStaleStateRejected", "timeoutMs": 5000, "intervalMs": 100 },
+    { "name": "capture stale-device report", "action": "captureConnectivityReport", "label": "connect-stale-device-state" },
+    { "name": "return Windows Online", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "stop virtual macOS Connect session", "action": "stopVirtualConnectSession" }
+  ],
+  "expected": { "outcome": "Rotated device/session IDs invalidate the old token, and a visible but unreachable Windows device cannot own playback." }
+}

@@ -84,6 +84,11 @@
     "[aria-label='Disable repeat']",
     "[role='button'][aria-label*='Repeat']"
   ],
+  "progress_control": [
+    "[data-testid='playback-progressbar']",
+    "[data-testid='progress-bar']",
+    "[role='slider'][aria-label*='seek' i]"
+  ],
   "queue_hover_target": [
     "[data-testid='tracklist-row'] [role='button']",
     "[role='row'][data-testid='tracklist-row'] [role='button']",

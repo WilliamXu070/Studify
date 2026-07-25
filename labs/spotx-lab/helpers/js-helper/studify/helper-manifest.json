@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "offlineFixtureModules": [
+    "spotxOfflineFixture/bootstrap.js"
+  ],
+  "studifyModules": [
+    "studify/nativeLibrarySelectionGuard.js",
+    "studify/offlineSignal.js",
+    "studify/modeStore.js",
+    "studify/backendClient.js",
+    "studify/nativeConnectOwnership.js",
+    "studify/nativeLocalFilesPlayback.js",
+    "studify/playlistIconCache.js",
+    "studify/bridge.js",
+    "studify/reactPatch.js",
+    "studify/downloadInterceptor.js",
+    "studify/playlistScrollCapture.js"
+  ]
+}
