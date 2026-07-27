@@ -1,0 +1,136 @@
+{
+  "id": "macos-native-online-local-repeat-one-exact-endpoint",
+  "description": "Prove Online Spotify Repeat One restarts the same item after a real pointer release at the exact progress endpoint while the Mac remains the settled local Connect owner.",
+  "metadata": {
+    "phase": 5,
+    "component": "SpotifyOwnerRepeat",
+    "runtimeMode": "online",
+    "ownerScope": "online-local",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture local-owner Online Repeat precondition",
+      "action": "captureRepeatOwnerDiagnostic",
+      "label": "local-owner-online-baseline",
+      "file": "repeat-owner-diagnostic.json",
+      "readOnly": true
+    },
+    {
+      "name": "the Mac is already the settled local owner and Repeat surfaces agree",
+      "assert": "spotifyRepeatOwnerPrecondition",
+      "expectedMode": "online",
+      "expectedOwner": "local",
+      "snapshotLabel": "local-owner-online-baseline",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture active local owner before Online Repeat input",
+      "type": "screenshot",
+      "file": "local-owner-before.png"
+    },
+    {
+      "name": "real-click Spotify Repeat to One on the local owner",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "one",
+      "maximumClicks": 2,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "DOM and PlayerAPI both report Repeat One on the same local owner",
+      "assert": "spotifyOwnerRepeatStateReached",
+      "baselineLabel": "local-owner-online-baseline",
+      "expectedOwner": "local",
+      "expectedRepeatState": "one",
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture visible local-owner Repeat One state",
+      "type": "screenshot",
+      "file": "repeat-one-enabled.png"
+    },
+    {
+      "name": "mark the exact Online local item before endpoint completion",
+      "action": "markRepeatOwnerNaturalEndBaseline",
+      "label": "local-online-repeat-one-exact-endpoint"
+    },
+    {
+      "name": "real-drag Spotify progress to the absolute endpoint on the local owner",
+      "action": "realDragSpotifyOwnerProgress",
+      "baselineLabel": "local-online-repeat-one-exact-endpoint",
+      "expectedOwner": "local",
+      "expectedRepeatState": "one",
+      "targetRatio": 1,
+      "allowHorizontalEdge": true,
+      "observeMs": 15000,
+      "intervalMs": 100,
+      "maximumRestartProgressMs": 5000,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "the same Online local item restarts after exact endpoint release without Connect transfer",
+      "assert": "spotifyOwnerRepeatExactEndpoint",
+      "baselineLabel": "local-online-repeat-one-exact-endpoint",
+      "expectedOwner": "local",
+      "expectedRepeatState": "one",
+      "maximumRestartProgressMs": 5000
+    },
+    {
+      "name": "capture local-owner exact endpoint Repeat result",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "record Online local owner and exact endpoint evidence",
+      "action": "captureRepeatOwnerDiagnostic",
+      "label": "local-owner-online-after-exact-endpoint",
+      "observationLabel": "local-online-repeat-one-exact-endpoint",
+      "file": "repeat-owner-diagnostic.json",
+      "readOnly": true
+    },
+    {
+      "name": "capture Online local-owner connectivity without transfer",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-local-repeat-one-exact-endpoint"
+    }
+  ],
+  "cleanupActions": [
+    {
+      "name": "restore the user's original Repeat state without ownership transfer",
+      "action": "restoreRepeatOwnerRepeatState",
+      "baselineLabel": "local-owner-online-baseline",
+      "maximumClicks": 3,
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "baseline Repeat state is authoritatively restored on the unchanged local owner",
+      "assert": "spotifyRepeatOwnerRestored",
+      "baselineLabel": "local-owner-online-baseline",
+      "file": "repeat-owner-cleanup.json",
+      "timeoutMs": 4000,
+      "intervalMs": 100,
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "A real pointer release at the exact progress endpoint keeps the same Online item on the local owner, restarts it near zero under Repeat One, performs no Connect transfer, and restores the original Repeat state."
+  }
+}

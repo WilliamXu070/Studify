@@ -14,6 +14,7 @@ FAST="false"
 PREMIUM="false"
 RESTORE="false"
 VERIFY_ONLY="false"
+BACKGROUND_LAUNCH="false"
 
 usage() {
   cat <<'EOF'
@@ -30,6 +31,7 @@ Options:
   --premium                    Use SpotX-Bash premium-tier mode
   --restore                    Restore the latest pre-Studify Spotify.app backup
   --verify-only                Check prerequisites and paths without patching or launching
+  --background-launch          Launch Spotify behind the current app for automated CDP tests
   -h, --help                   Show this help
 EOF
 }
@@ -53,6 +55,7 @@ while [[ $# -gt 0 ]]; do
     --premium) PREMIUM="true"; shift ;;
     --restore) RESTORE="true"; shift ;;
     --verify-only) VERIFY_ONLY="true"; shift ;;
+    --background-launch) BACKGROUND_LAUNCH="true"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unsupported argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -79,6 +82,7 @@ INFO_PLIST="${SPOTIFY_APP}/Contents/Info.plist"
 SPOTIFY_BINARY="${SPOTIFY_APP}/Contents/MacOS/Spotify"
 SPOTIFY_RESOURCES="${SPOTIFY_APP}/Contents/Resources"
 XPUI_ARCHIVE="${SPOTIFY_RESOURCES}/Apps/xpui.spa"
+XPUI_UNPACKED="${SPOTIFY_RESOURCES}/Apps/xpui"
 SPOTIFY_PREFS="${HOME}/Library/Application Support/Spotify/prefs"
 PROFILE_STATE="${REPO_ROOT}/labs/spotx-lab/state/${PROFILE}/studify-download-cache"
 WORKSPACE="${REPO_ROOT}/labs/spotx-lab/workspace/${PROFILE}/macos"
@@ -96,6 +100,9 @@ BUILDER="${REPO_ROOT}/scripts/macos/build-studify-runtime.mjs"
 VERIFIER="${REPO_ROOT}/scripts/macos/verify-studify-runtime.mjs"
 LOCAL_MEDIA_SERVER="${REPO_ROOT}/scripts/StudifyLocalMediaServer.py"
 DOWNLOAD_SERVER="${REPO_ROOT}/download-handle/server.js"
+PYTHON_REQUIREMENTS="${REPO_ROOT}/scripts/studify-exporter/requirements.txt"
+PYTHON_RUNTIME_ROOT="${SERVICE_ROOT}/python-runtime"
+PYTHON_RUNTIME="${PYTHON_RUNTIME_ROOT}/bin/python3"
 
 fail() {
   echo "[Studify macOS] $*" >&2
@@ -110,7 +117,9 @@ require_spotify() {
   [[ -d "${SPOTIFY_APP}" ]] || fail "Spotify.app not found: ${SPOTIFY_APP}. Install and sign in to Spotify first."
   require_file "${INFO_PLIST}"
   require_file "${SPOTIFY_BINARY}"
-  require_file "${XPUI_ARCHIVE}"
+  if [[ ! -f "${XPUI_ARCHIVE}" && ! -d "${XPUI_UNPACKED}" ]]; then
+    fail "Spotify XPUI resources are missing: expected ${XPUI_ARCHIVE} or ${XPUI_UNPACKED}"
+  fi
   [[ -f "${SPOTIFY_PREFS}" ]] || fail "Spotify prefs are missing. Open Spotify, sign in, leave it running for 60 seconds, quit it, and rerun."
 }
 
@@ -128,6 +137,21 @@ brew_install_if_missing() {
   command -v "${command_name}" >/dev/null 2>&1 || fail "${formula} installed but '${command_name}' is still unavailable."
 }
 
+ensure_python_runtime() {
+  require_file "${PYTHON_REQUIREMENTS}"
+  if [[ ! -x "${PYTHON_RUNTIME}" ]]; then
+    echo "[Studify macOS] Creating isolated Python runtime..."
+    mkdir -p "${PYTHON_RUNTIME_ROOT}"
+    python3 -m venv "${PYTHON_RUNTIME_ROOT}"
+  fi
+  if ! "${PYTHON_RUNTIME}" -c 'import requests' >/dev/null 2>&1; then
+    echo "[Studify macOS] Installing Python runtime requirements..."
+    "${PYTHON_RUNTIME}" -m pip install --disable-pip-version-check -r "${PYTHON_REQUIREMENTS}"
+  fi
+  "${PYTHON_RUNTIME}" -c 'import requests' >/dev/null 2>&1 ||
+    fail "Python runtime requirements are unavailable: ${PYTHON_RUNTIME}"
+}
+
 check_prerequisites() {
   command -v curl >/dev/null 2>&1 || fail "curl is required."
   command -v codesign >/dev/null 2>&1 || fail "codesign is required. Run: xcode-select --install"
@@ -139,8 +163,9 @@ check_prerequisites() {
   brew_install_if_missing node node
   brew_install_if_missing python3 python
   brew_install_if_missing spicetify spicetify-cli
+  ensure_python_runtime
   local node_major
-  node_major="$(node -p 'Number(process.versions.node.split(\".\")[0])')"
+  node_major="$(node -p 'Number(process.versions.node.split(".")[0])')"
   (( node_major >= 22 )) || fail "Node.js 22 or newer is required for CDP readiness verification. Run: brew upgrade node"
 }
 
@@ -159,16 +184,24 @@ latest_backup() {
 restore_backup() {
   local backup_path="${1:-}"
   [[ -n "${backup_path}" && -f "${backup_path}" ]] || fail "No Spotify.app backup is available under ${BACKUP_BASE}."
+  command -v unzip >/dev/null 2>&1 || fail "unzip is required to validate the Spotify.app backup."
   case "${SPOTIFY_APP}" in
     /*/Spotify.app) ;;
     *) fail "Refusing to restore unexpected Spotify target: ${SPOTIFY_APP}" ;;
   esac
+  unzip -tqq "${backup_path}" >/dev/null || fail "Spotify.app backup is invalid: ${backup_path}"
   echo "[Studify macOS] Restoring ${SPOTIFY_APP} from ${backup_path}"
   rm -rf -- "${SPOTIFY_APP}"
   ditto -x -k "${backup_path}" "$(dirname "${SPOTIFY_APP}")"
   [[ -d "${SPOTIFY_APP}" ]] || fail "Backup extraction did not restore ${SPOTIFY_APP}."
   echo "[Studify macOS] Spotify restored."
 }
+
+if [[ "${RESTORE}" == "true" ]]; then
+  command -v ditto >/dev/null 2>&1 || fail "ditto is required to restore Spotify.app."
+  restore_backup "$(latest_backup)"
+  exit 0
+fi
 
 require_spotify
 check_prerequisites
@@ -177,11 +210,6 @@ require_file "${BUILDER}"
 require_file "${VERIFIER}"
 require_file "${LOCAL_MEDIA_SERVER}"
 require_file "${DOWNLOAD_SERVER}"
-
-if [[ "${RESTORE}" == "true" ]]; then
-  restore_backup "$(latest_backup)"
-  exit 0
-fi
 
 if [[ "${VERIFY_ONLY}" == "true" ]]; then
   echo "[Studify macOS] Prerequisites are ready."
@@ -208,11 +236,11 @@ node "${BUILDER}" \
   --report-output "${RUNTIME_REPORT}" \
   --mode online
 
-HELPER_FINGERPRINT="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.helperFingerprint||\"\"))' "${RUNTIME_REPORT}")"
+HELPER_FINGERPRINT="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.helperFingerprint||""))' "${RUNTIME_REPORT}")"
 [[ -n "${HELPER_FINGERPRINT}" ]] || fail "Runtime builder did not produce a helper fingerprint."
 APP_VERSION="$(spotify_version)"
-SPOTX_COMMIT="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.commit||\"\"))' "${LOCK_FILE}")"
-SPOTX_SHA256="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.sha256||\"\").toLowerCase())' "${LOCK_FILE}")"
+SPOTX_COMMIT="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.commit||""))' "${LOCK_FILE}")"
+SPOTX_SHA256="$(node -e 'const r=require(process.argv[1]);process.stdout.write(String(r.sha256||"").toLowerCase())' "${LOCK_FILE}")"
 [[ -n "${SPOTX_COMMIT}" && -n "${SPOTX_SHA256}" ]] || fail "SpotX-Bash lock file is incomplete."
 
 BASE_CURRENT="false"
@@ -281,6 +309,7 @@ stop_spotify() {
     sleep 1
   fi
   pgrep -x Spotify >/dev/null 2>&1 && fail "Spotify did not stop."
+  return 0
 }
 
 install_spotx_script() {
@@ -333,7 +362,9 @@ service_health_matches() {
   local expected_cache_root="$2"
   local expected_media_root="$3"
   local health_payload
-  health_payload="$(curl --noproxy '*' -g -fsS "${health_url}" 2>/dev/null)" || return 1
+  if ! health_payload="$(curl --noproxy '*' -g -fsS "${health_url}" 2>/dev/null)"; then
+    return 1
+  fi
   STUDIFY_SERVICE_HEALTH="${health_payload}" node -e '
     const path = require("path");
     const payload = JSON.parse(process.env.STUDIFY_SERVICE_HEALTH || "{}");
@@ -351,7 +382,8 @@ start_profile_service() {
   local health_url="$3"
   local expected_cache_root="$4"
   local expected_media_root="$5"
-  shift 5
+  local process_marker="$6"
+  shift 6
   if [[ -f "${pid_file}" ]]; then
     local existing_pid
     existing_pid="$(cat "${pid_file}" 2>/dev/null || true)"
@@ -362,11 +394,11 @@ start_profile_service() {
     if [[ "${existing_pid}" =~ ^[0-9]+$ ]] && kill -0 "${existing_pid}" 2>/dev/null; then
       local process_command
       process_command="$(ps -p "${existing_pid}" -o command= 2>/dev/null || true)"
-      if [[ "${process_command}" == *"${REPO_ROOT}"* ]]; then
+      if [[ "${process_command}" == *"${REPO_ROOT}"* && "${process_command}" == *"${process_marker}"* ]]; then
         kill -TERM "${existing_pid}" 2>/dev/null || true
         sleep 0.5
       else
-        fail "PID file ${pid_file} points to a process outside this repository; refusing to stop it."
+        fail "PID file ${pid_file} does not match the expected ${name} service; refusing to stop it."
       fi
     fi
   fi
@@ -392,12 +424,13 @@ start_profile_service \
   "http://127.0.0.1:43879/health" \
   "${PROFILE_STATE}" \
   "${MEDIA_ROOT}" \
-  python3 "${LOCAL_MEDIA_SERVER}" \
+  "${LOCAL_MEDIA_SERVER}" \
+  "${PYTHON_RUNTIME}" "${LOCAL_MEDIA_SERVER}" \
   --root "${MEDIA_ROOT}" \
   --port 43879 \
   --cache-root "${PROFILE_STATE}" \
   --repo-root "${REPO_ROOT}" \
-  --python-exe "$(command -v python3)"
+  --python-exe "${PYTHON_RUNTIME}"
 
 DOWNLOAD_ENV=(
   "STUDIFY_DOWNLOAD_CACHE_ROOT=${PROFILE_STATE}"
@@ -414,13 +447,24 @@ start_profile_service \
   "http://[::1]:8000/health" \
   "${PROFILE_STATE}" \
   "${MEDIA_ROOT}" \
+  "${DOWNLOAD_SERVER}" \
   env "${DOWNLOAD_ENV[@]}" node "${DOWNLOAD_SERVER}"
 
 stop_spotify
-echo "[Studify macOS] Launching Spotify online with CDP on port ${REMOTE_DEBUG_PORT}..."
-open -na "${SPOTIFY_APP}" --args \
-  "--remote-debugging-port=${REMOTE_DEBUG_PORT}" \
-  "--remote-allow-origins=http://127.0.0.1:${REMOTE_DEBUG_PORT}"
+if [[ "${BACKGROUND_LAUNCH}" == "true" ]]; then
+  echo "[Studify macOS] Launching Spotify online in the background with CDP on port ${REMOTE_DEBUG_PORT}..."
+  open -g -na "${SPOTIFY_APP}" --args \
+    "--remote-debugging-port=${REMOTE_DEBUG_PORT}" \
+    "--remote-allow-origins=http://127.0.0.1:${REMOTE_DEBUG_PORT}" \
+    "--disable-background-timer-throttling" \
+    "--disable-backgrounding-occluded-windows" \
+    "--disable-renderer-backgrounding"
+else
+  echo "[Studify macOS] Launching Spotify online in the foreground with CDP on port ${REMOTE_DEBUG_PORT}..."
+  open -na "${SPOTIFY_APP}" --args \
+    "--remote-debugging-port=${REMOTE_DEBUG_PORT}" \
+    "--remote-allow-origins=http://127.0.0.1:${REMOTE_DEBUG_PORT}"
+fi
 
 node "${VERIFIER}" \
   --port "${REMOTE_DEBUG_PORT}" \

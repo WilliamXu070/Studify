@@ -1,0 +1,313 @@
+{
+  "id": "macos-native-local-files-post-next-row-selection",
+  "description": "Reproduce the intermittent Mac defect by starting an exact Offline local row, pressing Spotify native Next, and immediately real-activating a different downloaded row without retry.",
+  "metadata": {
+    "phase": 4,
+    "component": "NativeLocalFilesPlayback",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true,
+    "profile": "default",
+    "profileRequirements": {
+      "requiredPlaylistAliases": [
+        "primaryCachedPlaylist"
+      ],
+      "minimumValidatedDownloads": 3,
+      "schemaVersion": 3,
+      "interactionProfile": "macos-native-post-next-row-v1"
+    },
+    "defectAction": "nextThenActivatePreparedNativeLocalRowWithRealPointer"
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "online-first Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "open compact schema-v3 playlist online with real pointer input",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows mount online",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "at least three exact genuine downloads are indexed",
+      "assert": "studifyNativeLocalFilesReady",
+      "minPlayableRows": 3,
+      "minValidatedMappings": 3,
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "prepare three exact genuine Mac Local Files identities",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "failureStatus": "feature-failed",
+      "required": true
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome",
+      "required": true
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture native online Home viewport baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-post-next",
+      "required": true
+    },
+    {
+      "name": "capture native library before Offline",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "before-offline",
+      "scope": "all-playlist-identities",
+      "required": true
+    },
+    {
+      "name": "capture post-Next online setup",
+      "action": "screenshot",
+      "file": "online-post-next-setup.png",
+      "required": true
+    },
+    {
+      "name": "enter Offline with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "offline",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer enters native Offline mode",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture preserved native library after Offline entry",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "after-offline",
+      "scope": "all-playlist-identities",
+      "waitForOfflineSelectionSettlement": true,
+      "required": true
+    },
+    {
+      "name": "native library remains selectable after Offline entry",
+      "assert": "studifyNativeLibrarySelectionPreserved",
+      "beforeLabel": "before-offline",
+      "afterLabel": "after-offline",
+      "expectedMissingCount": 0,
+      "expectedDisabledCount": 0,
+      "timeoutMs": 8000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "open prepared profile playlist while already Offline",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows remount Offline",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "renderer retains native playlist under Offline connectivity",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "downloaded native rows are visible before the reproduction",
+      "assert": "studifyNativeOfflineDownloadedRowsVisible",
+      "minRows": 3,
+      "minPlayableRows": 3,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "mark playback baseline before exact starting row",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-post-next-reproduction",
+      "required": true
+    },
+    {
+      "name": "real-activate exact starting row while already Offline",
+      "action": "activatePreparedNativeLocalRowWithRealPointer",
+      "gesture": "double-click",
+      "pointerRegion": "row-index",
+      "strictTarget": true,
+      "allowRetry": false,
+      "required": true
+    },
+    {
+      "name": "exact starting genuine local item is playing",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture actionable rows before native Next",
+      "action": "screenshot",
+      "file": "before-next.png",
+      "required": true
+    },
+    {
+      "name": "mark pointer player event and row readiness trace baseline",
+      "action": "markNativeLocalInteractionTraceBaseline",
+      "label": "post-next-row-selection",
+      "required": true
+    },
+    {
+      "name": "real-press Next then immediately real-activate another downloaded row",
+      "action": "nextThenActivatePreparedNativeLocalRowWithRealPointer",
+      "interactionProfile": "macos-native-post-next-row-v1",
+      "cycles": 8,
+      "immediateTargetDelayMs": 0,
+      "rowGesture": "double-click",
+      "pointerRegion": "row-index",
+      "strictTarget": true,
+      "allowRetry": false,
+      "required": true
+    },
+    {
+      "name": "every immediate post-Next row gesture reaches its exact target once",
+      "assert": "macosNativePostNextRowSelectionReliable",
+      "interactionProfile": "macos-native-post-next-row-v1",
+      "expectedCycles": 8,
+      "expectedSuccesses": 8,
+      "expectedImmediateTargetDelayMs": 0,
+      "maximumTargetDispatchDelayMs": 150,
+      "expectedTargetTrackIndex": 2,
+      "expectedActivationsPerCycle": 1,
+      "expectedGestureRetries": 0,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "playlist route remains stable after repeated post-Next selection",
+      "assert": "studifyNativeLocalRouteStable",
+      "expectedPlaylistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture exact selected row after post-Next reproduction",
+      "action": "screenshot",
+      "file": "after-action.png",
+      "required": true
+    },
+    {
+      "name": "capture required playback evidence after post-Next selection",
+      "action": "screenshot",
+      "file": "playing.png",
+      "required": true
+    },
+    {
+      "name": "write post-Next pointer and event timeline report",
+      "action": "captureNativeLocalFilesReport",
+      "file": "post-next-row-selection-report.json",
+      "reportKind": "post-next-row-selection",
+      "traceLabel": "post-next-row-selection",
+      "interactionProfile": "macos-native-post-next-row-v1",
+      "required": true
+    },
+    {
+      "name": "Studify owns no replacement player or audio surface",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture post-Next Offline connectivity report",
+      "action": "captureConnectivityReport",
+      "label": "macos-native-local-files-post-next-row-selection",
+      "required": true
+    },
+    {
+      "name": "Offline reproduction remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "recover Online with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "online",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer completes explicit Online cleanup",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture post-Next Online cleanup connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-post-next-row-online-cleanup",
+      "required": true
+    },
+    {
+      "name": "capture recovered Spotify playlist",
+      "action": "screenshot",
+      "file": "recovered.png",
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "Across eight Offline cycles, Spotify native Next followed immediately by one real row double-click reaches the exact prepared target once per cycle with no retry, unavailable-row fallthrough, duplicate queue start, route change, or replacement surface."
+  }
+}

@@ -264,6 +264,12 @@ function createHarness(options = {}) {
   const resumeCalls = [];
   const setLocalFilesEnabledCalls = [];
   const statusCalls = [];
+  const connectPlaybackValidations = [];
+  const connectEventValidations = [];
+  const connectProgressObservations = [];
+  const connectSessionConfirmations = [];
+  const connectTransportIntents = [];
+  const connectSupersededTransportIntents = [];
   const configuredAudioRoot = options.macPlatform
     ? "/Users/Fixture/Studify/studify-download-cache/audio"
     : "C:\\workspace\\studify-download-cache\\audio";
@@ -423,6 +429,14 @@ function createHarness(options = {}) {
       playerListeners.set(name, (playerListeners.get(name) || []).filter((candidate) => candidate !== handler));
     }
   };
+  let asynchronousPlayerState = options.asyncPlayerState
+    ? {
+        item: player.data.item,
+        isPaused: player.data.isPaused,
+        isBuffering: false,
+        progressMs: player.data.progressMs
+      }
+    : null;
   function emitPlayer(name) { (playerListeners.get(name) || []).slice().forEach((handler) => handler()); }
 
   const localFiles = {
@@ -480,6 +494,40 @@ function createHarness(options = {}) {
     ...(options.includeSecondDownloaded ? [{ uri: otherTrackUri, title: "Other Fixture", artist: "Other Artist" }] : [])
   ];
   const dom = options.withDom ? addPlaylistDom(document, domTracks) : null;
+  if (dom && options.withNowPlayingView) {
+    const nowPlayingView = element(
+      document,
+      "aside",
+      { "data-testid": "now-playing-view" }
+    );
+    const nowPlayingContent = element(
+      document,
+      "div",
+      {},
+      "main-watchFeed-contentWrapper"
+    );
+    const nowPlayingTitle = element(
+      document,
+      "h1",
+      {},
+      "",
+      "Local Files"
+    );
+    nowPlayingContent.appendChild(nowPlayingTitle);
+    nowPlayingView.appendChild(nowPlayingContent);
+    document.body.appendChild(nowPlayingView);
+    Object.assign(dom, {
+      nowPlayingView,
+      nowPlayingContent,
+      nowPlayingTitle
+    });
+  }
+  if (dom && options.currentSpotifyWrapper) {
+    dom.rows.forEach(({ row }) => {
+      row.classNames.delete("main-trackList-disabled");
+      row.classNames.add("generated-current-wrapper");
+    });
+  }
   const globalListeners = new Map();
   const initialPath = options.collectionRoute ? "/collection/tracks" : `/playlist/${playlistUri.split(":").pop()}`;
   const history = { location: { pathname: initialPath } };
@@ -522,13 +570,50 @@ function createHarness(options = {}) {
     __studifyBridge: { setStatus(message) { statusCalls.push(message); } },
     ...(!options.withoutConnectOwnership ? {
       __studifyNativeConnectOwnership: {
-        async validatePlaybackState() {
+        beginLocalTransportIntent(request) {
+          const ticket = {
+            generation: connectTransportIntents.length + 1,
+            key: JSON.stringify([
+              request && request.contextUri || "",
+              request && request.expectedLocalUri || "",
+              request && request.sourcePlaylistUri || "",
+              request && request.sourceTrackUri || "",
+              request && request.queueFingerprint || ""
+            ])
+          };
+          connectTransportIntents.push({
+            request,
+            ticket
+          });
+          return ticket;
+        },
+        supersedeLocalTransportIntent(ticket) {
+          connectSupersededTransportIntents.push(ticket);
+          return true;
+        },
+        async validatePlaybackState(request) {
+          connectPlaybackValidations.push(request);
           return options.connectPlaybackValidation || { ok: true, mayPauseAccountItem: true };
         },
-        async validatePlayerEvent() {
+        async validatePlayerEvent(request) {
+          connectEventValidations.push(
+            request || null
+          );
+          if (typeof options.connectEventValidation === "function") {
+            return options.connectEventValidation(request);
+          }
           return options.connectEventValidation || { ok: true, ignored: false };
         },
-        async confirmLocalPlaybackSession() {
+        observeLocalPlaybackProgress(request) {
+          connectProgressObservations.push(request || null);
+          return {
+            ok: true,
+            observed: true,
+            armed: false
+          };
+        },
+        async confirmLocalPlaybackSession(request) {
+          connectSessionConfirmations.push(request);
           return options.connectSessionConfirmation || { ok: true };
         }
       }
@@ -537,22 +622,62 @@ function createHarness(options = {}) {
       Platform: {
         LocalFilesAPI: localFiles,
         PlayerAPI: {
+          ...(options.asyncPlayerState ? {
+            async getState() {
+              return {
+                ...asynchronousPlayerState,
+                item: asynchronousPlayerState &&
+                  asynchronousPlayerState.item
+                  ? { ...asynchronousPlayerState.item }
+                  : null
+              };
+            }
+          } : {}),
           async play(...args) {
             playCalls.push(args);
             const selected = args[0].pages[0].items.find((item) => item.uri === args[2].skipTo.uri);
             player.data.item = selected;
+            player.data.context = {
+              uri: args[0].uri,
+              metadata: { ...(args[0].metadata || {}) }
+            };
             player.data.isPaused = false;
             player.data.progressMs = 0;
+            if (asynchronousPlayerState) {
+              asynchronousPlayerState = {
+                ...asynchronousPlayerState,
+                item: selected,
+                context: {
+                  uri: args[0].uri,
+                  metadata: { ...(args[0].metadata || {}) }
+                },
+                isPaused: false,
+                isBuffering: false,
+                progressMs: 0
+              };
+            }
             emitPlayer("songchange");
           },
           async pause(...args) {
             pauseCalls.push(args);
             player.data.isPaused = true;
+            if (asynchronousPlayerState) {
+              asynchronousPlayerState = {
+                ...asynchronousPlayerState,
+                isPaused: true
+              };
+            }
             emitPlayer("onplaypause");
           },
           async resume(...args) {
             resumeCalls.push(args);
             player.data.isPaused = false;
+            if (asynchronousPlayerState) {
+              asynchronousPlayerState = {
+                ...asynchronousPlayerState,
+                isPaused: false
+              };
+            }
             emitPlayer("onplaypause");
           }
         },
@@ -563,9 +688,26 @@ function createHarness(options = {}) {
     getComputedStyle(node) {
       const row = node.closest && node.closest("[data-testid='tracklist-row']");
       const playable = row && row.getAttribute("data-studify-native-local-playable") === "true";
+      const section = node.parentNode;
+      const currentSpotifyDimmedDescendant = Boolean(
+        options.currentSpotifyWrapper &&
+        section && section.classNames &&
+        Array.from(section.classNames).some((name) =>
+          name.startsWith("main-trackList-rowSection")
+        )
+      );
+      const style = document.getElementById("studify-native-local-files-style");
+      const directMacOpacityRule = Boolean(
+        style && style.textContent.includes(
+          "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] .main-trackList-rowSectionStart>"
+        )
+      );
+      const playableOpaque = playable && (
+        !currentSpotifyDimmedDescendant || directMacOpacityRule
+      );
       const active = row && (row.getAttribute("data-studify-native-local-playing") === "true" || row.getAttribute("data-studify-native-local-paused") === "true");
       const accentTarget = node.classNames && (node.classNames.has("main-trackList-rowMarker") || node.classNames.has("main-trackList-rowMainContentTitle"));
-      return { opacity: playable ? "1" : row ? "0.4" : "1", color: active && accentTarget ? "rgb(30, 215, 96)" : "rgb(255, 255, 255)" };
+      return { opacity: playableOpaque ? "1" : row ? "0.4" : "1", color: active && accentTarget ? "rgb(30, 215, 96)" : "rgb(255, 255, 255)" };
     },
     addEventListener(name, handler) {
       if (!globalListeners.has(name)) globalListeners.set(name, []);
@@ -576,7 +718,11 @@ function createHarness(options = {}) {
     },
     setTimeout(handler, delay) {
       const requested = Number(delay || 0);
-      const effective = options.throttleRenderFrames && requested === 32 ? 1000 : Math.min(requested, 10);
+      const effective = options.preserveTimerDelays
+        ? requested
+        : options.throttleRenderFrames && requested === 32
+          ? 1000
+          : Math.min(requested, 10);
       return setTimeout(handler, effective);
     },
     clearTimeout,
@@ -602,6 +748,12 @@ function createHarness(options = {}) {
     resumeCalls,
     setLocalFilesEnabledCalls,
     statusCalls,
+    connectPlaybackValidations,
+    connectEventValidations,
+    connectProgressObservations,
+    connectSessionConfirmations,
+    connectTransportIntents,
+    connectSupersededTransportIntents,
     setPublicPlayable(value) {
       if (!indexedTracks[0]) return;
       delete indexedTracks[0].playable;
@@ -633,6 +785,12 @@ function createHarness(options = {}) {
         .reduce((count, node) => count + node.attributeWrites.filter((write) => names.has(write.name)).length, 0);
     },
     emitPlayer,
+    setAsyncPlayerState(next) {
+      asynchronousPlayerState = {
+        ...(asynchronousPlayerState || {}),
+        ...(next || {})
+      };
+    },
     advance(milliseconds = 401) { fakeNow += milliseconds; },
     setProgress(milliseconds) { player.data.progressMs = milliseconds; },
     setMode(next) { modeValue = next; },
@@ -749,6 +907,63 @@ test("builds the Local Files queue from downloaded schema rows in canonical orde
   await harness.window.__studifyNativeLocalFiles.activatePlaylist(playlistUri);
   assert.equal(harness.playCalls.length, 1);
   assert.deepEqual(harness.window.__studifyNativeLocalFiles.getState().queueSourceUris, [trackUri, otherTrackUri]);
+});
+
+test("macOS confirms the exact authorized Local Files queue and source playlist context", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    macPlatform: true,
+    includeSecondDownloaded: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+
+  assert.equal(harness.connectTransportIntents.length, 1);
+  assert.equal(harness.connectSessionConfirmations.length, 1);
+  assert.deepEqual(
+    harness.connectPlaybackValidations[0].transportIntent,
+    harness.connectTransportIntents[0].ticket
+  );
+  assert.deepEqual(
+    harness.connectSessionConfirmations[0].transportIntent,
+    harness.connectTransportIntents[0].ticket
+  );
+  assert.equal(
+    harness.connectSupersededTransportIntents.length,
+    0
+  );
+  assert.deepEqual(
+    Array.from(harness.connectSessionConfirmations[0].allowedLocalUris),
+    [localUri, otherLocalUri]
+  );
+  assert.equal(
+    harness.connectSessionConfirmations[0].queueFingerprint,
+    `${playlistUri}|${trackUri}|${otherTrackUri}`
+  );
+  assert.deepEqual(
+    Array.from(harness.connectPlaybackValidations[0].allowedLocalUris),
+    [localUri, otherLocalUri]
+  );
+  assert.equal(
+    harness.connectPlaybackValidations[0].queueFingerprint,
+    `${playlistUri}|${trackUri}|${otherTrackUri}`
+  );
+  assert.equal(harness.playCalls[0][0].uri, "spotify:internal:local-files");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(harness.playCalls[0][0], "url"),
+    false,
+    "page-backed Local Files contexts must not be routed through Spotify's generic context player"
+  );
+  assert.deepEqual(
+    { ...harness.playCalls[0][0].metadata },
+    {
+      context_description: "Test",
+      source_playlist_uri: playlistUri,
+      source_playlist_kind: "playlist"
+    }
+  );
 });
 
 test("rejects retired deterministic v3 fixture paths even when Spotify has indexed them", async () => {
@@ -936,6 +1151,73 @@ test("captures the strict playlist header control and toggles native pause and r
   assert.equal(state.lastActivationSurface, "playlist-header");
   assert.equal(state.lastTransportAction, "resume");
   assert.equal(state.routeBeforeActivation, state.routeAfterActivation);
+});
+
+test("rapid playlist-header Pause then Play invokes pause and resume once each", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeUnavailable: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 1);
+  const before = harness.window.__studifyNativeLocalFiles.getState()
+    .duplicateSuppressedCount;
+
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 2);
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 3);
+
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.resumeCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.duplicateSuppressedCount, before);
+  assert.equal(state.lastTransportAction, "resume");
+  assert.equal(
+    harness.dom.headerButton.getAttribute("aria-label"),
+    "Pause Test"
+  );
+});
+
+test("playlist-header duplicate events for one intended action remain suppressed", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeUnavailable: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 1);
+  const before = harness.window.__studifyNativeLocalFiles.getState()
+    .duplicateSuppressedCount;
+
+  harness.document.dispatch("click", harness.dom.headerButton);
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 2);
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.resumeCalls.length, 0);
+
+  harness.document.dispatch("click", harness.dom.headerButton);
+  harness.document.dispatch("click", harness.dom.headerButton);
+  await waitForPresentation(harness, 3);
+
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.resumeCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  assert.equal(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .duplicateSuppressedCount,
+    before + 2
+  );
 });
 
 test("header starts the first canonical download and a later row starts the exact second schema file", async () => {
@@ -1183,6 +1465,181 @@ test("undims only mapped rows, exposes native active visuals, and restores all o
   assert.equal(afterDestroy.defaultPrevented, false);
 });
 
+test("macOS mirrors Spotify's native selected-row equalizer presentation and restores the row online", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  assert.equal(harness.dom.rows[0].row.hasAttribute("aria-selected"), false);
+
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+
+  const indicator = harness.dom.rows[0].row.querySelector(
+    "img[data-studify-native-local-playing-indicator='true']"
+  );
+  assert.ok(indicator);
+  assert.equal(
+    indicator.getAttribute("src"),
+    "/images/equaliser-animated-green.gif"
+  );
+  assert.equal(indicator.getAttribute("width"), "14");
+  assert.equal(indicator.getAttribute("height"), "14");
+  assert.equal(harness.dom.rows[0].row.getAttribute("aria-selected"), "true");
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", { mode: "online" });
+  assert.equal(
+    harness.dom.rows[0].row.querySelector(
+      "img[data-studify-native-local-playing-indicator='true']"
+    ),
+    null
+  );
+  assert.equal(harness.dom.rows[0].row.hasAttribute("aria-selected"), false);
+});
+
+test("macOS keeps Spotify's native Now Playing view but attributes it to the source playlist", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    withNowPlayingView: true,
+    macPlatform: true
+  });
+  const spotifyOwnedTitle = harness.dom.nowPlayingTitle;
+
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+
+  assert.equal(harness.dom.nowPlayingTitle, spotifyOwnedTitle);
+  assert.equal(spotifyOwnedTitle.textContent, "Test");
+  assert.equal(
+    harness.document.querySelectorAll(
+      "[data-studify-owned-offline-surface]," +
+      "[data-studify-owned-replacement-surface]"
+    ).length,
+    0
+  );
+  let state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.sourcePlaylistTitleText, "Test");
+  assert.equal(state.sourcePlaylistTitleNodeCount, 1);
+  assert.equal(state.sourcePlaylistTitleApplyCount, 1);
+
+  spotifyOwnedTitle.remove();
+  const replacementTitle = element(
+    harness.document,
+    "h1",
+    {},
+    "",
+    "Local Files"
+  );
+  harness.dom.nowPlayingContent.appendChild(replacementTitle);
+  harness.emitMutations([{
+    target: harness.dom.nowPlayingContent,
+    addedNodes: [replacementTitle],
+    removedNodes: [spotifyOwnedTitle]
+  }]);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(spotifyOwnedTitle.textContent, "Local Files");
+  assert.equal(replacementTitle.textContent, "Test");
+  state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.sourcePlaylistTitleNodeCount, 1);
+  assert.equal(state.sourcePlaylistTitleApplyCount, 2);
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", { mode: "online" });
+  assert.equal(replacementTitle.textContent, "Local Files");
+  state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.sourcePlaylistTitleText, "");
+  assert.equal(state.sourcePlaylistTitleNodeCount, 0);
+
+  harness.window.__studifyNativeLocalFiles.destroy();
+  assert.equal(replacementTitle.textContent, "Local Files");
+});
+
+test("Windows leaves Spotify's native Local Files Now Playing title unchanged", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    withNowPlayingView: true
+  });
+
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+
+  assert.equal(harness.dom.nowPlayingTitle.textContent, "Local Files");
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.sourcePlaylistTitleText, "");
+  assert.equal(state.sourcePlaylistTitleNodeCount, 0);
+  assert.equal(state.sourcePlaylistTitleApplyCount, 0);
+
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("macOS current Spotify row wrapper restores playable descendants without changing Windows styles", async () => {
+  const macHarness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeUnavailable: true,
+    macPlatform: true,
+    currentSpotifyWrapper: true
+  });
+  await macHarness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const macStyle = macHarness.document.getElementById(
+    "studify-native-local-files-style"
+  );
+  const directSelector =
+    /\[data-studify-native-local-row='true'\]\[data-studify-native-local-playable='true'\] \.main-trackList-rowSectionStart>/;
+
+  assert.ok(macStyle);
+  assert.equal(
+    macHarness.dom.rows[0].row.classNames.has("main-trackList-disabled"),
+    false
+  );
+  assert.match(macStyle.textContent, directSelector);
+  assert.equal(
+    macHarness.window.__studifyNativeLocalFiles.getState()
+      .fullyVisiblePlayableRowCount,
+    1
+  );
+  macHarness.dom.rows[0].visualNodes.forEach((node) =>
+    assert.equal(macHarness.window.getComputedStyle(node).opacity, "1")
+  );
+  macHarness.dom.rows[1].visualNodes.forEach((node) =>
+    assert.equal(macHarness.window.getComputedStyle(node).opacity, "0.4")
+  );
+
+  const windowsHarness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeUnavailable: true,
+    currentSpotifyWrapper: true
+  });
+  await windowsHarness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  const windowsStyle = windowsHarness.document.getElementById(
+    "studify-native-local-files-style"
+  );
+  assert.doesNotMatch(windowsStyle.textContent, directSelector);
+  assert.equal(
+    windowsHarness.window.__studifyNativeLocalFiles.getState()
+      .fullyVisiblePlayableRowCount,
+    0
+  );
+
+  macHarness.window.__studifyNativeLocalFiles.destroy();
+  windowsHarness.window.__studifyNativeLocalFiles.destroy();
+});
+
 test("uses Spotify's canonical React row URI when offline removes the track link", async () => {
   const harness = createHarness({ withDom: true, includeUnavailable: true });
   const row = harness.dom.rows[0].row;
@@ -1246,6 +1703,95 @@ test("uses warm bootstrap mappings immediately without Local Files API work duri
   assert.equal(state.performance.classificationLatencyMs, 0);
   assert.equal(state.enhancedRowCount, 2);
   assert.equal(harness.dom.rows[0].row.getAttribute("data-studify-native-local-map-method"), "uri");
+});
+
+test("macOS Offline row playback uses exact warm mappings when Spotify LocalFilesAPI calls would hang", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  const before =
+    harness.window.__studifyNativeLocalFiles.getState()
+      .performance.apiCallCounts;
+  const never = () => new Promise(() => {});
+  harness.window.Spicetify.Platform.LocalFilesAPI.getTracks =
+    never;
+  harness.window.Spicetify.Platform.LocalFilesAPI._client.getTracks =
+    never;
+
+  const result = await Promise.race([
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    ),
+    new Promise((resolve) => setTimeout(
+      () => resolve({ timeout: true }),
+      50
+    ))
+  ]);
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  assert.equal(result.timeout, undefined);
+  assert.equal(result.ok, true);
+  assert.equal(state.activeSourceTrackUri, trackUri);
+  assert.equal(state.activeLocalUri, localUri);
+  assert.equal(
+    state.playbackRevalidationSource,
+    "warm-offline"
+  );
+  assert.equal(state.warmPlaybackRevalidationCount, 1);
+  assert.equal(
+    state.performance.apiCallCounts.getTracks,
+    before.getTracks
+  );
+  assert.equal(
+    state.performance.apiCallCounts.getRawTracks,
+    before.getRawTracks
+  );
+});
+
+test("macOS Offline row playback fails closed while a stale mapping refresh is pending", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  const never = () => new Promise(() => {});
+  harness.window.Spicetify.Platform.LocalFilesAPI.getTracks =
+    never;
+  harness.dispatchGlobal(
+    "studify:download-cache-updated",
+    {}
+  );
+  await flush();
+
+  await assert.rejects(
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    ),
+    /spotify-local-files-offline-mapping-stale/
+  );
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(
+    state.playbackRevalidationSource,
+    "rejected-offline-stale"
+  );
+  assert.equal(
+    state.rejectedOfflinePlaybackRevalidationCount,
+    1
+  );
+  assert.equal(state.playRequestCount, 0);
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(state.transportTransition, "");
 });
 
 test("scoped observer ignores unrelated DOM churn and deduplicates an unchanged row render", async () => {
@@ -1406,6 +1952,1567 @@ test("applies confirmed playback presentation once and ignores duplicate player-
   harness.emitPlayer("onprogress");
   assert.equal(harness.presentationWriteCount(), afterPlayback);
   assert.equal(harness.window.__studifyNativeLocalFiles.getState().presentationApplyCount, 1);
+});
+
+test("macOS supersedes a delayed startTrack completion after Spotify-owned Next selects a newer local item", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+
+  let resolveDelayedPlay = null;
+  harness.window.Spicetify.Platform.PlayerAPI.play =
+    (...args) => {
+      harness.playCalls.push(args);
+      const selected = args[0].pages[0].items.find(
+        (item) => item.uri === args[2].skipTo.uri
+      );
+      harness.window.Spicetify.Player.data.item = selected;
+      harness.window.Spicetify.Player.data.context = {
+        uri: args[0].uri
+      };
+      harness.window.Spicetify.Player.data.isPaused = false;
+      harness.setAsyncPlayerState({
+        item: selected,
+        context: { uri: args[0].uri },
+        isPaused: false,
+        isBuffering: false,
+        playbackId: "delayed-start-playback",
+        sessionId: "delayed-start-session"
+      });
+      harness.emitPlayer("songchange");
+      return new Promise((resolve) => {
+        resolveDelayedPlay = resolve;
+      });
+    };
+
+  const delayedStart =
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    );
+  for (
+    let attempt = 0;
+    attempt < 10 && !resolveDelayedPlay;
+    attempt += 1
+  ) await flush();
+  assert.equal(typeof resolveDelayedPlay, "function");
+
+  harness.window.Spicetify.Player.data.item = {
+    uri: otherLocalUri,
+    name: "Other Fixture"
+  };
+  harness.window.Spicetify.Player.data.context = {
+    uri: "spotify:internal:local-files"
+  };
+  harness.window.Spicetify.Player.data.isPaused = false;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "native-next-playback",
+    sessionId: "native-next-session"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+
+  resolveDelayedPlay();
+  const result = await delayedStart;
+  await flush();
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  assert.equal(result.ok, true);
+  assert.equal(result.superseded, true);
+  assert.equal(
+    result.supersededReason,
+    "spotify-owned-songchange"
+  );
+  assert.equal(
+    result.supersededByLocalUri,
+    otherLocalUri
+  );
+  assert.equal(state.activeSourceTrackUri, otherTrackUri);
+  assert.equal(state.activeLocalUri, otherLocalUri);
+  assert.equal(state.transportSupersededCount, 1);
+  assert.equal(
+    harness.connectSupersededTransportIntents.length,
+    1
+  );
+  assert.deepEqual(
+    harness.connectSupersededTransportIntents[0],
+    harness.connectTransportIntents[0].ticket
+  );
+  assert.equal(state.activeTransportOperationAction, "");
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(state.transportTransition, "");
+  assert.equal(state.lastActivationFailureReason, "");
+  assert.equal(
+    harness.connectSessionConfirmations.length,
+    0,
+    "a superseded start must not authorize its stale session"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+});
+
+test("macOS keeps the newer row active when an older row play resolves late", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+
+  let playCallCount = 0;
+  let resolveFirstPlay = null;
+  harness.window.Spicetify.Platform.PlayerAPI.play =
+    (...args) => {
+      playCallCount += 1;
+      harness.playCalls.push(args);
+      const selected = args[0].pages[0].items.find(
+        (item) => item.uri === args[2].skipTo.uri
+      );
+      const playbackId = `row-playback-${playCallCount}`;
+      const sessionId = `row-session-${playCallCount}`;
+      harness.window.Spicetify.Player.data.item = selected;
+      harness.window.Spicetify.Player.data.context = {
+        uri: args[0].uri
+      };
+      harness.window.Spicetify.Player.data.isPaused = false;
+      harness.window.Spicetify.Player.data.playbackId =
+        playbackId;
+      harness.window.Spicetify.Player.data.sessionId =
+        sessionId;
+      harness.setAsyncPlayerState({
+        item: selected,
+        context: { uri: args[0].uri },
+        isPaused: false,
+        isBuffering: false,
+        playbackId,
+        sessionId
+      });
+      harness.emitPlayer("songchange");
+      if (playCallCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstPlay = resolve;
+        });
+      }
+      return Promise.resolve();
+    };
+
+  const firstActivation =
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    );
+  for (
+    let attempt = 0;
+    attempt < 10 && !resolveFirstPlay;
+    attempt += 1
+  ) await flush();
+  assert.equal(typeof resolveFirstPlay, "function");
+
+  harness.advance();
+  const secondResult =
+    await harness.window.__studifyNativeLocalFiles.activateTrack(
+      otherTrackUri
+    );
+  resolveFirstPlay();
+  const firstResult = await firstActivation;
+  await flush();
+
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(secondResult.ok, true);
+  assert.equal(secondResult.superseded, undefined);
+  assert.equal(secondResult.sourceTrackUri, otherTrackUri);
+  assert.equal(firstResult.ok, true);
+  assert.equal(firstResult.superseded, true);
+  assert.equal(
+    firstResult.supersededReason,
+    "newer-helper-transport"
+  );
+  assert.equal(
+    firstResult.supersededByLocalUri,
+    otherLocalUri
+  );
+  assert.equal(state.activeSourceTrackUri, otherTrackUri);
+  assert.equal(state.activeLocalUri, otherLocalUri);
+  assert.equal(state.transportSupersededCount, 1);
+  assert.equal(harness.connectTransportIntents.length, 2);
+  assert.equal(
+    harness.connectSupersededTransportIntents.length,
+    1
+  );
+  assert.deepEqual(
+    harness.connectSupersededTransportIntents[0],
+    harness.connectTransportIntents[0].ticket
+  );
+  assert.equal(state.lastActivationFailureReason, "");
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(state.transportTransition, "");
+  assert.equal(harness.connectSessionConfirmations.length, 1);
+  assert.equal(
+    harness.connectSessionConfirmations[0].sourceTrackUri,
+    otherTrackUri
+  );
+  assert.equal(
+    harness.connectSessionConfirmations[0].playbackId,
+    "row-playback-2"
+  );
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+});
+
+test("macOS newer failed row action does not restore an older superseded operation when it resolves late", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+
+  let playCallCount = 0;
+  let resolveFirstPlay = null;
+  harness.window.Spicetify.Platform.PlayerAPI.play =
+    (...args) => {
+      playCallCount += 1;
+      harness.playCalls.push(args);
+      if (playCallCount === 1) {
+        return new Promise((resolve) => {
+          resolveFirstPlay = resolve;
+        });
+      }
+      throw new Error("newer-row-play-failed");
+    };
+
+  const olderActivation =
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    );
+  for (
+    let attempt = 0;
+    attempt < 10 && !resolveFirstPlay;
+    attempt += 1
+  ) await flush();
+  assert.equal(typeof resolveFirstPlay, "function");
+
+  harness.advance();
+  await assert.rejects(
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      otherTrackUri
+    ),
+    /newer-row-play-failed/
+  );
+  const afterNewerFailure =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(afterNewerFailure.activePlaylistUri, "");
+  assert.equal(afterNewerFailure.activeSourceTrackUri, "");
+  assert.equal(afterNewerFailure.activeLocalUri, "");
+  assert.equal(afterNewerFailure.activeQueueFingerprint, "");
+  assert.deepEqual(
+    Array.from(afterNewerFailure.lastQueueSourceUris),
+    []
+  );
+  assert.equal(
+    afterNewerFailure.previousActivePlaylistUri,
+    ""
+  );
+  assert.deepEqual(
+    Array.from(afterNewerFailure.previousQueueSourceUris),
+    []
+  );
+  assert.equal(
+    afterNewerFailure.previousQueueFingerprint,
+    ""
+  );
+  assert.equal(afterNewerFailure.selectedQueuePosition, 0);
+  assert.equal(
+    afterNewerFailure.targetPredecessorSourceUri,
+    ""
+  );
+  assert.equal(afterNewerFailure.restartPositionMs, null);
+  assert.equal(
+    afterNewerFailure.lastActivationFailureReason,
+    "newer-row-play-failed"
+  );
+  assert.equal(
+    afterNewerFailure.lastTransportAction,
+    "failed"
+  );
+
+  resolveFirstPlay();
+  const olderResult = await olderActivation;
+  await flush();
+  const finalState =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(olderResult.ok, true);
+  assert.equal(olderResult.superseded, true);
+  assert.equal(
+    olderResult.supersededReason,
+    "newer-helper-transport"
+  );
+  assert.equal(finalState.activePlaylistUri, "");
+  assert.equal(finalState.activeSourceTrackUri, "");
+  assert.equal(finalState.activeLocalUri, "");
+  assert.equal(finalState.activeQueueFingerprint, "");
+  assert.deepEqual(
+    Array.from(finalState.lastQueueSourceUris),
+    []
+  );
+  assert.equal(finalState.previousActivePlaylistUri, "");
+  assert.deepEqual(
+    Array.from(finalState.previousQueueSourceUris),
+    []
+  );
+  assert.equal(finalState.previousQueueFingerprint, "");
+  assert.equal(finalState.selectedQueuePosition, 0);
+  assert.equal(finalState.targetPredecessorSourceUri, "");
+  assert.equal(finalState.restartPositionMs, null);
+  assert.equal(
+    finalState.lastActivationFailureReason,
+    "newer-row-play-failed"
+  );
+  assert.equal(finalState.lastTransportAction, "failed");
+  assert.equal(finalState.transportSupersededCount, 1);
+  assert.equal(finalState.activeTransportOperationAction, "");
+  assert.equal(finalState.presentationSuspended, false);
+  assert.equal(finalState.transportTransition, "");
+  assert.equal(
+    harness.connectSessionConfirmations.length,
+    0
+  );
+});
+
+test("macOS failed pause that supersedes a delayed row start restores only committed queue state", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+
+  let resolveDelayedPlay = null;
+  harness.window.Spicetify.Platform.PlayerAPI.play =
+    (...args) => {
+      harness.playCalls.push(args);
+      const selected = args[0].pages[0].items.find(
+        (item) => item.uri === args[2].skipTo.uri
+      );
+      harness.window.Spicetify.Player.data.item = selected;
+      harness.window.Spicetify.Player.data.context = {
+        uri: args[0].uri
+      };
+      harness.window.Spicetify.Player.data.isPaused = false;
+      return new Promise((resolve) => {
+        resolveDelayedPlay = resolve;
+      });
+    };
+  harness.window.Spicetify.Platform.PlayerAPI.pause =
+    () => {
+      harness.pauseCalls.push([]);
+      throw new Error("newer-pause-failed");
+    };
+
+  const delayedActivation =
+    harness.window.__studifyNativeLocalFiles.activateTrack(
+      trackUri
+    );
+  for (
+    let attempt = 0;
+    attempt < 10 && !resolveDelayedPlay;
+    attempt += 1
+  ) await flush();
+  assert.equal(typeof resolveDelayedPlay, "function");
+
+  await assert.rejects(
+    harness.window.__studifyNativeLocalFiles.pause(),
+    /newer-pause-failed/
+  );
+  const afterPauseFailure =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(afterPauseFailure.activePlaylistUri, "");
+  assert.equal(afterPauseFailure.activeSourceTrackUri, "");
+  assert.equal(afterPauseFailure.activeLocalUri, "");
+  assert.deepEqual(
+    Array.from(afterPauseFailure.lastQueueSourceUris),
+    []
+  );
+  assert.equal(afterPauseFailure.selectedQueuePosition, 0);
+  assert.equal(
+    afterPauseFailure.lastActivationFailureReason,
+    "newer-pause-failed"
+  );
+
+  resolveDelayedPlay();
+  const delayedResult = await delayedActivation;
+  const finalState =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(delayedResult.ok, true);
+  assert.equal(delayedResult.superseded, true);
+  assert.equal(finalState.activePlaylistUri, "");
+  assert.equal(finalState.activeSourceTrackUri, "");
+  assert.equal(finalState.activeLocalUri, "");
+  assert.equal(
+    finalState.lastActivationFailureReason,
+    "newer-pause-failed"
+  );
+  assert.equal(finalState.lastTransportAction, "failed");
+  assert.equal(finalState.transportSupersededCount, 1);
+  assert.equal(finalState.activeTransportOperationAction, "");
+});
+
+test("macOS supersedes a delayed pause completion after Spotify-owned Next changes the local item", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+
+  let resolveDelayedPause = null;
+  harness.window.Spicetify.Platform.PlayerAPI.pause = () => {
+    harness.pauseCalls.push([]);
+    harness.window.Spicetify.Player.data.isPaused = true;
+    harness.setAsyncPlayerState({
+      isPaused: true,
+      isBuffering: false
+    });
+    harness.emitPlayer("onplaypause");
+    return new Promise((resolve) => {
+      resolveDelayedPause = resolve;
+    });
+  };
+
+  const delayedPause =
+    harness.window.__studifyNativeLocalFiles.pause();
+  await flush();
+  assert.equal(typeof resolveDelayedPause, "function");
+
+  harness.window.Spicetify.Player.data.item = {
+    uri: otherLocalUri,
+    name: "Other Fixture"
+  };
+  harness.window.Spicetify.Player.data.isPaused = true;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: true,
+    isBuffering: false,
+    playbackId: "paused-native-next-playback",
+    sessionId: "paused-native-next-session"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+
+  resolveDelayedPause();
+  const result = await delayedPause;
+  await flush();
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  assert.equal(result.ok, true);
+  assert.equal(result.superseded, true);
+  assert.equal(state.activeSourceTrackUri, otherTrackUri);
+  assert.equal(state.activeLocalUri, otherLocalUri);
+  assert.equal(state.transportSupersededCount, 1);
+  assert.equal(state.lastActivationFailureReason, "");
+  assert.equal(state.lastTransportAction, "pause");
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-paused"
+    ),
+    "true"
+  );
+});
+
+test("macOS supersedes a delayed resume completion after Spotify-owned Next changes the local item", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await harness.window.__studifyNativeLocalFiles.pause();
+
+  let resolveDelayedResume = null;
+  harness.window.Spicetify.Platform.PlayerAPI.resume = () => {
+    harness.resumeCalls.push([]);
+    harness.window.Spicetify.Player.data.isPaused = false;
+    harness.setAsyncPlayerState({
+      isPaused: false,
+      isBuffering: false
+    });
+    harness.emitPlayer("onplaypause");
+    return new Promise((resolve) => {
+      resolveDelayedResume = resolve;
+    });
+  };
+
+  const delayedResume =
+    harness.window.__studifyNativeLocalFiles.resume();
+  await flush();
+  assert.equal(typeof resolveDelayedResume, "function");
+
+  harness.window.Spicetify.Player.data.item = {
+    uri: otherLocalUri,
+    name: "Other Fixture"
+  };
+  harness.window.Spicetify.Player.data.isPaused = false;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "resumed-native-next-playback",
+    sessionId: "resumed-native-next-session"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+
+  resolveDelayedResume();
+  const result = await delayedResume;
+  await flush();
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  assert.equal(result.ok, true);
+  assert.equal(result.superseded, true);
+  assert.equal(state.activeSourceTrackUri, otherTrackUri);
+  assert.equal(state.activeLocalUri, otherLocalUri);
+  assert.equal(state.transportSupersededCount, 1);
+  assert.equal(state.lastActivationFailureReason, "");
+  assert.equal(state.lastTransportAction, "resume");
+  assert.equal(state.presentationSuspended, false);
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+});
+
+test("macOS player events await authoritative asynchronous PlayerAPI state before updating the active row", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "async-playback-after-next",
+    sessionId: "async-session-after-next",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+
+  assert.equal(
+    harness.window.Spicetify.Player.data.item.uri,
+    localUri,
+    "the synchronous Player.data fixture intentionally remains stale"
+  );
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.dom.rows[1].playButton.getAttribute("aria-label"),
+    "Pause Other Fixture"
+  );
+  assert.equal(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .activeSourceTrackUri,
+    otherTrackUri
+  );
+
+  harness.dom.rows[1].row.setAttribute(
+    "data-studify-native-local-playing",
+    "false"
+  );
+  harness.dom.rows[1].playButton.setAttribute(
+    "aria-label",
+    "Play Other Fixture"
+  );
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true",
+    "the bounded Mac retry restores presentation after Spotify's React commit"
+  );
+  assert.equal(
+    harness.dom.rows[1].playButton.getAttribute("aria-label"),
+    "Pause Other Fixture"
+  );
+  assert.ok(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .playerPresentationRetryCount >= 1
+  );
+});
+
+test("macOS native Next propagates the exact schema-v3 logical origin with the trusted player event", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+  await flush();
+  const validationBaseline =
+    harness.connectEventValidations.length;
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "native-next-origin-playback",
+    sessionId: "native-next-origin-session"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+
+  const request = harness.connectEventValidations
+    .slice(validationBaseline)
+    .find((candidate) =>
+      candidate &&
+      candidate.event === "songchange" &&
+      candidate.expectedLocalUri === otherLocalUri
+    );
+  assert.ok(request);
+  assert.equal(request.contextUri, "spotify:internal:local-files");
+  assert.equal(request.sourcePlaylistUri, playlistUri);
+  assert.equal(request.sourceTrackUri, otherTrackUri);
+  assert.deepEqual(
+    Array.from(request.allowedLocalUris || []),
+    [localUri, otherLocalUri]
+  );
+  assert.equal(
+    request.queueFingerprint,
+    `${playlistUri}|${trackUri}|${otherTrackUri}`
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("a rejected concurrent Mac playpause event cannot cancel the trusted songchange presentation", async () => {
+  let delayPlayerEvents = false;
+  let resolveSongchange = null;
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    connectEventValidation(request) {
+      if (!delayPlayerEvents) return { ok: true, ignored: false };
+      if (request && request.event === "songchange") {
+        return new Promise((resolve) => {
+          resolveSongchange = resolve;
+        });
+      }
+      return {
+        ok: false,
+        ignored: true,
+        failureReason: "stale-connect-session-token"
+      };
+    }
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+
+  delayPlayerEvents = true;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "rotated-playback-after-next",
+    sessionId: "rotated-session-after-next",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  harness.emitPlayer("onplaypause");
+  await flush();
+  assert.equal(typeof resolveSongchange, "function");
+  resolveSongchange({ ok: true, ignored: false });
+  await flush();
+  await flush();
+
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .activeSourceTrackUri,
+    otherTrackUri
+  );
+});
+
+test("macOS commits accepted player events in receipt order when Connect validations resolve in reverse", async () => {
+  let delayPlayerEvents = false;
+  const pendingValidations = [];
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    connectEventValidation(request) {
+      if (!delayPlayerEvents) return { ok: true, ignored: false };
+      return new Promise((resolve) => {
+        pendingValidations.push({ request, resolve });
+      });
+    }
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+  await flush();
+
+  delayPlayerEvents = true;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "older-received-playback",
+    sessionId: "older-received-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: localUri,
+      name: "Fixture Track"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "newer-received-playback",
+    sessionId: "newer-received-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+
+  assert.equal(pendingValidations.length, 2);
+  pendingValidations[1].resolve({
+    ok: true,
+    ignored: false
+  });
+  await flush();
+  await flush();
+  pendingValidations[0].resolve({
+    ok: true,
+    ignored: false
+  });
+  await flush();
+  await flush();
+
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.activeSourceTrackUri, trackUri);
+  assert.equal(state.activeLocalUri, localUri);
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("an in-flight Mac player event accepted after Online cannot repopulate presentation state", async () => {
+  let delayPlayerEvents = false;
+  let resolveDelayedEvent = null;
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    withNowPlayingView: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    connectEventValidation() {
+      if (!delayPlayerEvents) return { ok: true, ignored: false };
+      return new Promise((resolve) => {
+        resolveDelayedEvent = resolve;
+      });
+    }
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+  await flush();
+  const before =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  delayPlayerEvents = true;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "accepted-after-online-playback",
+    sessionId: "accepted-after-online-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  assert.equal(typeof resolveDelayedEvent, "function");
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", {
+    mode: "online"
+  });
+  resolveDelayedEvent({ ok: true, ignored: false });
+  await flush();
+  await flush();
+
+  const after =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(
+    after.playerPresentationSequence,
+    before.playerPresentationSequence
+  );
+  assert.equal(after.activeSourceTrackUri, trackUri);
+  assert.equal(after.activeLocalUri, localUri);
+  assert.equal(harness.dom.nowPlayingTitle.textContent, "Local Files");
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    null
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("an in-flight Mac player event accepted after destroy cannot repopulate presentation state", async () => {
+  let delayPlayerEvents = false;
+  let resolveDelayedEvent = null;
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    withNowPlayingView: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    connectEventValidation() {
+      if (!delayPlayerEvents) return { ok: true, ignored: false };
+      return new Promise((resolve) => {
+        resolveDelayedEvent = resolve;
+      });
+    }
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await flush();
+  await flush();
+  const before =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  delayPlayerEvents = true;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "accepted-after-destroy-playback",
+    sessionId: "accepted-after-destroy-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  assert.equal(typeof resolveDelayedEvent, "function");
+
+  harness.window.__studifyNativeLocalFiles.destroy();
+  resolveDelayedEvent({ ok: true, ignored: false });
+  await flush();
+  await flush();
+
+  const after =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(after.status, "destroyed");
+  assert.equal(
+    after.playerPresentationSequence,
+    before.playerPresentationSequence
+  );
+  assert.equal(after.activeSourceTrackUri, trackUri);
+  assert.equal(after.activeLocalUri, localUri);
+  assert.equal(harness.dom.nowPlayingTitle.textContent, "Local Files");
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    null
+  );
+});
+
+test("a Mac presentation retry already reading player state cannot apply after Online", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    preserveTimerDelays: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await new Promise((resolve) => setTimeout(resolve, 120));
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "retry-invalidated-playback",
+    sessionId: "retry-invalidated-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+  const beforeRetry =
+    harness.window.__studifyNativeLocalFiles.getState();
+
+  const pendingRetryReads = [];
+  harness.window.Spicetify.Platform.PlayerAPI.getState =
+    () => new Promise((resolve) => {
+      pendingRetryReads.push(resolve);
+    });
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.equal(
+    pendingRetryReads.length,
+    1,
+    "the 32 ms retry has entered its asynchronous state read"
+  );
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", {
+    mode: "online"
+  });
+  pendingRetryReads[0]({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "retry-invalidated-playback",
+    sessionId: "retry-invalidated-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  await flush();
+  await flush();
+  await new Promise((resolve) => setTimeout(resolve, 70));
+
+  const afterRetry =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(
+    afterRetry.playerPresentationRetryCount,
+    beforeRetry.playerPresentationRetryCount
+  );
+  assert.equal(
+    pendingRetryReads.length,
+    1,
+    "Online cancels the not-yet-fired 96 ms retry"
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("the bounded Mac retry follows a transient paused skip snapshot to its settled playing state", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    preserveTimerDelays: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: true,
+    isBuffering: false,
+    playbackId: "transient-paused-playback",
+    sessionId: "transient-paused-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  setTimeout(() => {
+    harness.setAsyncPlayerState({
+      isPaused: false
+    });
+  }, 55);
+  await new Promise((resolve) => setTimeout(resolve, 115));
+
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-paused"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.querySelector(
+      "[data-studify-native-local-playing-indicator='true']"
+    ).getAttribute("src"),
+    "/images/equaliser-animated-green.gif"
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("the bounded Mac songchange retry revalidates a delayed same-item identity rotation before rendering playing state", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    preserveTimerDelays: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: localUri,
+      name: "Fixture Track"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: true,
+    isBuffering: false,
+    playbackId: "repeat-one-precommit-playback",
+    sessionId: "repeat-one-precommit-session"
+  });
+  harness.emitPlayer("songchange");
+  setTimeout(() => {
+    harness.setAsyncPlayerState({
+      isPaused: false,
+      playbackId: "repeat-one-rotated-playback",
+      sessionId: "repeat-one-rotated-session"
+    });
+  }, 650);
+  await new Promise((resolve) => setTimeout(resolve, 1125));
+
+  const rotatedValidations =
+    harness.connectEventValidations.filter((request) =>
+      request &&
+      request.event === "songchange" &&
+      request.playbackId === "repeat-one-rotated-playback" &&
+      request.sessionId === "repeat-one-rotated-session" &&
+      request.expectedLocalUri === localUri
+    );
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(rotatedValidations.length, 1);
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-paused"
+    ),
+    "false"
+  );
+  assert.equal(state.playlistHeaderState, "pause");
+  assert.equal(
+    harness.dom.rows[0].row.querySelector(
+      "[data-studify-native-local-playing-indicator='true']"
+    ).getAttribute("src"),
+    "/images/equaliser-animated-green.gif"
+  );
+  assert.equal(state.playerPresentationRevalidationCount, 1);
+  assert.equal(state.playerPresentationRevalidationRejectedCount, 0);
+  assert.equal(state.playerPresentationSettledCount, 1);
+  assert.equal(state.playerPresentationRetryTimerCount, 0);
+
+  const writesAfterSettlement =
+    harness.presentationWriteCount();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(
+    harness.presentationWriteCount(),
+    writesAfterSettlement,
+    "settlement cancels the remaining retry instead of producing a render storm"
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("a rejected delayed Mac same-item identity rotation cannot update the trusted row presentation", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    preserveTimerDelays: true,
+    connectEventValidation(request) {
+      if (
+        request &&
+        request.playbackId ===
+          "rejected-repeat-one-rotated-playback"
+      ) {
+        return {
+          ok: false,
+          ignored: true,
+          failureReason: "stale-connect-session-token"
+        };
+      }
+      return { ok: true, ignored: false };
+    }
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: localUri,
+      name: "Fixture Track"
+    },
+    context: {
+      uri: "spotify:internal:local-files"
+    },
+    isPaused: true,
+    isBuffering: false,
+    playbackId: "rejected-repeat-one-precommit-playback",
+    sessionId: "rejected-repeat-one-precommit-session"
+  });
+  harness.emitPlayer("songchange");
+  setTimeout(() => {
+    harness.setAsyncPlayerState({
+      isPaused: false,
+      playbackId: "rejected-repeat-one-rotated-playback",
+      sessionId: "rejected-repeat-one-rotated-session"
+    });
+  }, 55);
+  await new Promise((resolve) => setTimeout(resolve, 135));
+
+  const rotatedValidations =
+    harness.connectEventValidations.filter((request) =>
+      request &&
+      request.playbackId ===
+        "rejected-repeat-one-rotated-playback"
+    );
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(rotatedValidations.length, 1);
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-paused"
+    ),
+    "true"
+  );
+  assert.equal(state.playlistHeaderState, "play");
+  assert.equal(state.playerPresentationRevalidationCount, 1);
+  assert.equal(state.playerPresentationRevalidationRejectedCount, 1);
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("a later Mac row mutation cannot overwrite the final trusted player presentation", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true,
+    preserveTimerDelays: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  await new Promise((resolve) => setTimeout(resolve, 120));
+
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "trusted-remount-playback",
+    sessionId: "trusted-remount-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await new Promise((resolve) => setTimeout(resolve, 125));
+
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.ok(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .playerPresentationRetryCount >= 2
+  );
+
+  harness.emitMutations([{
+    target: harness.dom.rows[1].marker,
+    addedNodes: [],
+    removedNodes: []
+  }]);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true",
+    "observer renders reuse the last Connect-validated PlayerAPI snapshot"
+  );
+  assert.equal(
+    harness.window.__studifyNativeLocalFiles.getState()
+      .playlistHeaderState,
+    "pause"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.querySelector(
+      "[data-studify-native-local-playing-indicator='true']"
+    ).getAttribute("src"),
+    "/images/equaliser-animated-green.gif"
+  );
+  harness.window.__studifyNativeLocalFiles.destroy();
+});
+
+test("online mode clears and cannot repopulate the Mac trusted presentation snapshot", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    includeSecondDownloaded: true,
+    macPlatform: true,
+    asyncPlayerState: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({
+    timeoutMs: 20
+  });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(
+    trackUri
+  );
+  harness.setAsyncPlayerState({
+    item: {
+      uri: otherLocalUri,
+      name: "Other Fixture"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "online-clear-playback",
+    sessionId: "online-clear-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.emitPlayer("songchange");
+  await flush();
+  await flush();
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+
+  harness.setMode("online");
+  harness.dispatchGlobal("studify:modechange", {
+    mode: "online"
+  });
+  harness.emitPlayer("onplaypause");
+  await flush();
+  await flush();
+
+  harness.window.Spicetify.Player.data.item = {
+    uri: localUri,
+    name: "Fixture Track"
+  };
+  harness.window.Spicetify.Player.data.isPaused = false;
+  harness.setAsyncPlayerState({
+    item: {
+      uri: localUri,
+      name: "Fixture Track"
+    },
+    isPaused: false,
+    isBuffering: false,
+    playbackId: "offline-return-playback",
+    sessionId: "offline-return-session",
+    contextUri: "spotify:internal:local-files"
+  });
+  harness.setMode("offline");
+  harness.dispatchGlobal("studify:modechange", {
+    mode: "offline"
+  });
+  harness.dispatchGlobal("studify:offlinechange", {
+    offline: true
+  });
+  await flush();
+  await flush();
+
+  assert.equal(
+    harness.dom.rows[0].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "true"
+  );
+  assert.equal(
+    harness.dom.rows[1].row.getAttribute(
+      "data-studify-native-local-playing"
+    ),
+    "false"
+  );
+});
+
+test("macOS forwards lightweight progress observations without Connect identity reads or row synchronization", async () => {
+  const harness = createHarness({
+    mode: "offline",
+    withDom: true,
+    macPlatform: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+  const before = harness.connectEventValidations.length;
+  const presentationWrites = harness.presentationWriteCount();
+
+  for (let index = 0; index < 20; index += 1) {
+    harness.setProgress(index * 100);
+    harness.emitPlayer("onprogress");
+  }
+  await flush();
+
+  assert.equal(
+    harness.connectEventValidations.length,
+    before,
+    "progress is observed directly by the state probe and must not enqueue one ownership validation plus full row sync per event on macOS"
+  );
+  assert.equal(harness.connectProgressObservations.length, 20);
+  assert.equal(
+    harness.connectProgressObservations.at(-1).expectedLocalUri,
+    localUri
+  );
+  assert.equal(
+    harness.connectProgressObservations.at(-1).progressMs,
+    1900
+  );
+  assert.equal(
+    harness.connectProgressObservations.at(-1).durationMs,
+    266200
+  );
+  assert.equal(
+    harness.presentationWriteCount(),
+    presentationWrites
+  );
+  const state =
+    harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.playerProgressObservationCount, 20);
+  assert.equal(state.playerProgressObservationArmedCount, 0);
+  assert.equal(state.playerProgressObservationFailureCount, 0);
+});
+
+test("Windows retains its existing progress-event ownership validation behavior", async () => {
+  const harness = createHarness({ mode: "offline", withDom: true });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await harness.window.__studifyNativeLocalFiles.activateTrack(trackUri);
+  await flush();
+  const before = harness.connectEventValidations.length;
+
+  harness.emitPlayer("onprogress");
+  await flush();
+
+  assert.equal(harness.connectEventValidations.length, before + 1);
 });
 
 test("fails closed when Spotify indexes a local item but reports that its file cannot be opened", async () => {

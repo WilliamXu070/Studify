@@ -1,0 +1,521 @@
+{
+  "id": "macos-native-local-files-controls",
+  "description": "Prove Spotify-owned playlist-header and bottom-player controls remain responsive, preserve one genuine offline Local Files queue, and allow an exact row to be selected again after native Next.",
+  "metadata": {
+    "phase": 5,
+    "component": "NativeLocalFilesControls",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready online",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 121,
+      "minMapped": 121,
+      "minValidatedMappings": 3,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online for setup only",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "select at least three genuine downloaded tracks online",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "online local Connect owner is settled without transfer",
+      "action": "settleMacConnectOwnerOnline",
+      "requiredOwner": "local",
+      "timeoutMs": 5000,
+      "failureStatus": "infrastructure-blocked"
+    },
+    {
+      "name": "capture online playlist setup",
+      "type": "screenshot",
+      "file": "online-playlist.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture connectivity and Connect baseline before Offline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native online Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-controls"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "online-home.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer enters native Offline",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline entry preserves Connect ownership",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains My First Radio while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-wheel Spotify playlist viewport to its deterministic top",
+      "action": "realScrollSpotifyMainViewToTop",
+      "maximumWheels": 12,
+      "wheelDeltaY": 1200,
+      "intervalMs": 30,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "all mounted playlist rows remain schema-v3 classified",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 1,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "downloaded rows remain visibly selectable before controls testing",
+      "assert": "macosDownloadedPlaylistRowsVisible",
+      "expectedPlayableRows": 5,
+      "expectedUnavailableRows": 25,
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture Connect ownership before genuine local playback",
+      "action": "capturePlaybackBaseline"
+    },
+    {
+      "name": "mark initial offline row playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-controls-row-playback"
+    },
+    {
+      "name": "real-double-click the first prepared downloaded row while Offline",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "trackIndex": 0,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "exact first genuine download owns Spotify playback",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "initial local playback preserves Connect ownership",
+      "assert": "playbackConnectOwnershipPreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "normalize Spotify native Shuffle Off before ordered controls",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "shuffle",
+      "targetState": "off",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture exact initial playback",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "mark native playlist-header Pause latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "playlist-header-pause"
+    },
+    {
+      "name": "real-click Spotify playlist-header Pause",
+      "action": "realClickSpotifyNativePlaylistHeaderControl",
+      "control": "playPause",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "playlist-header Pause preserves exact local URI and queue",
+      "assert": "macosPreparedNativeLocalHeaderPlaybackPaused",
+      "trackIndex": 0,
+      "expectedPlayDelta": 1,
+      "expectedPauseDelta": 1,
+      "expectedResumeDelta": 0,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "playlist-header Pause is responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "playlist-header-pause",
+      "maximumTransitionMs": 1500,
+      "timeoutMs": 2500,
+      "intervalMs": 50
+    },
+    {
+      "name": "mark native playlist-header Play latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "playlist-header-play"
+    },
+    {
+      "name": "real-click Spotify playlist-header Play",
+      "action": "realClickSpotifyNativePlaylistHeaderControl",
+      "control": "playPause",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "playlist-header Play resumes exact URI without queue start",
+      "assert": "macosPreparedNativeLocalHeaderPlaybackResumed",
+      "trackIndex": 0,
+      "expectedPlayDelta": 1,
+      "expectedPauseDelta": 1,
+      "expectedResumeDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "playlist-header Play is responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "playlist-header-play",
+      "maximumTransitionMs": 1500,
+      "timeoutMs": 2500,
+      "intervalMs": 50
+    },
+    {
+      "name": "mark native bottom Pause latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "bottom-pause"
+    },
+    {
+      "name": "real-click Spotify native bottom Pause",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "playPause",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "bottom Pause keeps exact URI and queue",
+      "assert": "macosPreparedNativeLocalExactPaused",
+      "trackIndex": 0,
+      "expectedPlayDelta": 1,
+      "expectedPauseDelta": 1,
+      "expectedResumeDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "bottom Pause is responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "bottom-pause",
+      "maximumTransitionMs": 1500,
+      "timeoutMs": 2500,
+      "intervalMs": 50
+    },
+    {
+      "name": "mark native bottom Play latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "bottom-play"
+    },
+    {
+      "name": "real-click Spotify native bottom Play",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "playPause",
+      "minimumPreviousInputGapMs": 450,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "bottom Play resumes exact URI without queue start",
+      "assert": "macosPreparedNativeLocalExactResumed",
+      "trackIndex": 0,
+      "expectedPlayDelta": 1,
+      "expectedPauseDelta": 1,
+      "expectedResumeDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "bottom Play is responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "bottom-play",
+      "maximumTransitionMs": 1500,
+      "timeoutMs": 2500,
+      "intervalMs": 50
+    },
+    {
+      "name": "mark first native Next latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "next-before-row-reselection"
+    },
+    {
+      "name": "real-click Spotify native bottom Next",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "next",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Next advances to the next prepared downloaded item",
+      "assert": "macosNativeBottomQueueAdvanced",
+      "expectedPreparedOffset": 1,
+      "expectedPlayDelta": 1,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "native Next is responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "next-before-row-reselection",
+      "maximumTransitionMs": 2000,
+      "timeoutMs": 3000,
+      "intervalMs": 50
+    },
+    {
+      "name": "capture state immediately after native Next",
+      "type": "screenshot",
+      "file": "after-next-before-row.png"
+    },
+    {
+      "name": "reset exact playback accounting after native Next",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "after-next-before-row-reselection"
+    },
+    {
+      "name": "mark post-Next row-selection latency",
+      "action": "markNativeLocalInteractionBaseline",
+      "label": "prepared-row-after-next"
+    },
+    {
+      "name": "real-double-click the original prepared row after native Next",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "trackIndex": 0,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "post-Next row selection starts the exact requested download",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "post-Next row selection remains responsive",
+      "assert": "macosNativeControlTransitionResponsive",
+      "label": "prepared-row-after-next",
+      "maximumTransitionMs": 2000,
+      "timeoutMs": 3000,
+      "intervalMs": 50
+    },
+    {
+      "name": "real-click Spotify native bottom Next again",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "next",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "second Next advances within the prepared queue",
+      "assert": "macosNativeBottomQueueAdvanced",
+      "expectedPreparedOffset": 1,
+      "expectedPlayDelta": 1,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click Spotify native bottom Previous",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "previous",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Previous returns to the requested prepared row",
+      "assert": "macosNativeBottomQueueReturned",
+      "expectedPreparedOffset": 0,
+      "expectedPlayDelta": 1,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click Spotify native bottom Shuffle on",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "shuffle",
+      "targetState": "on",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Shuffle native active state appears without queue rebuild",
+      "assert": "macosNativeShuffleEnabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click Next while Shuffle is active",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "next",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Shuffle navigation remains inside genuine downloaded mappings",
+      "assert": "macosNativeShuffleQueueRemainsDownloaded",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click Spotify native bottom Shuffle off",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "shuffle",
+      "targetState": "off",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Shuffle returns off without starting a second queue",
+      "assert": "macosNativeShuffleDisabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture controls, timing, row-hit, queue, and ownership diagnostics",
+      "action": "captureNativeLocalFilesDiagnostics",
+      "scope": "controls",
+      "file": "native-local-files-controls-diagnostics.json"
+    },
+    {
+      "name": "capture post-Next row recovery and native controls",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "Studify owns no replacement player or audio element",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline controls state remains stable before cleanup",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Offline controls connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-local-files-controls"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online after controls testing",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture controls online recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-local-files-controls-recovery"
+    },
+    {
+      "name": "capture recovered online state",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Real pointer actions drive Spotify's playlist header and bottom controls; Next and row reselection settle within objective limits, every action stays in one schema-v3 local queue, and no Studify playback surface appears."
+  }
+}

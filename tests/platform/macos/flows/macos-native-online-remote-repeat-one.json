@@ -1,0 +1,135 @@
+{
+  "id": "macos-native-online-remote-repeat-one",
+  "description": "Prove Spotify Repeat One reaches the already-active remote Connect owner and naturally restarts the same item without transferring playback to the Mac.",
+  "metadata": {
+    "phase": 5,
+    "component": "SpotifyOwnerRepeat",
+    "runtimeMode": "online",
+    "ownerScope": "online-remote",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture remote-owner Repeat precondition",
+      "action": "captureRepeatOwnerDiagnostic",
+      "label": "remote-owner-baseline",
+      "file": "repeat-owner-diagnostic.json",
+      "readOnly": true
+    },
+    {
+      "name": "one remote owner is settled and Repeat surfaces agree",
+      "assert": "spotifyRepeatOwnerPrecondition",
+      "expectedMode": "online",
+      "expectedOwner": "remote",
+      "snapshotLabel": "remote-owner-baseline",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture active remote owner before Repeat input",
+      "type": "screenshot",
+      "file": "remote-owner-before.png"
+    },
+    {
+      "name": "real-click Spotify Repeat to One on the active owner",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "one",
+      "maximumClicks": 2,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "DOM and PlayerAPI both report Repeat One on the same remote owner",
+      "assert": "spotifyOwnerRepeatStateReached",
+      "baselineLabel": "remote-owner-baseline",
+      "expectedOwner": "remote",
+      "expectedRepeatState": "one",
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture visible remote Repeat One state",
+      "type": "screenshot",
+      "file": "repeat-one-enabled.png"
+    },
+    {
+      "name": "mark the exact remote item and owner before natural completion",
+      "action": "markRepeatOwnerNaturalEndBaseline",
+      "label": "remote-repeat-one-natural-end"
+    },
+    {
+      "name": "real-drag Spotify progress near the end on the active remote owner",
+      "action": "realDragSpotifyOwnerProgress",
+      "baselineLabel": "remote-repeat-one-natural-end",
+      "expectedOwner": "remote",
+      "expectedRepeatState": "one",
+      "targetRatio": 0.985,
+      "observeMs": 15000,
+      "intervalMs": 100,
+      "maximumRestartProgressMs": 5000,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "the same remote item naturally restarts without Connect transfer",
+      "assert": "spotifyOwnerRepeatNaturalEnd",
+      "baselineLabel": "remote-repeat-one-natural-end",
+      "expectedOwner": "remote",
+      "expectedRepeatState": "one",
+      "maximumRestartProgressMs": 5000
+    },
+    {
+      "name": "capture remote-owner natural Repeat result",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "record remote owner, Repeat, identities, progress, and natural-end evidence",
+      "action": "captureRepeatOwnerDiagnostic",
+      "label": "remote-owner-after-natural-end",
+      "observationLabel": "remote-repeat-one-natural-end",
+      "file": "repeat-owner-diagnostic.json",
+      "readOnly": true
+    },
+    {
+      "name": "capture Online remote-owner connectivity without transfer",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-remote-repeat-one"
+    }
+  ],
+  "cleanupActions": [
+    {
+      "name": "restore the user's original Repeat state without ownership transfer",
+      "action": "restoreRepeatOwnerRepeatState",
+      "baselineLabel": "remote-owner-baseline",
+      "maximumClicks": 3,
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "baseline Repeat state is authoritatively restored on the unchanged remote owner",
+      "assert": "spotifyRepeatOwnerRestored",
+      "baselineLabel": "remote-owner-baseline",
+      "file": "repeat-owner-cleanup.json",
+      "timeoutMs": 4000,
+      "intervalMs": 100,
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "Real Spotify pointer input sets Repeat One, PlayerAPI confirms it, the same item naturally restarts near zero on the unchanged remote device, transfer deltas remain zero, and cleanup restores the original Repeat state."
+  }
+}

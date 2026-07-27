@@ -1,0 +1,19 @@
+{
+  "id": "macos-regressions",
+  "description": "Every implemented strict macOS flow, ordered from readiness through Offline playback defects, Connect isolation, and real Online recovery.",
+  "flows": [
+    "macos-runner-readiness",
+    "macos-native-offline-home",
+    "macos-native-offline-library-selection",
+    "macos-native-offline-playlist-downloads",
+    "macos-native-local-files-row",
+    "macos-native-local-files-controls",
+    "macos-native-local-files-post-next-row-selection",
+    "macos-native-local-files-skip-latency",
+    "macos-native-local-files-repeat-modes",
+    "macos-native-local-files-playing-presentation",
+    "macos-native-local-files-origin-context",
+    "macos-connect-owner-isolation",
+    "macos-online-recovery"
+  ]
+}

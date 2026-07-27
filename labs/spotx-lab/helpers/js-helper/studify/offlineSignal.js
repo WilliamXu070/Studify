@@ -1,7 +1,7 @@
 (function installStudifyOfflineSignal(global) {
   "use strict";
 
-  const VERSION = "2.8.0";
+  const VERSION = "2.8.1";
   if (!global || (global.__studifyOfflineSignal && global.__studifyOfflineSignal.version === VERSION)) {
     return;
   }
@@ -47,6 +47,7 @@
   let transitionSequence = 0;
   let simulatedOfflineEventDispatched = false;
   let transitionTiming = {};
+  let libraryTransitionSequence = 0;
   const remoteFetches = new Set();
   const remoteXhrs = new Set();
   const remoteSockets = new Set();
@@ -331,14 +332,35 @@
     return guard && typeof guard.captureBeforeOffline === "function" ? guard : null;
   }
 
-  function settleOfflineLibrary(sequence) {
+  function captureOfflineLibrary(source, preferLastOnlineSnapshot) {
+    const guard = librarySelectionGuard();
+    if (!guard || typeof guard.captureBeforeOffline !== "function") return 0;
+    const sequence = ++libraryTransitionSequence;
+    try {
+      guard.captureBeforeOffline({
+        transitionSequence: sequence,
+        source: source,
+        preferLastOnlineSnapshot: preferLastOnlineSnapshot === true
+      });
+      return sequence;
+    }
+    catch (_) {
+      return 0;
+    }
+  }
+
+  function settleOfflineLibrary(sequence, source) {
+    if (!sequence) return;
     const guard = librarySelectionGuard();
     if (!guard || typeof guard.settleAfterNativeOffline !== "function") return;
     markTiming("libraryGuardStartedAt");
-    Promise.resolve(guard.settleAfterNativeOffline({ transitionSequence: sequence })).catch(function guardFailed() {
+    Promise.resolve(guard.settleAfterNativeOffline({
+      transitionSequence: sequence,
+      source: source
+    })).catch(function guardFailed() {
       return null;
     }).then(function librarySettled() {
-      if (transitionSequence !== sequence) return;
+      if (libraryTransitionSequence !== sequence) return;
       markTiming("libraryGuardFinishedAt");
       transitionTiming.libraryGuardDurationMs = Math.max(
         0,
@@ -383,10 +405,10 @@
       closeRemoteActivity();
       markTiming("networkBlockedAt");
       publish();
-      const guard = librarySelectionGuard();
-      if (guard && typeof guard.captureBeforeOffline === "function") {
-        try { guard.captureBeforeOffline({ transitionSequence: transitionSequence }); } catch (_) {}
-      }
+      const librarySequence = captureOfflineLibrary(
+        "studify-offline-signal",
+        false
+      );
       // Spotify's OfflineStatusProvider owns the native Home empty state. The
       // library guard removes only the Downloaded filter that Spotify adds as
       // a side effect after this event.
@@ -397,15 +419,21 @@
       // library-filter preservation continues independently and reports its
       // eventual result through `studify:offline-library-preserved`.
       studifyEvent();
-      settleOfflineLibrary(transitionSequence);
+      settleOfflineLibrary(
+        librarySequence,
+        "studify-offline-signal"
+      );
     } else {
       // The patched transports remain installed but become transparent as soon
       // as `active` is false. Publish the restored physical navigator state
       // before Spotify receives the matching online event.
       publish();
+      libraryTransitionSequence += 1;
       const guard = librarySelectionGuard();
       if (guard && typeof guard.handleOnline === "function") {
-        try { guard.handleOnline(); } catch (_) {}
+        try {
+          guard.handleOnline({ source: "studify-offline-signal" });
+        } catch (_) {}
       }
       lastOfflineEventSuppressionReason = "";
       if (simulatedOfflineEventDispatched && originalNavigatorOnline()) {
@@ -450,10 +478,26 @@
 
   if (global.addEventListener) {
     global.addEventListener("offline", function recordPhysicalOffline() {
-      if (!dispatchingSimulatedConnectivityEvent) physicalOnline = false;
+      if (dispatchingSimulatedConnectivityEvent) return;
+      const wasOnline = physicalOnline;
+      physicalOnline = false;
+      if (!wasOnline) return;
+      const librarySequence = captureOfflineLibrary(
+        "physical-network",
+        true
+      );
+      settleOfflineLibrary(librarySequence, "physical-network");
     });
     global.addEventListener("online", function recordPhysicalOnline() {
-      if (!dispatchingSimulatedConnectivityEvent) physicalOnline = true;
+      if (dispatchingSimulatedConnectivityEvent) return;
+      const wasOffline = physicalOnline === false;
+      physicalOnline = true;
+      if (!wasOffline) return;
+      libraryTransitionSequence += 1;
+      const guard = librarySelectionGuard();
+      if (guard && typeof guard.handleOnline === "function") {
+        try { guard.handleOnline({ source: "physical-network" }); } catch (_) {}
+      }
     });
   }
 

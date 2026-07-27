@@ -75,6 +75,27 @@ test("macOS migration relativizes an absolute copied Windows media path", async 
   assert.equal(result.report.migratedAbsolutePathCount, 1);
 });
 
+test("macOS migration recognizes a file URL Local Files root", async () => {
+  const { migrateLibraryForMac } = await builder();
+  const source = libraryWithMusic({
+    status: "audio",
+    localRoot: "file:///Users/william/Desktop/Spotify",
+    local: "Artist/Song.mp3"
+  });
+  const result = migrateLibraryForMac(source, {
+    mediaRoot: "/Users/william/Desktop/Spotify",
+    cacheRoot: "/Users/william/Studify/cache",
+    fileExists(candidate) {
+      return candidate === "/Users/william/Desktop/Spotify/Artist/Song.mp3";
+    }
+  });
+  const music = result.library.songs["spotify:track:AAAAAAAAAAAAAAAAAAAAAA"].music;
+  assert.equal(music.localRoot, "desktop-spotify");
+  assert.equal(music.local, "Artist/Song.mp3");
+  assert.equal(music.status, "audio");
+  assert.equal(result.report.playableCount, 1);
+});
+
 test("missing copied media fails closed as metadata-only", async () => {
   const { migrateLibraryForMac } = await builder();
   const source = libraryWithMusic({
@@ -105,10 +126,67 @@ test("helper builder follows the shared manifest and includes current ownership 
   assert.match(result.fingerprint, /^[a-f0-9]{64}$/);
   assert.match(result.source, /__studifyNativeConnectOwnership/);
   assert.match(result.source, /__studifyNativeLocalFiles/);
+  assert.match(result.source, /__studifyMacHitTarget/);
+  assert.match(
+    result.source,
+    /__studifyMacOnlineEndpointCompletion/
+  );
+  assert.match(result.source, /-webkit-app-region:no-drag!important/);
   assert.ok(
     result.source.indexOf("installStudifyNativeConnectOwnership") <
       result.source.indexOf("installStudifyNativeLocalFilesPlayback"),
     "Connect ownership must load before Local Files playback"
+  );
+});
+
+test("macOS runtime includes Online endpoint recovery without replacement transport", async () => {
+  const { buildHelper } = await builder();
+  const result = buildHelper(process.cwd(), {
+    enabled: false,
+    runtimeMode: "online",
+    library: { schemaVersion: 3, playlists: {}, songs: {} },
+    studifyRuntimeConfig: {
+      schemaVersion: 3,
+      platform: "macos",
+      mode: "online"
+    }
+  });
+
+  assert.match(
+    result.source,
+    /installStudifyMacOnlineEndpointCompletion/
+  );
+  assert.match(
+    result.source,
+    /mode\(\) !== "online"/
+  );
+  assert.match(
+    result.source,
+    /player\.seek\(targetMs\)/
+  );
+  assert.doesNotMatch(
+    result.source,
+    /__studifyMacOnlineEndpointCompletion[\s\S]*pullToLocalDevice/
+  );
+});
+
+test("macOS runtime makes the visible mode toggle a native no-drag hit target", async () => {
+  const { buildHelper } = await builder();
+  const result = buildHelper(process.cwd(), {
+    enabled: false,
+    runtimeMode: "online",
+    library: { schemaVersion: 3, playlists: {}, songs: {} },
+    studifyRuntimeConfig: { schemaVersion: 3, platform: "macos", mode: "online" }
+  });
+
+  assert.match(result.source, /studify-macos-hit-target-style/);
+  assert.match(
+    result.source,
+    /\[data-studify-mode-toggle\][\s\S]*-webkit-app-region:no-drag!important/
+  );
+  assert.doesNotMatch(
+    result.source,
+    /\.body-drag-top[^}]*-webkit-app-region\s*:\s*none/
   );
 });
 

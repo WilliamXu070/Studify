@@ -1,0 +1,42 @@
+{
+  "id": "macos-runner-readiness",
+  "description": "Attach to one Spotify CDP target, verify the exact Studify runtime, capture evidence, and leave the renderer online.",
+  "metadata": {
+    "phase": 1,
+    "component": "MacRunner",
+    "runtimeMode": "online"
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture sanitized runner readiness connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-runner-readiness",
+      "required": true
+    },
+    {
+      "name": "capture runner semantic state",
+      "action": "captureSnapshot",
+      "label": "runner-readiness"
+    },
+    {
+      "name": "capture runner readiness viewport",
+      "type": "screenshot",
+      "file": "before.png"
+    }
+  ],
+  "expected": {
+    "outcome": "The runner attaches deterministically, proves the expected runtime, writes artifacts, and finishes online."
+  }
+}

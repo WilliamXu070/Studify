@@ -1,0 +1,8 @@
+{
+  "id": "repeat-exact-endpoint-local",
+  "description": "Run exact 100% progress-endpoint Repeat One verification for Online and Offline playback while preserving the Mac local Connect owner.",
+  "flows": [
+    "macos-native-online-local-repeat-one-exact-endpoint",
+    "macos-native-local-files-repeat-exact-endpoint"
+  ]
+}

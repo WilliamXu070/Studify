@@ -1,0 +1,7 @@
+{
+  "id": "macos-repeat-online-local",
+  "description": "Owner-conditioned strict Repeat case for an already-active local Mac Spotify owner.",
+  "flows": [
+    "macos-native-online-local-repeat-one"
+  ]
+}

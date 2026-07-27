@@ -1,0 +1,300 @@
+{
+  "id": "macos-native-local-files-playing-presentation",
+  "description": "Capture Spotify's native online playing-row indicator before Offline, then prove genuine offline Local Files playback uses the same animated and hover presentation on Spotify-owned rows.",
+  "metadata": {
+    "phase": 5,
+    "component": "NativeLocalFilesPlayingPresentation",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready online",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 121,
+      "minMapped": 121,
+      "minValidatedMappings": 2,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online for native presentation reference",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "select at least two genuine downloaded tracks online",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 2,
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "online local Connect owner is settled without transfer",
+      "action": "settleMacConnectOwnerOnline",
+      "requiredOwner": "local",
+      "timeoutMs": 5000,
+      "failureStatus": "infrastructure-blocked"
+    },
+    {
+      "name": "mark online reference playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-online-playing-presentation-reference"
+    },
+    {
+      "name": "real-double-click a non-current Spotify native online row for reference only",
+      "action": "realDoubleClickOnlineReferenceTrack",
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "real-Tab focus away so Spotify exposes its native online equalizer",
+      "action": "realPressSpotifyKey",
+      "key": "Tab",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture online Spotify-native animated playing reference before Offline",
+      "action": "captureOnlineNativePlayingPresentationReference",
+      "label": "spotify-online-playing-row",
+      "file": "online-playing-presentation-reference.json",
+      "requiredStableSamples": 3,
+      "sampleIntervalMs": 150
+    },
+    {
+      "name": "online playing presentation reference contains real animation evidence",
+      "assert": "macosOnlineNativePlayingPresentationReferenceReady",
+      "referenceLabel": "spotify-online-playing-row",
+      "requiredAnimatedIndicatorCount": 1,
+      "requiredStableSamples": 3,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture online native playing-row reference",
+      "type": "screenshot",
+      "file": "online-playing-reference.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture connectivity and Connect baseline before Offline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native online Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-playing-presentation"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "online-home.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer enters native Offline",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline entry preserves Connect and current playback ownership",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains My First Radio while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-wheel Spotify playlist viewport to its deterministic top",
+      "action": "realScrollSpotifyMainViewToTop",
+      "maximumWheels": 12,
+      "wheelDeltaY": 1200,
+      "intervalMs": 30,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "downloaded rows remain visibly selectable before presentation testing",
+      "assert": "macosDownloadedPlaylistRowsVisible",
+      "expectedPlayableRows": 5,
+      "expectedUnavailableRows": 25,
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture Connect ownership before offline presentation playback",
+      "action": "capturePlaybackBaseline"
+    },
+    {
+      "name": "mark offline presentation playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-offline-playing-presentation"
+    },
+    {
+      "name": "real-double-click a different prepared downloaded row while Offline",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "trackIndex": 1,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "exact second genuine download owns Spotify playback",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 1,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "offline presentation playback preserves Connect ownership",
+      "assert": "playbackConnectOwnershipPreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-Tab focus away so Spotify exposes the Offline equalizer",
+      "action": "realPressSpotifyKey",
+      "key": "Tab",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture exact offline playback before visual comparison",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "offline active row matches the captured native online animation",
+      "assert": "macosOfflineNativePlayingPresentationMatchesReference",
+      "referenceLabel": "spotify-online-playing-row",
+      "requiredAnimatedIndicatorCount": 1,
+      "requiredRunningAnimations": 1,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-hover the active downloaded row",
+      "action": "realHoverPreparedNativeLocalTrack",
+      "followLastPlayback": true,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "active-row hover exposes Spotify's native Pause affordance",
+      "assert": "macosNativePlayingPresentationHoverExact",
+      "referenceLabel": "spotify-online-playing-row",
+      "expectedControl": "pause",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture playing indicator, CSS animation, hover, and ownership diagnostics",
+      "action": "captureNativeLocalFilesDiagnostics",
+      "scope": "playing-presentation",
+      "referenceLabel": "spotify-online-playing-row",
+      "file": "native-local-files-playing-presentation-diagnostics.json"
+    },
+    {
+      "name": "capture exact offline playing and hover presentation",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "Studify owns no replacement row, player, animation, or audio element",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline playing presentation remains stable before cleanup",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Offline presentation connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-local-files-playing-presentation"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online after presentation testing",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture presentation online recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-local-files-playing-presentation-recovery"
+    },
+    {
+      "name": "capture recovered online state",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Before Offline the runner records Spotify's genuine animated playing-row signature; after Offline a real local row uses that same running indicator and native hover Pause affordance without a Studify-owned substitute."
+  }
+}

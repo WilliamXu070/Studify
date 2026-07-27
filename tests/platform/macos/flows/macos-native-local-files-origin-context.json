@@ -1,0 +1,297 @@
+{
+  "id": "macos-native-local-files-origin-context",
+  "description": "Prove offline playback started from My First Radio visibly retains that playlist as its logical origin across native Next while the transport remains a genuine Spotify Local Files queue.",
+  "metadata": {
+    "phase": 5,
+    "component": "NativeLocalFilesOriginContext",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready online",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 121,
+      "minMapped": 121,
+      "minValidatedMappings": 3,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online for setup only",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "select at least three genuine downloaded tracks online",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "online local Connect owner is settled without transfer",
+      "action": "settleMacConnectOwnerOnline",
+      "requiredOwner": "local",
+      "timeoutMs": 5000,
+      "failureStatus": "infrastructure-blocked"
+    },
+    {
+      "name": "capture online source-playlist setup",
+      "type": "screenshot",
+      "file": "online-playlist.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture connectivity and Connect baseline before Offline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native online Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-origin-context"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "online-home.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer enters native Offline",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline entry preserves Connect ownership",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains My First Radio while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-wheel Spotify playlist viewport to its deterministic top",
+      "action": "realScrollSpotifyMainViewToTop",
+      "maximumWheels": 12,
+      "wheelDeltaY": 1200,
+      "intervalMs": 30,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "all source-playlist rows remain schema-v3 classified",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 1,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture Connect ownership before origin-context playback",
+      "action": "capturePlaybackBaseline"
+    },
+    {
+      "name": "mark source-playlist playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-origin-context-playback"
+    },
+    {
+      "name": "real-double-click the first prepared My First Radio row while Offline",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "trackIndex": 0,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "exact genuine download owns Spotify playback",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "origin-context playback preserves Connect ownership",
+      "assert": "playbackConnectOwnershipPreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "normalize Spotify native Shuffle Off before source-context Next",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "shuffle",
+      "targetState": "off",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "real-click Spotify's existing Now Playing View open",
+      "action": "realEnsureSpotifyNativeNowPlayingViewOpen",
+      "strictTarget": true,
+      "failureStatus": "infrastructure-blocked",
+      "timeoutMs": 5000,
+      "intervalMs": 50
+    },
+    {
+      "name": "Spotify's exact native NPV h1 attributes local playback to My First Radio",
+      "assert": "macosNativePlaylistOriginContextExact",
+      "expectedLogicalPlaylistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedLogicalPlaylistName": "My First Radio",
+      "expectedTransportContextUri": "spotify:internal:local-files",
+      "forbiddenVisibleOriginLabel": "Local Files",
+      "requireSpotifyOwnedSurface": true,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture exact source-playlist playback origin",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "real-click Spotify native bottom Next inside source playlist",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "next",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Next advances within the prepared downloaded queue",
+      "assert": "macosNativeBottomQueueAdvanced",
+      "expectedPreparedOffset": 1,
+      "expectedPlayDelta": 1,
+      "timeoutMs": 7000,
+      "intervalMs": 100
+    },
+    {
+      "name": "ensure Spotify's existing Now Playing View remains open after Next",
+      "action": "realEnsureSpotifyNativeNowPlayingViewOpen",
+      "strictTarget": true,
+      "failureStatus": "infrastructure-blocked",
+      "timeoutMs": 5000,
+      "intervalMs": 50
+    },
+    {
+      "name": "exact native NPV h1 source-playlist origin survives native Next",
+      "assert": "macosNativePlaylistOriginContextExact",
+      "expectedLogicalPlaylistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedLogicalPlaylistName": "My First Radio",
+      "expectedTransportContextUri": "spotify:internal:local-files",
+      "forbiddenVisibleOriginLabel": "Local Files",
+      "requireSpotifyOwnedSurface": true,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture logical origin, visible context, queue, route, and ownership diagnostics",
+      "action": "captureNativeLocalFilesDiagnostics",
+      "scope": "origin-context",
+      "file": "native-local-files-origin-context-diagnostics.json"
+    },
+    {
+      "name": "capture source-playlist origin after native Next",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "Studify owns no replacement context label, player, or audio element",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline origin context remains stable before cleanup",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Offline origin-context connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-local-files-origin-context"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online after origin-context testing",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture origin-context online recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-local-files-origin-context-recovery"
+    },
+    {
+      "name": "capture recovered online state",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "expected": {
+    "outcome": "The Spotify-owned UI visibly identifies My First Radio before and after native Next, while transport remains a genuine local-files context and no generic Local Files origin replaces the source playlist."
+  }
+}

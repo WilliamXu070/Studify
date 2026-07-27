@@ -1,0 +1,85 @@
+{
+  "id": "macos-golden",
+  "description": "Ordered strict macOS Phase 2-7 manifest validated by two independent clean-Online passes for every required child flow.",
+  "validated": true,
+  "validationStatus": "passed",
+  "requiredIndependentPasses": 2,
+  "phases": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "requiredFlowIds": [
+    "macos-native-offline-home",
+    "macos-native-offline-library-selection",
+    "macos-native-local-files-row",
+    "macos-native-local-files-controls",
+    "macos-connect-owner-isolation",
+    "macos-online-recovery"
+  ],
+  "validationEvidence": {
+    "schemaVersion": 1,
+    "expectedFingerprint": "a19efdf74d2e0d16b3517816ae8c7f0e84fb0ea1ad1a7178d2601b6b899b0fd8",
+    "passes": [
+      {
+        "flowId": "macos-native-offline-home",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/02-macos-native-offline-home"
+      },
+      {
+        "flowId": "macos-native-offline-home",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/02-macos-native-offline-home"
+      },
+      {
+        "flowId": "macos-native-offline-library-selection",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/03-macos-native-offline-library-selection"
+      },
+      {
+        "flowId": "macos-native-offline-library-selection",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/03-macos-native-offline-library-selection"
+      },
+      {
+        "flowId": "macos-native-local-files-row",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/05-macos-native-local-files-row"
+      },
+      {
+        "flowId": "macos-native-local-files-row",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/05-macos-native-local-files-row"
+      },
+      {
+        "flowId": "macos-native-local-files-controls",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/06-macos-native-local-files-controls"
+      },
+      {
+        "flowId": "macos-native-local-files-controls",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/06-macos-native-local-files-controls"
+      },
+      {
+        "flowId": "macos-connect-owner-isolation",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/12-macos-connect-owner-isolation"
+      },
+      {
+        "flowId": "macos-connect-owner-isolation",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/12-macos-connect-owner-isolation"
+      },
+      {
+        "flowId": "macos-online-recovery",
+        "artifactDirectory": "2026-07-26T21-33-16-882Z-macos-regressions/flows/13-macos-online-recovery"
+      },
+      {
+        "flowId": "macos-online-recovery",
+        "artifactDirectory": "2026-07-26T21-41-13-390Z-macos-regressions/flows/13-macos-online-recovery"
+      }
+    ]
+  },
+  "flows": [
+    "macos-native-offline-home",
+    "macos-native-offline-library-selection",
+    "macos-native-local-files-row",
+    "macos-native-local-files-controls",
+    "macos-connect-owner-isolation",
+    "macos-online-recovery"
+  ]
+}

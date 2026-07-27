@@ -6,6 +6,9 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
+const windowsPowerShellOnly = {
+  skip: process.platform === "win32" ? false : "requires Windows PowerShell"
+};
 
 function run(command, args) {
   const result = spawnSync(command, args, { cwd: repoRoot, encoding: "utf8", windowsHide: true });
@@ -32,7 +35,7 @@ function build(tempRoot, seedPath, outputPath, downloadsPath) {
   ]);
 }
 
-test("seed builder embeds a canonical schema-v3 library on the first build", () => {
+test("seed builder embeds a canonical schema-v3 library on the first build", windowsPowerShellOnly, () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-v3-"));
   try {
     const downloadsPath = path.join(tempRoot, "downloads");
@@ -68,7 +71,7 @@ test("seed builder embeds a canonical schema-v3 library on the first build", () 
   }
 });
 
-test("seed builder merges playlists and shared-song memberships without losing audio", () => {
+test("seed builder merges playlists and shared-song memberships without losing audio", windowsPowerShellOnly, () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "studify-library-merge-v3-"));
   try {
     const downloadsPath = path.join(tempRoot, "downloads");

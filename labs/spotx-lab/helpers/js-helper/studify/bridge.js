@@ -1,10 +1,17 @@
 (function installStudifyBridge(global) {
-  if (!global || global.__studifyBridge && global.__studifyBridge.version === "1.3.0") {
+  const VERSION = "1.3.2";
+  const MAC_GESTURE_PROPERTY = "__studifyMacModeToggleTransaction";
+  const MAC_EVENT_PROPERTY = "__studifyMacModeToggleHandled";
+  if (!global || global.__studifyBridge && global.__studifyBridge.version === VERSION) {
     return;
   }
 
   function runtimeConfig() {
     return global.__studifyEmbeddedFixture && global.__studifyEmbeddedFixture.studifyRuntimeConfig || {};
+  }
+
+  function isMacRuntime() {
+    return String(runtimeConfig().platform || "").trim().toLowerCase() === "macos";
   }
 
   function preferReactPatch() {
@@ -107,6 +114,86 @@
     button.innerHTML = iconSvg(mode);
   }
 
+  function stopModeEvent(event, immediate) {
+    if (event && typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    if (event && typeof event.stopPropagation === "function") {
+      event.stopPropagation();
+    }
+    if (
+      immediate &&
+      event &&
+      typeof event.stopImmediatePropagation === "function"
+    ) {
+      event.stopImmediatePropagation();
+    }
+  }
+
+  function claimMacModeEvent(event) {
+    if (!event || typeof event !== "object") return true;
+    try {
+      if (event[MAC_EVENT_PROPERTY] === true) return false;
+      Object.defineProperty(event, MAC_EVENT_PROPERTY, {
+        configurable: true,
+        value: true
+      });
+      return true;
+    }
+    catch (_) {
+      try {
+        if (event[MAC_EVENT_PROPERTY] === true) return false;
+        event[MAC_EVENT_PROPERTY] = true;
+      }
+      catch (_) {}
+      return true;
+    }
+  }
+
+  function beginMacModeGesture(button, event) {
+    if (!claimMacModeEvent(event)) return false;
+    const transaction = button && button[MAC_GESTURE_PROPERTY] || {
+      gestureActive: false,
+      suppressNextClick: false
+    };
+    if (transaction.gestureActive) return false;
+    transaction.suppressNextClick = false;
+    transaction.gestureActive = true;
+    if (button) button[MAC_GESTURE_PROPERTY] = transaction;
+    return true;
+  }
+
+  function completeMacModeGesture(button, event) {
+    if (!claimMacModeEvent(event)) return;
+    const transaction = button && button[MAC_GESTURE_PROPERTY];
+    if (!transaction || transaction.gestureActive !== true) return;
+    transaction.gestureActive = false;
+    transaction.suppressNextClick = true;
+  }
+
+  function finishMacModeGesture(button, event) {
+    if (!claimMacModeEvent(event)) return false;
+    const transaction = button && button[MAC_GESTURE_PROPERTY];
+    if (transaction && transaction.gestureActive === true) {
+      transaction.gestureActive = false;
+      transaction.suppressNextClick = false;
+      return false;
+    }
+    if (transaction && transaction.suppressNextClick === true) {
+      transaction.suppressNextClick = false;
+      return false;
+    }
+    return true;
+  }
+
+  function cancelMacModeGesture(button, event) {
+    if (!claimMacModeEvent(event)) return;
+    const transaction = button && button[MAC_GESTURE_PROPERTY];
+    if (!transaction) return;
+    transaction.gestureActive = false;
+    transaction.suppressNextClick = false;
+  }
+
   function ensureButton() {
     if (!document.body || !global.__studifyModeStore) return;
     ensureStyle();
@@ -117,13 +204,27 @@
       button.setAttribute("data-studify-mode-toggle", "true");
       button.setAttribute("data-studify-dom-toggle", "true");
       button.addEventListener("pointerdown", function onModePointerDown(event) {
-        event.preventDefault();
-        event.stopPropagation();
+        const mac = isMacRuntime();
+        stopModeEvent(event, mac);
+        if (mac && !beginMacModeGesture(button, event)) return;
         toggleStudifyMode().then(function () { updateToggleElement(button); });
       }, true);
+      button.addEventListener("pointerup", function onModePointerUp(event) {
+        if (!isMacRuntime()) return;
+        stopModeEvent(event, true);
+        completeMacModeGesture(button, event);
+      }, true);
+      button.addEventListener("pointercancel", function onModePointerCancel(event) {
+        if (!isMacRuntime()) return;
+        stopModeEvent(event, true);
+        cancelMacModeGesture(button, event);
+      }, true);
       button.addEventListener("click", function onModeClick(event) {
-        event.preventDefault();
-        event.stopPropagation();
+        const mac = isMacRuntime();
+        stopModeEvent(event, mac);
+        if (mac && finishMacModeGesture(button, event)) {
+          toggleStudifyMode().then(function () { updateToggleElement(button); });
+        }
       }, true);
       document.body.appendChild(button);
     }
@@ -152,7 +253,7 @@
   }
 
   global.__studifyBridge = {
-    version: "1.3.0",
+    version: VERSION,
     ensureButton: ensureButton,
     ensureStyle: ensureStyle,
     probeContext: probeContext,

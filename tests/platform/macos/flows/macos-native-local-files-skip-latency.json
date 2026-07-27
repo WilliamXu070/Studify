@@ -1,0 +1,328 @@
+{
+  "id": "macos-native-local-files-skip-latency",
+  "description": "Measure real-pointer Offline Next and Previous latency from input to exact player identity and from player identity to active-row readiness while bounding event and render bursts.",
+  "metadata": {
+    "phase": 4,
+    "component": "NativeLocalFilesPlayback",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true,
+    "profile": "default",
+    "profileRequirements": {
+      "requiredPlaylistAliases": [
+        "primaryCachedPlaylist"
+      ],
+      "minimumValidatedDownloads": 3,
+      "schemaVersion": 3,
+      "timingProfile": "macos-native-offline-skip-v1"
+    },
+    "defectAction": "runNativeLocalSkipLatencyWithRealPointer"
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "online-first Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "open compact schema-v3 playlist online with real pointer input",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows mount online",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "at least three exact genuine downloads are indexed",
+      "assert": "studifyNativeLocalFilesReady",
+      "minPlayableRows": 3,
+      "minValidatedMappings": 3,
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "prepare exact genuine Mac Local Files queue",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "failureStatus": "feature-failed",
+      "required": true
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome",
+      "required": true
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture native online Home viewport baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-skip-latency",
+      "required": true
+    },
+    {
+      "name": "capture native library before Offline",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "before-offline",
+      "scope": "all-playlist-identities",
+      "required": true
+    },
+    {
+      "name": "capture skip latency online setup",
+      "action": "screenshot",
+      "file": "online-skip-latency-setup.png",
+      "required": true
+    },
+    {
+      "name": "enter Offline with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "offline",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer enters native Offline mode",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture preserved native library after Offline entry",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "after-offline",
+      "scope": "all-playlist-identities",
+      "waitForOfflineSelectionSettlement": true,
+      "required": true
+    },
+    {
+      "name": "native library remains selectable after Offline entry",
+      "assert": "studifyNativeLibrarySelectionPreserved",
+      "beforeLabel": "before-offline",
+      "afterLabel": "after-offline",
+      "expectedMissingCount": 0,
+      "expectedDisabledCount": 0,
+      "timeoutMs": 8000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "open prepared profile playlist while already Offline",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows remount Offline",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "renderer retains native playlist under Offline connectivity",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "downloaded native rows are visible before timing",
+      "assert": "studifyNativeOfflineDownloadedRowsVisible",
+      "minRows": 3,
+      "minPlayableRows": 3,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "mark playback baseline before skip timing",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-skip-latency",
+      "required": true
+    },
+    {
+      "name": "real-activate exact starting row while already Offline",
+      "action": "activatePreparedNativeLocalRowWithRealPointer",
+      "trackIndex": 0,
+      "gesture": "double-click",
+      "pointerRegion": "row-index",
+      "strictTarget": true,
+      "allowRetry": false,
+      "required": true
+    },
+    {
+      "name": "exact starting genuine local item is playing",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture active row before timing native transport",
+      "action": "screenshot",
+      "file": "before-skip-timing.png",
+      "required": true
+    },
+    {
+      "name": "mark pointer player event render and row readiness trace baseline",
+      "action": "markNativeLocalInteractionTraceBaseline",
+      "label": "skip-latency",
+      "required": true
+    },
+    {
+      "name": "run real-pointer native Next and Previous timing while already Offline",
+      "action": "runNativeLocalSkipLatencyWithRealPointer",
+      "timingProfile": "macos-native-offline-skip-v1",
+      "cycles": 12,
+      "controlSequence": [
+        "next",
+        "previous"
+      ],
+      "requireExactPlayerIdentity": true,
+      "requireActiveRowReady": true,
+      "strictTarget": true,
+      "allowRetry": false,
+      "required": true
+    },
+    {
+      "name": "Offline skip latency satisfies the named timing profile",
+      "assert": "macosNativeSkipLatencyProfileSatisfied",
+      "timingProfile": "macos-native-offline-skip-v1",
+      "expectedCycles": 12,
+      "requiredSamplesPerControl": 12,
+      "requireP50": true,
+      "requireP95": true,
+      "requireMax": true,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Offline skip produces no validation event or render storm",
+      "assert": "macosNativeSkipEventBurstBounded",
+      "timingProfile": "macos-native-offline-skip-v1",
+      "expectedCycles": 12,
+      "requireSinglePlayerTransitionPerInput": true,
+      "requireBoundedConcurrentValidation": true,
+      "requireBoundedRenderPasses": true,
+      "requireLongTaskAccounting": true,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "playlist route remains stable throughout skip timing",
+      "assert": "studifyNativeLocalRouteStable",
+      "expectedPlaylistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture active row after native skip timing",
+      "action": "screenshot",
+      "file": "after-action.png",
+      "required": true
+    },
+    {
+      "name": "capture required playback evidence after skip timing",
+      "action": "screenshot",
+      "file": "playing.png",
+      "required": true
+    },
+    {
+      "name": "write pointer-to-player player-to-row and event-burst report",
+      "action": "captureNativeLocalFilesReport",
+      "file": "transport-latency-report.json",
+      "reportKind": "skip-latency",
+      "traceLabel": "skip-latency",
+      "timingProfile": "macos-native-offline-skip-v1",
+      "required": true
+    },
+    {
+      "name": "Studify owns no replacement player or audio surface",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture skip latency Offline connectivity report",
+      "action": "captureConnectivityReport",
+      "label": "macos-native-local-files-skip-latency",
+      "required": true
+    },
+    {
+      "name": "Offline timing state remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "recover Online with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "online",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer completes explicit Online cleanup",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture skip latency Online cleanup connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-skip-latency-online-cleanup",
+      "required": true
+    },
+    {
+      "name": "capture recovered Spotify playlist",
+      "action": "screenshot",
+      "file": "recovered.png",
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "Twelve real-pointer Offline Next and Previous cycles produce exact player and active-row transitions within the named Mac timing profile, with complete p50, p95, max, event, validation, render, and long-task evidence and no event storm."
+  }
+}

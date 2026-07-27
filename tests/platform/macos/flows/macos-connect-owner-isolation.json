@@ -1,0 +1,239 @@
+{
+  "id": "macos-connect-owner-isolation",
+  "description": "Prove a runner-authorized remote Connect owner remains unchanged when Mac Offline Local Files playback fails closed without a queue submission or forced transfer.",
+  "connectHarness": "Virtual",
+  "connectPolicy": "RequireLocal",
+  "metadata": {
+    "phase": 6,
+    "component": "StudifyConnectOwnership",
+    "runtimeMode": "online",
+    "strict": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 1,
+      "minMapped": 1,
+      "minValidatedMappings": 1,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "start runner-authorized virtual Connect session",
+      "action": "startRunnerAuthorizedVirtualConnectSession",
+      "connectHarness": "Virtual",
+      "connectPolicy": "RequireLocal",
+      "remoteName": "Virtual remote Spotify"
+    },
+    {
+      "name": "make the virtual remote device the sole playing owner",
+      "action": "setVirtualConnectScenario",
+      "localOnline": true,
+      "remoteOnline": true,
+      "localVisible": true,
+      "remoteVisible": true,
+      "activeOwner": "remote",
+      "remotePlayback": "playing",
+      "nativeIsolation": false
+    },
+    {
+      "name": "Connect reports the remote device as the sole online owner",
+      "assert": "studifyConnectSingleOnlineOwner",
+      "expectedOwner": "remote",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture the runner-generated remote-owner assertion baseline",
+      "action": "captureConnectState",
+      "label": "macos-remote-before-offline"
+    },
+    {
+      "name": "capture the neutral ownership and transport baseline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "open My First Radio online",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture online playlist before isolation",
+      "type": "screenshot",
+      "file": "before.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture native Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-connect-owner-isolation"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer has one native Offline transition",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "remote Connect ownership and playback remain unchanged Offline",
+      "assert": "studifyConnectRemoteOwnerPreservedOffline",
+      "beforeLabel": "macos-remote-before-offline",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains the native playlist while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "downloaded playlist rows are classified while Offline",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 1,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "select a genuine downloaded row only after Offline entry",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 1,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture transport immediately before the blocked gesture",
+      "action": "captureConnectState",
+      "label": "macos-before-blocked-local-playback"
+    },
+    {
+      "name": "real-double-click the prepared genuine row while remote owns Connect",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true
+    },
+    {
+      "name": "remote ownership blocks local queue submission",
+      "assert": "studifyConnectRemoteOwnerPlaybackBlocked",
+      "beforeLabel": "macos-before-blocked-local-playback",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "blocked local playback forces no transfer or transport mutation",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture blocked Offline Connect presentation",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "capture sanitized Offline Connect isolation report",
+      "action": "captureConnectivityReport",
+      "label": "macos-connect-owner-isolation"
+    },
+    {
+      "name": "Offline isolation remains stable before recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture immediate pre-recovery baseline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "online recovery preserves the blocked queue and remote owner",
+      "assert": "onlineRecoveryNeutral",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture sanitized Online Connect recovery report",
+      "action": "captureConnectivityReport",
+      "label": "macos-connect-owner-isolation-online"
+    },
+    {
+      "name": "capture recovered Connect owner state",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "cleanupActions": [
+    {
+      "name": "always stop runner-authorized virtual Connect session",
+      "action": "stopRunnerAuthorizedVirtualConnectSession",
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "The runner-generated remote owner and playback remain unchanged, the real Offline row gesture fails with remote-connect-device-active before PlayerAPI.play, no transfer occurs, virtual state is always removed, and the renderer finishes online."
+  }
+}

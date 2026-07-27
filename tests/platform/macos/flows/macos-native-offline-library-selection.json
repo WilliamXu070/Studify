@@ -1,0 +1,215 @@
+{
+  "id": "macos-native-offline-library-selection",
+  "description": "Prove every playlist identity captured online remains present and selectable through real Spotify sidebar pointer input after entering native Mac Offline mode.",
+  "metadata": {
+    "phase": 3,
+    "component": "NativeSpotifyLibrary",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": false,
+    "profile": "default",
+    "profileRequirements": {
+      "libraryScope": "all-pre-offline-playlist-identities",
+      "requiredPlaylistAliases": [
+        "primaryCachedPlaylist",
+        "secondaryCachedPlaylist",
+        "overlapSourcePlaylist",
+        "overlapTargetPlaylist"
+      ]
+    },
+    "defectAction": "exercisePreservedLibraryEntriesWithRealPointer"
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "online-first Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "open Spotify Home online",
+      "action": "openHome",
+      "required": true
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture neutral online library baseline",
+      "action": "captureBaseline",
+      "required": true
+    },
+    {
+      "name": "capture online Home viewport semantics",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-library-selection",
+      "required": true
+    },
+    {
+      "name": "capture every selectable native playlist identity online",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "before-offline",
+      "scope": "all-playlist-identities",
+      "required": true
+    },
+    {
+      "name": "mark Home route before Offline",
+      "action": "markConnectivityRoute",
+      "label": "macos-library-selection-home",
+      "required": true
+    },
+    {
+      "name": "capture online native library before Offline",
+      "action": "screenshot",
+      "file": "online-library-before.png",
+      "required": true
+    },
+    {
+      "name": "enter Offline with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "offline",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer has one native Offline transition",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture preserved native library after Offline entry",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "after-offline",
+      "scope": "all-playlist-identities",
+      "waitForOfflineSelectionSettlement": true,
+      "required": true
+    },
+    {
+      "name": "all pre-Offline playlist identities remain present and enabled",
+      "assert": "studifyNativeLibrarySelectionPreserved",
+      "beforeLabel": "before-offline",
+      "afterLabel": "after-offline",
+      "expectedMissingCount": 0,
+      "expectedDisabledCount": 0,
+      "timeoutMs": 8000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture Offline library before selection exercise",
+      "action": "screenshot",
+      "file": "offline-library-preserved.png",
+      "required": true
+    },
+    {
+      "name": "real-select every captured playlist identity while already Offline",
+      "action": "exercisePreservedLibraryEntriesWithRealPointer",
+      "beforeLabel": "before-offline",
+      "strictTarget": true,
+      "requireExactRoute": true,
+      "required": true
+    },
+    {
+      "name": "every captured playlist was selectable with zero missing identities",
+      "assert": "studifyNativeLibraryEntriesRestored",
+      "beforeLabel": "before-offline",
+      "expectedMissingCount": 0,
+      "expectedUnselectableCount": 0,
+      "expectedRouteMismatchCount": 0,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture completed Offline library selection proof",
+      "action": "screenshot",
+      "file": "after-action.png",
+      "required": true
+    },
+    {
+      "name": "Offline library selection caused no playback or queue mutation",
+      "assert": "studifyOfflineToggleDidNotMutatePlayback",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Studify owns no replacement library or player surface",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "write preserved native library report",
+      "action": "captureNativeLibrarySelectionReport",
+      "file": "preserved-library-report.json",
+      "beforeLabel": "before-offline",
+      "afterLabel": "after-offline",
+      "required": true
+    },
+    {
+      "name": "capture Offline library connectivity report",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-library-selection",
+      "required": true
+    },
+    {
+      "name": "Offline library remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "recover Online with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "online",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer completes explicit Online cleanup",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture Online cleanup connectivity report",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-library-selection-cleanup",
+      "required": true
+    },
+    {
+      "name": "capture recovered online Spotify library",
+      "action": "screenshot",
+      "file": "recovered.png",
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "Every playlist identity captured before Offline remains present, enabled, and real-pointer selectable with its exact Spotify route; zero identities are missing and no selection starts playback."
+  }
+}

@@ -1,0 +1,234 @@
+{
+  "id": "macos-online-recovery",
+  "description": "Prove one real Online transition restores remote traffic without rebuilding the Offline playlist, library, Local Files queue, playback, or Connect ownership.",
+  "metadata": {
+    "phase": 7,
+    "component": "NativeSpotifyConnectivity",
+    "runtimeMode": "online",
+    "strict": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 1,
+      "minMapped": 1,
+      "minValidatedMappings": 1,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture complete online library catalog",
+      "action": "captureNativeLibraryCatalog",
+      "label": "macos-online-before-offline"
+    },
+    {
+      "name": "capture normal online playlist",
+      "type": "screenshot",
+      "file": "before.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture native Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-recovery"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer has one native Offline transition",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains the native playlist while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "downloaded playlist rows are classified while Offline",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 1,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "select a genuine downloaded row only after Offline entry",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 1,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "mark exact Offline Local Files playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "macos-online-recovery-offline-queue"
+    },
+    {
+      "name": "capture exact Offline playback baseline",
+      "action": "capturePlaybackBaseline"
+    },
+    {
+      "name": "real-double-click the prepared genuine row while Offline",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true
+    },
+    {
+      "name": "the exact prepared genuine download owns Spotify playback",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture genuine Offline playback before recovery",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "capture complete library immediately before Online recovery",
+      "action": "captureNativeLibraryCatalog",
+      "label": "macos-before-online-recovery"
+    },
+    {
+      "name": "capture Offline isolation before recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-before-online-recovery"
+    },
+    {
+      "name": "Offline queue remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture route queue playback and owner recovery baseline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture Offline state immediately before Online input",
+      "type": "screenshot",
+      "file": "before-recovery.png"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "one Online event preserves route queue playback and owner",
+      "assert": "onlineRecoveryNeutral",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "exact player item and playback state survive Online recovery",
+      "assert": "macosOnlineRecoveryStatePreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture complete library after Online recovery",
+      "action": "captureNativeLibraryCatalog",
+      "label": "macos-after-online-recovery"
+    },
+    {
+      "name": "Online recovery does not rebuild the native library",
+      "assert": "studifyNativeLibraryPreserved",
+      "beforeLabel": "macos-before-online-recovery",
+      "afterLabel": "macos-after-online-recovery",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture sanitized Online traffic recovery report",
+      "action": "captureOnlineRecoveryReport",
+      "file": "online-recovery-report.json",
+      "label": "macos-online-recovery"
+    },
+    {
+      "name": "remote traffic and localhost are reachable after recovery",
+      "assert": "macosOnlineTrafficRestored",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture sanitized Online connectivity state",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-recovery"
+    },
+    {
+      "name": "capture recovered Spotify playlist and player",
+      "type": "screenshot",
+      "file": "after-action.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Exactly one native Online event restores real remote and localhost reachability while preserving the current Spotify route, complete library identities, genuine Local Files queue, playback, and Connect owner; mandatory runner cleanup leaves Spotify online."
+  }
+}

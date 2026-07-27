@@ -1,0 +1,266 @@
+{
+  "id": "macos-native-offline-playlist-downloads",
+  "description": "Prove schema-v3 downloads remain fully visible on their Spotify-owned playlist rows in native Mac Offline mode.",
+  "metadata": {
+    "phase": 2,
+    "component": "NativeLocalFilesPlayback",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 121,
+      "minMapped": 121,
+      "minValidatedMappings": 121,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture normal online playlist",
+      "type": "screenshot",
+      "file": "online-playlist.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Home transition baseline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-playlist-repro"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "online-home.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer has one native Offline transition",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains the native playlist while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "all My First Radio rows are classified from schema v3",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 1,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture live playlist opacity ownership",
+      "action": "capturePlaylistPresentationDiagnostics",
+      "file": "playlist-presentation-diagnostics.json",
+      "expectedTrackCount": 30,
+      "expectedPlaylistPlayableRows": 5,
+      "expectedPlaylistUnavailableRows": 25,
+      "minimumMountedEnhancedRows": 2,
+      "minimumMountedPlayableRows": 1,
+      "minimumMountedUnavailableRows": 1
+    },
+    {
+      "name": "macOS playable-descendant opacity restoration wins",
+      "assert": "downloadedPlaylistPresentationRestored",
+      "expectedTrackCount": 30,
+      "expectedPlaylistPlayableRows": 5,
+      "expectedPlaylistUnavailableRows": 25,
+      "minimumMountedEnhancedRows": 2,
+      "minimumMountedPlayableRows": 1,
+      "minimumMountedUnavailableRows": 1
+    },
+    {
+      "name": "capture classified Offline playlist state",
+      "action": "captureSnapshot",
+      "label": "macos-offline-playlist-classified"
+    },
+    {
+      "name": "capture Offline playlist before visibility verdict",
+      "type": "screenshot",
+      "file": "offline-playlist-classified.png"
+    },
+    {
+      "name": "downloaded rows are visible and metadata-only rows remain grey",
+      "assert": "macosDownloadedPlaylistRowsVisible",
+      "expectedPlayableRows": 5,
+      "expectedUnavailableRows": 25,
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Connect ownership remains unchanged offline",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "select genuine downloaded tracks for playback proof",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 5,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "mark exact local playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "macos-offline-playlist-row"
+    },
+    {
+      "name": "capture Connect ownership before local row playback",
+      "action": "capturePlaybackBaseline"
+    },
+    {
+      "name": "real-double-click a prepared non-active downloaded row",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true
+    },
+    {
+      "name": "the exact prepared genuine download owns Spotify playback",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "local row playback preserves Connect ownership",
+      "assert": "playbackConnectOwnershipPreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture genuine Offline playlist playback",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "real-click Spotify playlist Pause control",
+      "type": "realClick",
+      "selector": ".main-playButton-PlayButton > button[data-encore-id='buttonPrimary'][data-is-icon-only='true']",
+      "strictTarget": true
+    },
+    {
+      "name": "capture exact native pause presentation",
+      "action": "captureSnapshot",
+      "label": "macos-offline-playlist-paused"
+    },
+    {
+      "name": "Spotify pauses the genuine local row without replay",
+      "assert": "macosPreparedNativeLocalHeaderPlaybackPaused",
+      "expectedPlayDelta": 1,
+      "expectedPauseDelta": 1,
+      "expectedResumeDelta": 0,
+      "expectedDedupDelta": 2,
+      "timeoutMs": 10000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture paused genuine Offline playlist playback",
+      "type": "screenshot",
+      "file": "offline-playlist-paused.png"
+    },
+    {
+      "name": "Offline playlist state remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Offline playlist isolation",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-playlist-downloads"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture downloaded-playlist online recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-playlist-recovery"
+    },
+    {
+      "name": "capture recovered online playlist",
+      "type": "screenshot",
+      "file": "recovered-playlist.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Five canonical downloaded rows are fully opaque and playable on My First Radio while its twenty-five metadata-only rows stay grey on Spotify-owned surfaces."
+  }
+}

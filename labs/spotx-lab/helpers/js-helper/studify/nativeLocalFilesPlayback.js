@@ -1,7 +1,7 @@
 (function installStudifyNativeLocalFilesPlayback(global) {
   "use strict";
 
-  const VERSION = "2.1.0";
+  const VERSION = "2.1.18";
   if (!global || global.__studifyNativeLocalFiles && global.__studifyNativeLocalFiles.version === VERSION) {
     return;
   }
@@ -63,6 +63,29 @@
     presentationSuspended: false,
     presentationConfirmationPending: false,
     transportTransition: "",
+    transportOperationGeneration: 0,
+    transportSupersededCount: 0,
+    activeTransportOperation: null,
+    lastTransportSupersededReason: "",
+    lastTransportSupersededByLocalUri: "",
+    playerPresentationSequence: 0,
+    playerPresentationRetryCount: 0,
+    playerPresentationRetryReadCount: 0,
+    playerPresentationRevalidationCount: 0,
+    playerPresentationRevalidationRejectedCount: 0,
+    playerPresentationSettledCount: 0,
+    playerProgressObservationCount: 0,
+    playerProgressObservationArmedCount: 0,
+    playerProgressObservationFailureCount: 0,
+    playerLogicalOriginPropagationCount: 0,
+    playerLogicalOriginFailureCount: 0,
+    playerLogicalOriginSourceTrackUri: "",
+    playerLogicalOriginLocalUri: "",
+    playerEventLifecycleEpoch: 0,
+    playerEventReceiptSequence: 0,
+    latestAcceptedPlayerEventReceipt: 0,
+    playerPresentationRetryTimers: new Set(),
+    latestTrustedPlayerSnapshot: null,
     offlineRenderSequence: 0,
     renderPending: false,
     lastActionAt: 0,
@@ -79,6 +102,9 @@
     mappingCacheFingerprint: "",
     mappingSource: "missing",
     mappingReadyAt: 0,
+    playbackRevalidationSource: "",
+    warmPlaybackRevalidationCount: 0,
+    rejectedOfflinePlaybackRevalidationCount: 0,
     apiCallCounts: {},
     apiCallDurationMs: {},
     observerCallbackCount: 0,
@@ -121,7 +147,13 @@
     playerListeners: [],
     lifecycleListeners: [],
     controlOriginals: new Map(),
-    controlledNodes: new Set()
+    controlledNodes: new Set(),
+    rowOriginalAriaSelected: new Map(),
+    sourcePlaylistTitleText: "",
+    sourcePlaylistTitleNodeCount: 0,
+    sourcePlaylistTitleApplyCount: 0,
+    originObserver: null,
+    originSyncTimer: 0
   };
 
   const ROW_SELECTOR = "[data-testid='tracklist-row'],[role='row'][aria-rowindex]";
@@ -132,6 +164,14 @@
   const PLAYLIST_HEADER_WRAPPER_SELECTOR = ".main-playButton-PlayButton";
   const PLAYLIST_HEADER_BUTTON_SELECTOR = "button[data-encore-id='buttonPrimary'][data-is-icon-only='true']";
   const ROW_CONTROL_SELECTOR = "button[aria-label*='play' i],button[aria-label*='pause' i],button[data-testid*='play' i]";
+  const NOW_PLAYING_VIEW_ROOT_SELECTOR = [
+    "[data-testid='now-playing-view']",
+    "[data-testid='right-sidebar']",
+    ".Root__right-sidebar"
+  ].join(",");
+  const NOW_PLAYING_VIEW_TITLE_SELECTOR =
+    ".main-watchFeed-contentWrapper > h1";
+  const sourcePlaylistTitleOriginals = new Map();
   // Spotify 1.2.81's own Local Files route uses this internal context URI.
   // The queue items themselves retain their public spotify:local:* URIs.
   const LOCAL_FILES_CONTEXT_URI = "spotify:internal:local-files";
@@ -139,6 +179,10 @@
   function runtimeConfig() {
     return global.__studifyEmbeddedFixture && global.__studifyEmbeddedFixture.studifyRuntimeConfig ||
       global.__studifyRuntimeConfig || {};
+  }
+
+  function isMacRuntime() {
+    return String(runtimeConfig().platform || "").trim().toLowerCase() === "macos";
   }
 
   function now() {
@@ -690,15 +734,30 @@
     return ROW_CONTROL_SELECTOR.split(",").map(function scope(selector) { return prefix + " " + selector; }).join(",");
   }
 
+  function rowSectionDescendantSelectors(prefix) {
+    return ["Start", "Index", "Variable", "End"].map(function scope(section) {
+      return prefix + " .main-trackList-rowSection" + section +
+        ">:not([data-encore-id='buttonTertiary'])";
+    }).join(",");
+  }
+
   function ensureStyle() {
     if (global.document.getElementById("studify-native-local-files-style")) return;
     const style = global.document.createElement("style");
     style.id = "studify-native-local-files-style";
+    const playableRowSelector =
+      "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']";
+    const macPlayableDescendantOpacityRule =
+      String(runtimeConfig().platform || "").trim().toLowerCase() === "macos"
+        ? rowSectionDescendantSelectors(playableRowSelector) +
+          "{opacity:1!important;}"
+        : "";
     style.textContent = [
-      "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']{opacity:1!important;pointer-events:auto!important;}",
+      playableRowSelector + "{opacity:1!important;pointer-events:auto!important;}",
+      macPlayableDescendantOpacityRule,
       "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'].main-trackList-disabled .main-trackList-rowSectionStart>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'].main-trackList-disabled .main-trackList-rowSectionIndex>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'].main-trackList-disabled .main-trackList-rowSectionVariable>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'].main-trackList-disabled .main-trackList-rowSectionEnd>:not([data-encore-id='buttonTertiary']){opacity:1!important;}",
       "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] .main-trackList-disabled .main-trackList-rowSectionStart>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] .main-trackList-disabled .main-trackList-rowSectionIndex>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] .main-trackList-disabled .main-trackList-rowSectionVariable>:not([data-encore-id='buttonTertiary']),[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] .main-trackList-disabled .main-trackList-rowSectionEnd>:not([data-encore-id='buttonTertiary']){opacity:1!important;}",
-      scopedControlSelectors("[data-studify-native-local-row='true'][data-studify-native-local-playable='true']") + "{pointer-events:auto!important;}",
+      scopedControlSelectors(playableRowSelector) + "{pointer-events:auto!important;}",
       [
         "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:hover",
         "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:focus-within"
@@ -706,11 +765,13 @@
       "[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:hover .main-trackList-rowMarker>span,[data-studify-native-local-row='true'][data-studify-native-local-playable='true']:focus-within .main-trackList-rowMarker>span{opacity:0!important;visibility:hidden!important;}",
       "[data-studify-native-local-row='true'][data-studify-native-local-playable='false']{opacity:.45!important;}",
       "[data-studify-native-local-row='true'][data-studify-native-local-playing='true'] .main-trackList-rowMarker,[data-studify-native-local-row='true'][data-studify-native-local-playing='true'] .main-trackList-rowMainContentTitle,[data-studify-native-local-row='true'][data-studify-native-local-paused='true'] .main-trackList-rowMarker,[data-studify-native-local-row='true'][data-studify-native-local-paused='true'] .main-trackList-rowMainContentTitle{color:var(--text-bright-accent)!important;}",
+      "[data-studify-native-local-playing-indicator='true']{width:14px!important;height:14px!important;object-fit:contain!important;}",
+      "[data-studify-native-local-row='true'][data-studify-native-local-playing='true']:hover [data-studify-native-local-playing-indicator='true'],[data-studify-native-local-row='true'][data-studify-native-local-playing='true']:focus-within [data-studify-native-local-playing-indicator='true']{display:none!important;}",
       "[data-studify-native-local-control-state='pause']{position:relative!important;}",
       "[data-studify-native-local-control-state='pause'] svg{visibility:hidden!important;}",
       "[data-studify-native-local-control-state='pause']::after{content:'';position:absolute;left:50%;top:50%;width:12px;height:14px;transform:translate(-50%,-50%);background:linear-gradient(to right,currentColor 0 4px,transparent 4px 8px,currentColor 8px 12px);pointer-events:none;}",
       "[data-studify-native-local-control='playlist-header'][data-studify-native-local-control-state='pause']::after{background:linear-gradient(to right,#000 0 4px,transparent 4px 8px,#000 8px 12px);}"
-    ].join("\n");
+    ].filter(Boolean).join("\n");
     global.document.head.appendChild(style);
   }
 
@@ -745,6 +806,111 @@
     state.playlistHeaderState = "none";
   }
 
+  function nativeNowPlayingViewTitles() {
+    const titles = [];
+    Array.prototype.forEach.call(
+      global.document.querySelectorAll(
+        NOW_PLAYING_VIEW_ROOT_SELECTOR
+      ),
+      function collect(root) {
+        Array.prototype.forEach.call(
+          root.querySelectorAll(
+            NOW_PLAYING_VIEW_TITLE_SELECTOR
+          ),
+          function add(title) {
+            if (titles.indexOf(title) < 0) titles.push(title);
+          }
+        );
+      }
+    );
+    return titles;
+  }
+
+  function restoreSourcePlaylistNowPlayingTitles() {
+    sourcePlaylistTitleOriginals.forEach(
+      function restore(record, title) {
+        if (
+          title &&
+          String(title.textContent || "") === record.appliedText
+        ) {
+          title.textContent = record.originalText;
+        }
+      }
+    );
+    sourcePlaylistTitleOriginals.clear();
+    state.sourcePlaylistTitleText = "";
+    state.sourcePlaylistTitleNodeCount = 0;
+  }
+
+  function syncSourcePlaylistNowPlayingTitle(snapshot) {
+    const player = snapshot && snapshot.localUri
+      ? snapshot
+      : isMacRuntime() && state.latestTrustedPlayerSnapshot
+        ? state.latestTrustedPlayerSnapshot
+        : playerSnapshot();
+    const playlistState =
+      state.playlistStates.get(state.activePlaylistUri);
+    const playlistName = String(
+      playlistState && playlistState.name || ""
+    ).replace(/\s+/g, " ").trim();
+    const eligible = Boolean(
+      isMacRuntime() &&
+      mode() === "offline" &&
+      playlistName &&
+      player &&
+      player.localUri &&
+      player.localUri === state.activeLocalUri &&
+      player.contextUri === LOCAL_FILES_CONTEXT_URI &&
+      playlistOwnsLocalUri(
+        state.activePlaylistUri,
+        player.localUri
+      )
+    );
+    if (!eligible) {
+      restoreSourcePlaylistNowPlayingTitles();
+      return false;
+    }
+    const titles = nativeNowPlayingViewTitles();
+    sourcePlaylistTitleOriginals.forEach(
+      function restoreDetached(record, title) {
+        if (titles.indexOf(title) >= 0) return;
+        if (
+          title &&
+          String(title.textContent || "") === record.appliedText
+        ) {
+          title.textContent = record.originalText;
+        }
+        sourcePlaylistTitleOriginals.delete(title);
+      }
+    );
+    titles.forEach(function apply(title) {
+      const currentText = String(title.textContent || "");
+      let record = sourcePlaylistTitleOriginals.get(title);
+      if (!record) {
+        record = {
+          originalText: currentText,
+          appliedText: ""
+        };
+        sourcePlaylistTitleOriginals.set(title, record);
+      }
+      else if (
+        currentText !== record.appliedText &&
+        currentText !== playlistName
+      ) {
+        record.originalText = currentText;
+      }
+      if (currentText !== playlistName) {
+        title.textContent = playlistName;
+        state.sourcePlaylistTitleApplyCount += 1;
+      }
+      record.appliedText = playlistName;
+    });
+    state.sourcePlaylistTitleText =
+      titles.length ? playlistName : "";
+    state.sourcePlaylistTitleNodeCount = titles.length;
+    return titles.length > 0;
+  }
+
   function setAttributeIfChanged(node, name, value) {
     if (!node || !node.getAttribute || !node.setAttribute) return false;
     const next = String(value);
@@ -776,6 +942,239 @@
     }
   }
 
+  function captureTransportRollbackState() {
+    return {
+      activePlaylistUri: state.activePlaylistUri,
+      activeSourceTrackUri: state.activeSourceTrackUri,
+      activeLocalUri: state.activeLocalUri,
+      lastContextUri: state.lastContextUri,
+      lastQueueSourceUris:
+        state.lastQueueSourceUris.slice(),
+      activeQueueFingerprint:
+        state.activeQueueFingerprint,
+      previousActivePlaylistUri:
+        state.previousActivePlaylistUri,
+      previousQueueSourceUris:
+        state.previousQueueSourceUris.slice(),
+      previousQueueFingerprint:
+        state.previousQueueFingerprint,
+      contextSwitchCount: state.contextSwitchCount,
+      lastContextSwitchFrom: state.lastContextSwitchFrom,
+      lastContextSwitchTo: state.lastContextSwitchTo,
+      selectedQueuePosition: state.selectedQueuePosition,
+      targetPredecessorSourceUri:
+        state.targetPredecessorSourceUri,
+      restartPositionMs: state.restartPositionMs
+    };
+  }
+
+  function cloneTransportRollbackState(snapshot) {
+    if (!snapshot) return null;
+    return Object.assign({}, snapshot, {
+      lastQueueSourceUris:
+        Array.isArray(snapshot.lastQueueSourceUris)
+          ? snapshot.lastQueueSourceUris.slice()
+          : [],
+      previousQueueSourceUris:
+        Array.isArray(snapshot.previousQueueSourceUris)
+          ? snapshot.previousQueueSourceUris.slice()
+          : []
+    });
+  }
+
+  function restoreTransportRollbackState(snapshot) {
+    if (!snapshot) return false;
+    state.activePlaylistUri = snapshot.activePlaylistUri;
+    state.activeSourceTrackUri =
+      snapshot.activeSourceTrackUri;
+    state.activeLocalUri = snapshot.activeLocalUri;
+    state.lastContextUri = snapshot.lastContextUri;
+    state.lastQueueSourceUris =
+      snapshot.lastQueueSourceUris.slice();
+    state.activeQueueFingerprint =
+      snapshot.activeQueueFingerprint;
+    state.previousActivePlaylistUri =
+      snapshot.previousActivePlaylistUri;
+    state.previousQueueSourceUris =
+      snapshot.previousQueueSourceUris.slice();
+    state.previousQueueFingerprint =
+      snapshot.previousQueueFingerprint;
+    state.contextSwitchCount = snapshot.contextSwitchCount;
+    state.lastContextSwitchFrom =
+      snapshot.lastContextSwitchFrom;
+    state.lastContextSwitchTo =
+      snapshot.lastContextSwitchTo;
+    state.selectedQueuePosition =
+      snapshot.selectedQueuePosition;
+    state.targetPredecessorSourceUri =
+      snapshot.targetPredecessorSourceUri;
+    state.restartPositionMs = snapshot.restartPositionMs;
+    return true;
+  }
+
+  function markMacTransportOperationSuperseded(
+    operation,
+    reason,
+    supersededByLocalUri
+  ) {
+    if (
+      !operation ||
+      operation.superseded === true
+    ) return false;
+    if (operation.connectOwnershipIntent) {
+      const ownership = connectOwnership();
+      if (
+        ownership &&
+        typeof ownership.supersedeLocalTransportIntent ===
+          "function"
+      ) {
+        try {
+          ownership.supersedeLocalTransportIntent(
+            operation.connectOwnershipIntent
+          );
+        }
+        catch (_) {}
+      }
+    }
+    operation.superseded = true;
+    operation.supersededReason = String(
+      reason || "newer-transport"
+    );
+    operation.supersededByLocalUri = String(
+      supersededByLocalUri || ""
+    );
+    state.transportSupersededCount += 1;
+    state.lastTransportSupersededReason =
+      operation.supersededReason;
+    state.lastTransportSupersededByLocalUri =
+      operation.supersededByLocalUri;
+    if (state.activeTransportOperation === operation) {
+      state.activeTransportOperation = null;
+      state.transportOperationGeneration += 1;
+    }
+    return true;
+  }
+
+  function beginMacTransportOperation(action, expectedLocalUri) {
+    if (!isMacRuntime()) return null;
+    const previousOperation = state.activeTransportOperation;
+    // The active operation may already have written provisional queue state.
+    // A newer operation inherits its last committed rollback point so failure
+    // cannot resurrect the superseded operation's playlist or row identity.
+    const rollbackState = previousOperation &&
+      previousOperation.rollbackState
+      ? cloneTransportRollbackState(
+          previousOperation.rollbackState
+        )
+      : captureTransportRollbackState();
+    if (previousOperation) {
+      markMacTransportOperationSuperseded(
+        previousOperation,
+        "newer-helper-transport",
+        expectedLocalUri
+      );
+    }
+    const operation = {
+      generation: ++state.transportOperationGeneration,
+      action: String(action || "transport"),
+      expectedLocalUri: String(expectedLocalUri || ""),
+      allowedTransientLocalUri: "",
+      connectOwnershipIntent: null,
+      rollbackState: rollbackState,
+      superseded: false,
+      supersededReason: "",
+      supersededByLocalUri: ""
+    };
+    state.activeTransportOperation = operation;
+    return operation;
+  }
+
+  function macTransportOperationIsCurrent(operation) {
+    return Boolean(
+      !operation ||
+      (
+        isMacRuntime() &&
+        operation.superseded !== true &&
+        state.activeTransportOperation === operation &&
+        state.transportOperationGeneration ===
+          operation.generation &&
+        state.destroyed !== true
+      )
+    );
+  }
+
+  function macTransportSupersededError(operation) {
+    const error = new Error(
+      "studify-native-transport-superseded"
+    );
+    error.code = "STUDIFY_NATIVE_TRANSPORT_SUPERSEDED";
+    error.operation = operation || null;
+    return error;
+  }
+
+  function assertMacTransportOperationCurrent(operation) {
+    if (
+      operation &&
+      !macTransportOperationIsCurrent(operation)
+    ) {
+      throw macTransportSupersededError(operation);
+    }
+  }
+
+  function finishMacTransportOperation(operation) {
+    if (
+      operation &&
+      state.activeTransportOperation === operation
+    ) {
+      state.activeTransportOperation = null;
+    }
+  }
+
+  function macTransportSupersededResult(
+    operation,
+    details
+  ) {
+    return Object.assign({
+      ok: true,
+      superseded: true,
+      action: operation && operation.action || "transport",
+      supersededReason:
+        operation && operation.supersededReason ||
+        state.lastTransportSupersededReason ||
+        "newer-transport",
+      supersededByLocalUri:
+        operation && operation.supersededByLocalUri ||
+        state.lastTransportSupersededByLocalUri ||
+        ""
+    }, details || {});
+  }
+
+  function supersedeMacTransportForTrustedPlayerEvent(
+    name,
+    snapshot,
+    observedTransportGeneration
+  ) {
+    if (!isMacRuntime()) return false;
+    const operation = state.activeTransportOperation;
+    const localUri = String(
+      snapshot && snapshot.localUri || ""
+    );
+    if (
+      !operation ||
+      operation.generation !== observedTransportGeneration ||
+      !localUri ||
+      localUri === operation.expectedLocalUri ||
+      localUri === operation.allowedTransientLocalUri
+    ) return false;
+    const superseded = markMacTransportOperationSuperseded(
+      operation,
+      "spotify-owned-" + String(name || "player-event"),
+      localUri
+    );
+    if (superseded) cancelTransportTransition();
+    return superseded;
+  }
+
   async function finishTransportTransition(applyPresentation, confirmedPlayerSnapshot) {
     const renderPending = state.renderPending;
     state.presentationSuspended = false;
@@ -788,6 +1187,9 @@
       state.lastFailureReason = "native-playlist-host-pending";
       scheduleRender(80);
       return false;
+    }
+    if (confirmedPlayerSnapshot) {
+      rememberTrustedPlayerSnapshot(confirmedPlayerSnapshot);
     }
     const result = renderRows({
       confirmedPresentation: true,
@@ -940,8 +1342,60 @@
     }).length;
   }
 
+  function restoreMacNativeRowPresentation(row) {
+    if (!row) return;
+    const indicator = row.querySelector &&
+      row.querySelector("[data-studify-native-local-playing-indicator='true']");
+    if (indicator && typeof indicator.remove === "function") indicator.remove();
+    if (!state.rowOriginalAriaSelected.has(row)) return;
+    const original = state.rowOriginalAriaSelected.get(row);
+    if (original === null) row.removeAttribute("aria-selected");
+    else row.setAttribute("aria-selected", original);
+    state.rowOriginalAriaSelected.delete(row);
+  }
+
+  function syncMacNativeRowPresentation(row, active, playing) {
+    if (!isMacRuntime() || !row) return;
+    if (!active) {
+      restoreMacNativeRowPresentation(row);
+      return;
+    }
+    if (!state.rowOriginalAriaSelected.has(row)) {
+      state.rowOriginalAriaSelected.set(
+        row,
+        row.hasAttribute("aria-selected")
+          ? row.getAttribute("aria-selected")
+          : null
+      );
+    }
+    setAttributeIfChanged(row, "aria-selected", "true");
+    const current = row.querySelector &&
+      row.querySelector("[data-studify-native-local-playing-indicator='true']");
+    if (!playing) {
+      if (current && typeof current.remove === "function") current.remove();
+      return;
+    }
+    if (current) return;
+    const marker = row.querySelector && row.querySelector(".main-trackList-rowMarker");
+    if (!marker || !global.document || typeof global.document.createElement !== "function") return;
+    const indicator = global.document.createElement("img");
+    indicator.setAttribute("data-studify-native-local-playing-indicator", "true");
+    indicator.setAttribute("class", "main-trackList-rowPlayingIndicator");
+    indicator.setAttribute("width", "14");
+    indicator.setAttribute("height", "14");
+    indicator.setAttribute("alt", "");
+    indicator.setAttribute("src", "/images/equaliser-animated-green.gif");
+    if (marker.firstChild && typeof marker.insertBefore === "function") {
+      marker.insertBefore(indicator, marker.firstChild);
+    }
+    else {
+      marker.appendChild(indicator);
+    }
+  }
+
   function clearRowEnhancement(row) {
     if (!row) return;
+    restoreMacNativeRowPresentation(row);
     [
       "data-studify-native-local-row",
       "data-studify-native-local-playable",
@@ -968,6 +1422,7 @@
 
   function clearEnhancements(root) {
     const scope = root && typeof root.querySelectorAll === "function" ? root : global.document;
+    if (!root) restoreSourcePlaylistNowPlayingTitles();
     restoreControlsWithin(root || null);
     Array.prototype.forEach.call(scope.querySelectorAll(ENHANCED_SELECTOR), clearRowEnhancement);
     state.playableRowCount = 0;
@@ -1154,6 +1609,98 @@
     };
   }
 
+  async function readPlayerSnapshot() {
+    const player = spotifyPlayer();
+    const api = playerApi();
+    let apiState = null;
+    try {
+      apiState = api && typeof api.getState === "function"
+        ? await Promise.resolve(api.getState())
+        : null;
+    }
+    catch (_) {}
+    if (!apiState || typeof apiState !== "object") {
+      return playerSnapshot();
+    }
+    const playerData = player && player.data || {};
+    const merged = Object.assign({}, playerData, apiState);
+    const item = merged.item || {};
+    const context = merged.context || {};
+    const localUri = localTrackUri(item);
+    const paused = typeof merged.isPaused === "boolean"
+      ? merged.isPaused
+      : player && typeof player.isPlaying === "function"
+        ? !Boolean(player.isPlaying())
+        : true;
+    const buffering = merged.isBuffering === true;
+    const restriction = String(
+      item && item.metadata &&
+      item.metadata.availability_restrictions || ""
+    );
+    const unavailable = Boolean(localUri) &&
+      /local_file_not_found|not_available|unavailable|restricted/i.test(
+        restriction
+      );
+    let progressMs = 0;
+    try {
+      progressMs = Number(
+        player && typeof player.getProgress === "function"
+          ? player.getProgress()
+          : merged.progressMs != null
+            ? merged.progressMs
+            : merged.progress
+      ) || 0;
+    }
+    catch (_) {}
+    return {
+      localUri: localUri,
+      playbackId: String(
+        merged.playbackId || merged.playback_id || ""
+      ),
+      sessionId: String(
+        merged.sessionId || merged.session_id || ""
+      ),
+      contextUri: String(
+        merged.contextUri || context.uri || ""
+      ),
+      playing: Boolean(
+        localUri &&
+        paused === false &&
+        !buffering &&
+        !unavailable
+      ),
+      paused: paused,
+      buffering: buffering,
+      restriction: restriction,
+      progressMs: progressMs
+    };
+  }
+
+  function rememberTrustedPlayerSnapshot(snapshot) {
+    if (
+      !isMacRuntime() ||
+      mode() !== "offline" ||
+      !snapshot ||
+      !snapshot.localUri
+    ) return null;
+    state.latestTrustedPlayerSnapshot = {
+      localUri: String(snapshot.localUri || ""),
+      playbackId: String(snapshot.playbackId || ""),
+      sessionId: String(snapshot.sessionId || ""),
+      contextUri: String(snapshot.contextUri || ""),
+      playing: snapshot.playing === true,
+      paused: snapshot.paused === true,
+      buffering: snapshot.buffering === true,
+      restriction: String(snapshot.restriction || ""),
+      progressMs: Number(snapshot.progressMs || 0)
+    };
+    return state.latestTrustedPlayerSnapshot;
+  }
+
+  function clearTrustedPlayerSnapshot() {
+    state.latestTrustedPlayerSnapshot = null;
+  }
+
   function observeLocalFileRestriction(sourceUri) {
     const affectedSourceUri = canonicalTrackUri(sourceUri || state.activeSourceTrackUri);
     state.restrictionObservedAt = Date.now();
@@ -1211,7 +1758,9 @@
     if (state.presentationSuspended) return false;
     const snapshot = options && options.snapshot && options.snapshot.localUri
       ? options.snapshot
-      : playerSnapshot();
+      : isMacRuntime() && state.latestTrustedPlayerSnapshot
+        ? state.latestTrustedPlayerSnapshot
+        : playerSnapshot();
     const sourceUri = state.sourceByLocal.get(snapshot.localUri) || (snapshot.localUri === state.activeLocalUri ? state.activeSourceTrackUri : "");
     if (/local_file_not_found/i.test(snapshot.restriction)) {
       observeLocalFileRestriction(sourceUri);
@@ -1231,6 +1780,7 @@
       if (same) matchedActiveRow = true;
       setAttributeIfChanged(row, "data-studify-native-local-playing", same && snapshot.playing ? "true" : "false");
       setAttributeIfChanged(row, "data-studify-native-local-paused", same && !snapshot.playing ? "true" : "false");
+      syncMacNativeRowPresentation(row, same, same && snapshot.playing);
       if (row.getAttribute("data-studify-native-local-playable") === "true") {
         const control = rowControl(row);
         const playlistState = state.playlistStates.get(state.currentPlaylistUri);
@@ -1249,13 +1799,14 @@
       }
     });
     syncPlaylistHeader(snapshot);
+    syncSourcePlaylistNowPlayingTitle(snapshot);
     updateVisualDiagnostics();
     if ((options && options.confirmedPresentation) || (matchedActiveRow && state.presentationConfirmationPending)) {
       state.presentationAppliedAt = Date.now();
       state.presentationApplyCount += 1;
       if (matchedActiveRow) state.presentationConfirmationPending = false;
     }
-    return true;
+    return Boolean(!sourceUri || matchedActiveRow);
   }
 
   function nativeRowSignature(rows, uri) {
@@ -1331,12 +1882,12 @@
         state.lastRenderedRoute === uri &&
         state.lastRenderedMappingGeneration === state.mappingGeneration) {
       state.skippedRenderCount += 1;
-      syncPlayingRows(options);
+      const presentationApplied = syncPlayingRows(options);
       return finishRender(startedAt, {
         ok: state.enhancedRowCount > 0,
         reason: state.lastFailureReason || "unchanged",
         mappedCount: state.enhancedRowCount,
-        presentationApplied: true,
+        presentationApplied: presentationApplied,
         skipped: true
       });
     }
@@ -1532,13 +2083,27 @@
     throw new Error(reason);
   }
 
-  async function waitForPlayer(expectedPlaying, expectedLocalUri, timeoutMs) {
+  async function waitForPlayer(
+    expectedPlaying,
+    expectedLocalUri,
+    timeoutMs,
+    transportOperation
+  ) {
     const deadline = Date.now() + Number(timeoutMs || 1200);
+    assertMacTransportOperationCurrent(
+      transportOperation
+    );
     let snapshot = playerSnapshot();
     while ((snapshot.playing !== expectedPlaying || expectedLocalUri && snapshot.localUri !== expectedLocalUri) && !/local_file_not_found/i.test(snapshot.restriction) && Date.now() < deadline) {
       await new Promise(function wait(resolve) { global.setTimeout(resolve, 80); });
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
       snapshot = playerSnapshot();
     }
+    assertMacTransportOperationCurrent(
+      transportOperation
+    );
     if (/local_file_not_found/i.test(snapshot.restriction)) throw new Error("spotify-local-file-not-found");
     return snapshot;
   }
@@ -1553,13 +2118,10 @@
     );
   }
 
-  async function revalidatePlaybackSelection(sourceUri, playlistUri) {
-    const api = localFilesApi();
-    if (!api || typeof api.getTracks !== "function" || !api._client || typeof api._client.getTracks !== "function") {
-      throw new Error("spotify-local-files-api-unavailable");
-    }
-    if (state.refreshPromise) await state.refreshPromise;
-    await queryAndRebuildMappings(api, "playback-revalidation");
+  function validatedPlaybackSelection(
+    sourceUri,
+    playlistUri
+  ) {
     const playlistState = state.playlistStates.get(playlistUri);
     const indexedPlaylistTrack = playlistState && playlistState.trackBySourceUri.get(sourceUri);
     const playlistTrack = indexedPlaylistTrack && indexedPlaylistTrack.playable ? indexedPlaylistTrack : null;
@@ -1575,15 +2137,82 @@
     return { playlistState: playlistState, playlistTrack: playlistTrack, mapping: mapping };
   }
 
-  async function pauseActiveRemoteItem(api) {
+  async function revalidatePlaybackSelection(sourceUri, playlistUri) {
+    if (isMacRuntime() && mode() === "offline") {
+      // Spotify's LocalFilesAPI can remain pending after native Offline
+      // isolation is active. The helper already built an exact public/raw UID
+      // and path join while Online, so reuse it only while the canonical
+      // schema fingerprint and complete queue remain unchanged. A cold,
+      // refreshing, or invalidated mapping fails closed without starting an
+      // unbounded request that would leave row input suspended.
+      if (
+        state.refreshPromise ||
+        !warmMappingsAvailable()
+      ) {
+        state.playbackRevalidationSource =
+          "rejected-offline-stale";
+        state.rejectedOfflinePlaybackRevalidationCount += 1;
+        throw new Error(
+          "spotify-local-files-offline-mapping-stale"
+        );
+      }
+      const selection = validatedPlaybackSelection(
+        sourceUri,
+        playlistUri
+      );
+      state.playbackRevalidationSource = "warm-offline";
+      state.warmPlaybackRevalidationCount += 1;
+      return selection;
+    }
+    const api = localFilesApi();
+    if (!api || typeof api.getTracks !== "function" || !api._client || typeof api._client.getTracks !== "function") {
+      throw new Error("spotify-local-files-api-unavailable");
+    }
+    if (state.refreshPromise) await state.refreshPromise;
+    await queryAndRebuildMappings(api, "playback-revalidation");
+    const selection = validatedPlaybackSelection(
+      sourceUri,
+      playlistUri
+    );
+    state.playbackRevalidationSource = "live-api";
+    return selection;
+  }
+
+  async function pauseActiveRemoteItem(
+    api,
+    transportOperation
+  ) {
     const snapshot = playerSnapshot();
     if (!snapshot.playing || !snapshot.localUri || /^spotify:local(?::|$)/.test(snapshot.localUri)) return false;
     if (!api || typeof api.pause !== "function") throw new Error("spotify-player-api-pause-unavailable");
-    await Promise.resolve(api.pause());
-    const paused = await waitForPlayer(false, snapshot.localUri, 1200);
-    if (paused.playing || paused.localUri !== snapshot.localUri) throw new Error("spotify-remote-preflight-pause-not-confirmed");
-    state.remotePreflightPauseCount += 1;
-    return true;
+    if (transportOperation) {
+      transportOperation.allowedTransientLocalUri =
+        snapshot.localUri;
+    }
+    try {
+      await Promise.resolve(api.pause());
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
+      const paused = await waitForPlayer(
+        false,
+        snapshot.localUri,
+        1200,
+        transportOperation
+      );
+      if (paused.playing || paused.localUri !== snapshot.localUri) throw new Error("spotify-remote-preflight-pause-not-confirmed");
+      state.remotePreflightPauseCount += 1;
+      return true;
+    }
+    finally {
+      if (
+        transportOperation &&
+        transportOperation.allowedTransientLocalUri ===
+          snapshot.localUri
+      ) {
+        transportOperation.allowedTransientLocalUri = "";
+      }
+    }
   }
 
   async function startTrack(sourceTrackUri, playlistUri, surface) {
@@ -1599,18 +2228,32 @@
     if (duplicate) return duplicate;
     const api = playerApi();
     if (!api || typeof api.play !== "function") return failActivation("spotify-player-api-unavailable");
+    const transportOperation = beginMacTransportOperation(
+      "play",
+      localTrackUri(mapping.localTrack)
+    );
+    const rollbackState = transportOperation
+      ? cloneTransportRollbackState(
+          transportOperation.rollbackState
+        )
+      : captureTransportRollbackState();
     const previous = {
-      playlistUri: state.activePlaylistUri,
-      sourceUri: state.activeSourceTrackUri,
-      localUri: state.activeLocalUri,
-      contextUri: state.lastContextUri,
-      queueSourceUris: state.lastQueueSourceUris.slice(),
-      queueFingerprint: state.activeQueueFingerprint
+      playlistUri: rollbackState.activePlaylistUri,
+      sourceUri: rollbackState.activeSourceTrackUri,
+      localUri: rollbackState.activeLocalUri,
+      contextUri: rollbackState.lastContextUri,
+      queueSourceUris:
+        rollbackState.lastQueueSourceUris.slice(),
+      queueFingerprint:
+        rollbackState.activeQueueFingerprint
     };
     beginTransportTransition("play");
     state.presentationConfirmationPending = true;
     try {
       const validated = await revalidatePlaybackSelection(sourceUri, uri);
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
       const validatedPlaylistState = validated.playlistState;
       const validatedMapping = validated.mapping;
       const targetQueueSources = validatedPlaylistState.tracks.filter(function playable(track) {
@@ -1618,17 +2261,54 @@
       }).map(function source(track) {
         return track.sourceUri;
       });
+      const targetQueueLocalUris = targetQueueSources.map(function localUri(source) {
+        const queuedMapping = state.localBySource.get(source);
+        return queuedMapping && localTrackUri(queuedMapping.localTrack) || "";
+      }).filter(function genuineLocalUri(localUri) {
+        return /^spotify:local(?::|$)/.test(localUri);
+      });
       const targetPosition = targetQueueSources.indexOf(sourceUri);
+      const targetQueueFingerprint =
+        uri + "|" + targetQueueSources.join("|");
       const ownership = connectOwnership();
       if (!ownership || typeof ownership.validatePlaybackState !== "function") {
         throw new Error("connect-ownership-adapter-unavailable");
       }
-      const ownershipValidation = await Promise.resolve(ownership.validatePlaybackState({
+      const ownershipRequest = {
         sourcePlaylistUri: uri,
         sourceTrackUri: sourceUri,
         expectedLocalUri: localTrackUri(validatedMapping.localTrack),
-        contextUri: LOCAL_FILES_CONTEXT_URI
-      }));
+        contextUri: LOCAL_FILES_CONTEXT_URI,
+        allowedLocalUris: targetQueueLocalUris,
+        queueFingerprint: targetQueueFingerprint
+      };
+      if (transportOperation) {
+        if (
+          typeof ownership.beginLocalTransportIntent !==
+          "function"
+        ) {
+          throw new Error(
+            "connect-local-transport-intent-unavailable"
+          );
+        }
+        transportOperation.connectOwnershipIntent =
+          ownership.beginLocalTransportIntent(
+            ownershipRequest
+          );
+        if (!transportOperation.connectOwnershipIntent) {
+          throw new Error(
+            "connect-local-transport-intent-rejected"
+          );
+        }
+        ownershipRequest.transportIntent =
+          transportOperation.connectOwnershipIntent;
+      }
+      const ownershipValidation = await Promise.resolve(
+        ownership.validatePlaybackState(ownershipRequest)
+      );
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
       if (!ownershipValidation || ownershipValidation.ok !== true) {
         throw new Error(ownershipValidation && ownershipValidation.failureReason || "connect-ownership-validation-failed");
       }
@@ -1636,15 +2316,22 @@
       // the account-level current item can still belong to another device. Only
       // a confirmed local Connect owner may receive this compatibility pause.
       if (ownershipValidation.mayPauseAccountItem === true) {
-        await pauseActiveRemoteItem(api);
+        await pauseActiveRemoteItem(
+          api,
+          transportOperation
+        );
       }
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
       state.playRequestCount += 1;
       state.lastTransportAction = "play";
       state.previousActivePlaylistUri = previous.playlistUri;
       state.previousQueueSourceUris = previous.queueSourceUris.slice();
       state.previousQueueFingerprint = previous.queueFingerprint;
       state.lastQueueSourceUris = targetQueueSources.slice();
-      state.activeQueueFingerprint = uri + "|" + targetQueueSources.join("|");
+      state.activeQueueFingerprint =
+        targetQueueFingerprint;
       state.selectedQueuePosition = targetPosition >= 0 ? targetPosition + 1 : 0;
       state.targetPredecessorSourceUri = targetPosition > 0 ? targetQueueSources[targetPosition - 1] : "";
       state.restartPositionMs = null;
@@ -1657,27 +2344,72 @@
       state.activeSourceTrackUri = sourceUri;
       state.activeLocalUri = localTrackUri(validatedMapping.localTrack);
       state.lastContextUri = LOCAL_FILES_CONTEXT_URI;
+      const playbackContext = {
+        uri: LOCAL_FILES_CONTEXT_URI,
+        pages: [{ items: validatedPlaylistState.queueItems }]
+      };
+      if (isMacRuntime()) {
+        // Spotify's macOS PlayerAPI routes page-backed Local Files contexts
+        // through its native list player only when `url` is absent. Supplying
+        // the logical playlist as a context URL selects the generic streaming
+        // path, which resolves the play request but clears playback Offline.
+        playbackContext.metadata = {
+          context_description: String(validatedPlaylistState.name || ""),
+          source_playlist_uri: uri,
+          source_playlist_kind: String(validatedPlaylistState.kind || "")
+        };
+      }
       await Promise.resolve(api.play(
-        { uri: LOCAL_FILES_CONTEXT_URI, pages: [{ items: validatedPlaylistState.queueItems }] },
+        playbackContext,
         { featureIdentifier: "local_files" },
         { skipTo: { uri: state.activeLocalUri } }
       ));
-      const snapshot = await waitForPlayer(true, state.activeLocalUri, 1800);
-      if (!snapshot.playing || snapshot.localUri !== state.activeLocalUri) throw new Error("spotify-local-files-playback-not-started");
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
+      const expectedLocalUri = transportOperation
+        ? transportOperation.expectedLocalUri
+        : state.activeLocalUri;
+      const snapshot = await waitForPlayer(
+        true,
+        expectedLocalUri,
+        1800,
+        transportOperation
+      );
+      if (!snapshot.playing || snapshot.localUri !== expectedLocalUri) throw new Error("spotify-local-files-playback-not-started");
       if (typeof ownership.confirmLocalPlaybackSession !== "function") {
         throw new Error("connect-local-session-confirmation-unavailable");
       }
       // PlayerAPI.play creates a fresh Spotify playback/session identity. Rebind
       // the already-authorized local owner token before accepting player events
       // so a previous local item cannot leave stale row state behind.
-      const confirmedSession = await Promise.resolve(ownership.confirmLocalPlaybackSession({
+      const confirmationRequest = {
         playbackId: snapshot.playbackId,
         sessionId: snapshot.sessionId,
         contextUri: snapshot.contextUri || LOCAL_FILES_CONTEXT_URI,
         expectedLocalUri: snapshot.localUri,
         sourcePlaylistUri: uri,
-        sourceTrackUri: sourceUri
-      }));
+        sourceTrackUri: sourceUri,
+        allowedLocalUris: targetQueueLocalUris,
+        queueFingerprint: transportOperation
+          ? targetQueueFingerprint
+          : state.activeQueueFingerprint
+      };
+      if (
+        transportOperation &&
+        transportOperation.connectOwnershipIntent
+      ) {
+        confirmationRequest.transportIntent =
+          transportOperation.connectOwnershipIntent;
+      }
+      const confirmedSession = await Promise.resolve(
+        ownership.confirmLocalPlaybackSession(
+          confirmationRequest
+        )
+      );
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
       if (!confirmedSession || confirmedSession.ok !== true) {
         throw new Error(confirmedSession && confirmedSession.failureReason || "connect-local-session-confirmation-failed");
       }
@@ -1686,23 +2418,54 @@
       state.lastActivationFailureReason = "";
       finishActivation();
       await finishTransportTransition(true, snapshot);
-      return { ok: true, action: "play", sourceTrackUri: sourceUri, localUri: state.activeLocalUri, playlistUri: uri, contextUri: state.lastContextUri, queueCount: validatedPlaylistState.queueItems.length };
+      finishMacTransportOperation(
+        transportOperation
+      );
+      return { ok: true, action: "play", sourceTrackUri: sourceUri, localUri: expectedLocalUri, playlistUri: uri, contextUri: state.lastContextUri, queueCount: validatedPlaylistState.queueItems.length };
     }
     catch (error) {
+      if (
+        transportOperation &&
+        !macTransportOperationIsCurrent(
+          transportOperation
+        )
+      ) {
+        return macTransportSupersededResult(
+          transportOperation,
+          {
+            sourceTrackUri: sourceUri,
+            localUri:
+              transportOperation.expectedLocalUri,
+            playlistUri: uri
+          }
+        );
+      }
       const reason = error && error.message || String(error);
       if (reason === "spotify-local-file-not-found") observeLocalFileRestriction(sourceUri);
-      state.activePlaylistUri = previous.playlistUri;
-      state.activeSourceTrackUri = previous.sourceUri;
-      state.activeLocalUri = previous.localUri;
-      state.lastContextUri = previous.contextUri;
-      state.lastQueueSourceUris = previous.queueSourceUris.slice();
-      state.activeQueueFingerprint = previous.queueFingerprint;
+      if (transportOperation) {
+        restoreTransportRollbackState(
+          transportOperation.rollbackState
+        );
+      }
+      else {
+        state.activePlaylistUri = previous.playlistUri;
+        state.activeSourceTrackUri = previous.sourceUri;
+        state.activeLocalUri = previous.localUri;
+        state.lastContextUri = previous.contextUri;
+        state.lastQueueSourceUris =
+          previous.queueSourceUris.slice();
+        state.activeQueueFingerprint =
+          previous.queueFingerprint;
+      }
       state.lastFailureReason = reason;
       state.lastActivationFailureReason = reason;
       state.lastTransportAction = "failed";
       state.presentationConfirmationPending = false;
       finishActivation();
       await finishTransportTransition(false);
+      finishMacTransportOperation(
+        transportOperation
+      );
       throw error;
     }
   }
@@ -1722,6 +2485,16 @@
     if (duplicate) return duplicate;
     const api = playerApi();
     if (!api || typeof api[action] !== "function") return failActivation("spotify-player-api-" + action + "-unavailable");
+    const operationPlaylistUri =
+      state.activePlaylistUri;
+    const operationSourceTrackUri =
+      state.activeSourceTrackUri;
+    const operationLocalUri = state.activeLocalUri;
+    const operationContextUri = state.lastContextUri;
+    const transportOperation = beginMacTransportOperation(
+      action,
+      operationLocalUri
+    );
     if (shouldPause) state.pauseRequestCount += 1;
     else state.resumeRequestCount += 1;
     state.lastTransportAction = action;
@@ -1732,23 +2505,75 @@
       // local_files feature identifier belongs to PlayerAPI.play's options,
       // not to these transport methods.
       await Promise.resolve(api[action]());
-      const next = await waitForPlayer(!shouldPause, state.activeLocalUri, 1200);
+      assertMacTransportOperationCurrent(
+        transportOperation
+      );
+      const expectedLocalUri = transportOperation
+        ? operationLocalUri
+        : state.activeLocalUri;
+      const next = await waitForPlayer(
+        !shouldPause,
+        expectedLocalUri,
+        1200,
+        transportOperation
+      );
       if (next.playing === shouldPause) throw new Error("spotify-local-files-" + action + "-not-confirmed");
       state.lastFailureReason = "";
       state.lastActivationFailureReason = "";
       finishActivation();
       await finishTransportTransition(true, next);
-      return { ok: true, action: action, playlistUri: state.activePlaylistUri, sourceTrackUri: state.activeSourceTrackUri, localUri: state.activeLocalUri, contextUri: state.lastContextUri };
+      finishMacTransportOperation(
+        transportOperation
+      );
+      return {
+        ok: true,
+        action: action,
+        playlistUri: transportOperation
+          ? operationPlaylistUri
+          : state.activePlaylistUri,
+        sourceTrackUri: transportOperation
+          ? operationSourceTrackUri
+          : state.activeSourceTrackUri,
+        localUri: expectedLocalUri,
+        contextUri: transportOperation
+          ? operationContextUri
+          : state.lastContextUri
+      };
     }
     catch (error) {
+      if (
+        transportOperation &&
+        !macTransportOperationIsCurrent(
+          transportOperation
+        )
+      ) {
+        return macTransportSupersededResult(
+          transportOperation,
+          {
+            playlistUri: operationPlaylistUri,
+            sourceTrackUri:
+              operationSourceTrackUri,
+            localUri: operationLocalUri,
+            contextUri: operationContextUri
+          }
+        );
+      }
       const reason = error && error.message || String(error);
-      if (reason === "spotify-local-file-not-found") observeLocalFileRestriction(state.activeSourceTrackUri);
+      if (reason === "spotify-local-file-not-found") observeLocalFileRestriction(operationSourceTrackUri);
+      if (transportOperation) {
+        restoreTransportRollbackState(
+          transportOperation.rollbackState
+        );
+      }
       state.lastFailureReason = reason;
       state.lastActivationFailureReason = reason;
       state.lastTransportAction = "failed";
       state.presentationConfirmationPending = false;
       finishActivation();
       await finishTransportTransition(false);
+      finishMacTransportOperation(
+        transportOperation
+      );
       throw error;
     }
   }
@@ -1838,6 +2663,25 @@
     return true;
   }
 
+  function playlistHeaderGestureIntent(uri, headerButton) {
+    const controlState = String(
+      headerButton &&
+      headerButton.getAttribute &&
+      headerButton.getAttribute(
+        "data-studify-native-local-control-state"
+      ) ||
+      ""
+    );
+    if (controlState === "pause") return "pause";
+    const ownsActiveContext = Boolean(
+      state.activePlaylistUri === uri &&
+      state.activeLocalUri &&
+      playlistOwnsLocalUri(uri, state.activeLocalUri)
+    );
+    if (controlState === "play" && ownsActiveContext) return "resume";
+    return "initial-play";
+  }
+
   function resetInteractionDedup() {
     state.lastActionAt = 0;
     state.lastActionKey = "";
@@ -1881,7 +2725,11 @@
     const uri = currentPlaylistUri();
     if (!uri) return;
     stopNativeActivation(event);
-    if (!claimGesture("playlist-header:" + uri)) return;
+    const gestureKey = isMacRuntime()
+      ? "playlist-header:" + uri + ":" +
+        playlistHeaderGestureIntent(uri, headerButton)
+      : "playlist-header:" + uri;
+    if (!claimGesture(gestureKey)) return;
     activatePlaylist(uri, "playlist-header").catch(function failed(error) {
       state.lastFailureReason = error && error.message || String(error);
       state.lastActivationFailureReason = state.lastFailureReason;
@@ -1899,6 +2747,246 @@
     catch (_) {}
   }
 
+  function observeMacPlayerProgress() {
+    if (
+      !isMacRuntime() ||
+      state.destroyed ||
+      mode() !== "offline"
+    ) return;
+    const ownership = connectOwnership();
+    if (
+      !ownership ||
+      typeof ownership.observeLocalPlaybackProgress !== "function"
+    ) {
+      state.playerProgressObservationFailureCount += 1;
+      return;
+    }
+    const player = spotifyPlayer();
+    const mapping =
+      state.localBySource.get(state.activeSourceTrackUri);
+    const song = mapping && mapping.song || {};
+    const music = song.music || {};
+    let progressMs = 0;
+    try {
+      progressMs = Number(
+        player && typeof player.getProgress === "function"
+          ? player.getProgress()
+          : player && player.data &&
+            (
+              player.data.progressMs != null
+                ? player.data.progressMs
+                : player.data.progress
+            )
+      );
+    }
+    catch (_) {
+      state.playerProgressObservationFailureCount += 1;
+      return;
+    }
+    const durationMs = Number(
+      song.lengthMs ||
+      song.durationMs ||
+      music.durationMs ||
+      0
+    );
+    state.playerProgressObservationCount += 1;
+    try {
+      const result = ownership.observeLocalPlaybackProgress({
+        expectedLocalUri: state.activeLocalUri,
+        progressMs: progressMs,
+        durationMs: durationMs
+      });
+      if (result && result.armed === true) {
+        state.playerProgressObservationArmedCount += 1;
+      }
+    }
+    catch (_) {
+      state.playerProgressObservationFailureCount += 1;
+    }
+  }
+
+  function cancelMacPlayerPresentationRetries() {
+    if (!isMacRuntime()) return 0;
+    const timers = Array.from(
+      state.playerPresentationRetryTimers
+    );
+    timers.forEach(function cancel(timer) {
+      try { global.clearTimeout(timer); } catch (_) {}
+    });
+    state.playerPresentationRetryTimers.clear();
+    return timers.length;
+  }
+
+  function invalidateMacPlayerEventLifecycle() {
+    if (!isMacRuntime()) return false;
+    state.playerEventLifecycleEpoch += 1;
+    cancelMacPlayerPresentationRetries();
+    return true;
+  }
+
+  function beginMacPlayerEventReceipt() {
+    return {
+      lifecycleEpoch: state.playerEventLifecycleEpoch,
+      receipt: ++state.playerEventReceiptSequence
+    };
+  }
+
+  function macPlayerEventIsCurrent(eventReceipt) {
+    return Boolean(
+      isMacRuntime() &&
+      eventReceipt &&
+      state.destroyed !== true &&
+      mode() === "offline" &&
+      eventReceipt.lifecycleEpoch ===
+        state.playerEventLifecycleEpoch
+    );
+  }
+
+  function acceptMacPlayerEventReceipt(eventReceipt) {
+    if (
+      !macPlayerEventIsCurrent(eventReceipt) ||
+      eventReceipt.receipt <=
+        state.latestAcceptedPlayerEventReceipt
+    ) return false;
+    state.latestAcceptedPlayerEventReceipt =
+      eventReceipt.receipt;
+    cancelMacPlayerPresentationRetries();
+    return true;
+  }
+
+  function scheduleMacPlayerPresentationRetry(
+    delay,
+    callback
+  ) {
+    let timer = 0;
+    timer = global.setTimeout(function retry() {
+      state.playerPresentationRetryTimers.delete(timer);
+      callback();
+    }, delay);
+    state.playerPresentationRetryTimers.add(timer);
+    return timer;
+  }
+
+  function macPlayerPresentationSignature(snapshot) {
+    return JSON.stringify([
+      String(snapshot && snapshot.localUri || ""),
+      String(snapshot && snapshot.playbackId || ""),
+      String(snapshot && snapshot.sessionId || ""),
+      String(snapshot && snapshot.contextUri || ""),
+      Boolean(snapshot && snapshot.playing),
+      Boolean(snapshot && snapshot.paused),
+      Boolean(snapshot && snapshot.buffering),
+      String(snapshot && snapshot.restriction || "")
+    ]);
+  }
+
+  function macPlayerIdentityChanged(anchor, latest) {
+    return Boolean(
+      anchor &&
+      latest &&
+      (
+        latest.playbackId !== anchor.playbackId ||
+        latest.sessionId !== anchor.sessionId ||
+        latest.contextUri !== anchor.contextUri
+      )
+    );
+  }
+
+  function macPlayerPresentationRetryDelays(name) {
+    return name === "songchange"
+      ? [32, 96, 250, 500, 1000, 2000]
+      : [32, 96];
+  }
+
+  function macPlayerEventLogicalOrigin(name, snapshot) {
+    if (
+      name !== "songchange" ||
+      !isMacRuntime() ||
+      mode() !== "offline" ||
+      !snapshot ||
+      !snapshot.localUri ||
+      snapshot.contextUri !== LOCAL_FILES_CONTEXT_URI
+    ) return null;
+    const playlistUri =
+      canonicalPlaylistUri(state.activePlaylistUri);
+    const playlistState =
+      state.playlistStates.get(playlistUri);
+    const queueSourceUris =
+      state.lastQueueSourceUris.map(canonicalTrackUri);
+    if (
+      !playlistUri ||
+      !playlistState ||
+      !queueSourceUris.length ||
+      queueSourceUris.some(function missing(uri) {
+        return !uri;
+      })
+    ) return null;
+    const queueFingerprint =
+      playlistUri + "|" + queueSourceUris.join("|");
+    if (
+      !state.activeQueueFingerprint ||
+      state.activeQueueFingerprint !== queueFingerprint ||
+      !playlistOwnsLocalUri(playlistUri, snapshot.localUri)
+    ) return null;
+    const allowedLocalUris = queueSourceUris.map(
+      function mapLocalUri(sourceUri) {
+        const mapping = state.localBySource.get(sourceUri);
+        return mapping &&
+          localTrackUri(mapping.localTrack) || "";
+      }
+    );
+    if (
+      allowedLocalUris.some(function missing(localUri) {
+        return !/^spotify:local(?::|$)/.test(localUri);
+      })
+    ) return null;
+    const sourceTrackUri = canonicalTrackUri(
+      state.sourceByLocal.get(snapshot.localUri)
+    );
+    const queueIndex =
+      queueSourceUris.indexOf(sourceTrackUri);
+    if (
+      queueIndex < 0 ||
+      allowedLocalUris[queueIndex] !== snapshot.localUri
+    ) return null;
+    return {
+      sourcePlaylistUri: playlistUri,
+      sourceTrackUri: sourceTrackUri,
+      allowedLocalUris: allowedLocalUris,
+      queueFingerprint: queueFingerprint
+    };
+  }
+
+  function macPlayerEventOwnershipRequest(name, snapshot) {
+    const request = {
+      event: name,
+      playbackId: snapshot.playbackId,
+      sessionId: snapshot.sessionId,
+      expectedLocalUri: snapshot.localUri,
+      contextUri: snapshot.contextUri
+    };
+    const origin = macPlayerEventLogicalOrigin(
+      name,
+      snapshot
+    );
+    if (origin) {
+      state.playerLogicalOriginPropagationCount += 1;
+      state.playerLogicalOriginSourceTrackUri =
+        origin.sourceTrackUri;
+      state.playerLogicalOriginLocalUri =
+        snapshot.localUri;
+      Object.assign(request, origin);
+    }
+    else if (
+      name === "songchange" &&
+      state.activePlaylistUri &&
+      state.activeQueueFingerprint
+    ) {
+      state.playerLogicalOriginFailureCount += 1;
+    }
+    return request;
+  }
+
   function connectFilteredPlayerEvent(name) {
     return function handlePlayerEvent() {
       const ownership = connectOwnership();
@@ -1906,17 +2994,218 @@
         state.lastFailureReason = "connect-ownership-adapter-unavailable";
         return;
       }
-      const snapshot = playerSnapshot();
-      Promise.resolve(ownership.validatePlayerEvent({
-        event: name,
-        playbackId: snapshot.playbackId,
-        sessionId: snapshot.sessionId,
-        expectedLocalUri: snapshot.localUri,
-        contextUri: snapshot.contextUri
-      })).then(function accepted(result) {
-        if (!result || result.ok !== true) return;
-        syncPlayingRows();
+      if (!isMacRuntime()) {
+        const snapshot = playerSnapshot();
+        Promise.resolve(ownership.validatePlayerEvent({
+          event: name,
+          playbackId: snapshot.playbackId,
+          sessionId: snapshot.sessionId,
+          expectedLocalUri: snapshot.localUri,
+          contextUri: snapshot.contextUri
+        })).then(function accepted(result) {
+          if (!result || result.ok !== true) return;
+          syncPlayingRows();
+        }).catch(function rejected(error) {
+          state.lastFailureReason = error && error.message ||
+            "connect-player-event-validation-failed";
+        });
+        return;
+      }
+      if (state.destroyed || mode() !== "offline") return;
+      const eventReceipt = beginMacPlayerEventReceipt();
+      const observedTransportGeneration =
+        state.transportOperationGeneration;
+      let presentationSequence = 0;
+      let retryObservationSequence = 0;
+      let latestAppliedRetryObservation = 0;
+      let latestAppliedPresentationSignature = "";
+      let retriesSettled = false;
+      const pendingRevalidationSignatures = new Set();
+      Promise.resolve(readPlayerSnapshot()).then(
+        function validateTrustedSnapshot(snapshot) {
+          if (!macPlayerEventIsCurrent(eventReceipt)) {
+            return null;
+          }
+          return Promise.resolve(ownership.validatePlayerEvent(
+            macPlayerEventOwnershipRequest(
+              name,
+              snapshot
+            )
+          )).then(function attachSnapshot(result) {
+            return { result: result, snapshot: snapshot };
+          });
+        }
+      ).then(function accepted(outcome) {
+        if (!outcome) return;
+        if (
+          !outcome.result ||
+          outcome.result.ok !== true ||
+          !acceptMacPlayerEventReceipt(eventReceipt)
+        ) return;
+        supersedeMacTransportForTrustedPlayerEvent(
+          name,
+          outcome.snapshot,
+          observedTransportGeneration
+        );
+        // Only a trusted event may supersede a prior presentation update.
+        // In particular, a concurrent onplaypause event cannot cancel the
+        // songchange that is authorized to rebind a rotated Mac session.
+        presentationSequence =
+          ++state.playerPresentationSequence;
+        rememberTrustedPlayerSnapshot(outcome.snapshot);
+        latestAppliedPresentationSignature =
+          macPlayerPresentationSignature(outcome.snapshot);
+        const applied = syncPlayingRows({
+          snapshot: outcome.snapshot
+        });
+        if (!applied) {
+          const rendered = renderRows({
+            force: true,
+            snapshot: outcome.snapshot
+          });
+          if (
+            !rendered ||
+            rendered.presentationApplied !== true
+          ) {
+            scheduleRender(16);
+          }
+        }
+        macPlayerPresentationRetryDelays(name).forEach(
+          function retryDelay(delay) {
+            scheduleMacPlayerPresentationRetry(
+              delay,
+              function retryAfterSpotifyCommit() {
+                if (
+                  retriesSettled ||
+                  !macPlayerEventIsCurrent(eventReceipt) ||
+                  eventReceipt.receipt !==
+                    state.latestAcceptedPlayerEventReceipt ||
+                  presentationSequence !==
+                    state.playerPresentationSequence
+                ) return;
+                const retryObservation =
+                  ++retryObservationSequence;
+                Promise.resolve(readPlayerSnapshot()).then(
+                  function applyLatest(latest) {
+                  state.playerPresentationRetryReadCount += 1;
+                  if (
+                    retriesSettled ||
+                    !macPlayerEventIsCurrent(eventReceipt) ||
+                    eventReceipt.receipt !==
+                      state.latestAcceptedPlayerEventReceipt ||
+                    presentationSequence !==
+                      state.playerPresentationSequence ||
+                    !latest.localUri ||
+                    latest.localUri !== outcome.snapshot.localUri
+                  ) return;
+                  const latestSignature =
+                    macPlayerPresentationSignature(latest);
+                  const identityChanged =
+                    macPlayerIdentityChanged(
+                      outcome.snapshot,
+                      latest
+                    );
+                  const forcePresentationRepair =
+                    delay <= 96 && !identityChanged;
+                  if (
+                    !forcePresentationRepair &&
+                    latestSignature ===
+                      latestAppliedPresentationSignature
+                  ) return;
+
+                  const applyTrustedLatest =
+                    function applyTrustedLatest() {
+                      if (
+                        retriesSettled ||
+                        !macPlayerEventIsCurrent(eventReceipt) ||
+                        eventReceipt.receipt !==
+                          state.latestAcceptedPlayerEventReceipt ||
+                        presentationSequence !==
+                          state.playerPresentationSequence ||
+                        retryObservation <=
+                          latestAppliedRetryObservation
+                      ) return;
+                      if (
+                        !forcePresentationRepair &&
+                        latestSignature ===
+                          latestAppliedPresentationSignature
+                      ) return;
+                      latestAppliedRetryObservation =
+                        retryObservation;
+                      latestAppliedPresentationSignature =
+                        latestSignature;
+                      state.playerPresentationRetryCount += 1;
+                      rememberTrustedPlayerSnapshot(latest);
+                      const rendered = renderRows({
+                        force: true,
+                        snapshot: latest
+                      });
+                      if (
+                        !rendered ||
+                        rendered.presentationApplied !== true
+                      ) {
+                        scheduleRender(16);
+                      }
+                      if (
+                        identityChanged &&
+                        latest.playing === true &&
+                        latest.buffering !== true
+                      ) {
+                        retriesSettled = true;
+                        state.playerPresentationSettledCount += 1;
+                        cancelMacPlayerPresentationRetries();
+                      }
+                    };
+
+                  if (!identityChanged) {
+                    applyTrustedLatest();
+                    return;
+                  }
+                  if (
+                    name !== "songchange" ||
+                    pendingRevalidationSignatures.has(
+                      latestSignature
+                    )
+                  ) return;
+                  pendingRevalidationSignatures.add(
+                    latestSignature
+                  );
+                  state.playerPresentationRevalidationCount += 1;
+                  return Promise.resolve(
+                    ownership.validatePlayerEvent(
+                      macPlayerEventOwnershipRequest(
+                        name,
+                        latest
+                      )
+                    )
+                  ).then(
+                    function applyRevalidatedLatest(result) {
+                      pendingRevalidationSignatures.delete(
+                        latestSignature
+                      );
+                      if (!result || result.ok !== true) {
+                        state
+                          .playerPresentationRevalidationRejectedCount += 1;
+                        return;
+                      }
+                      applyTrustedLatest();
+                    },
+                    function rejectRevalidation() {
+                      pendingRevalidationSignatures.delete(
+                        latestSignature
+                      );
+                      state
+                        .playerPresentationRevalidationRejectedCount += 1;
+                    }
+                  );
+                  }
+                ).catch(function ignoredRetryFailure() {});
+              }
+            );
+          }
+        );
       }).catch(function rejected(error) {
+        if (!macPlayerEventIsCurrent(eventReceipt)) return;
         state.lastFailureReason = error && error.message || "connect-player-event-validation-failed";
       });
     };
@@ -1941,6 +3230,82 @@
       return Array.prototype.some.call(record && record.addedNodes || [], nodeTouchesNativeRows) ||
         Array.prototype.some.call(record && record.removedNodes || [], nodeTouchesNativeRows);
     });
+  }
+
+  function nodeTouchesNowPlayingView(node) {
+    if (!node || typeof node !== "object") return false;
+    if (
+      typeof node.matches === "function" &&
+      (
+        node.matches(NOW_PLAYING_VIEW_ROOT_SELECTOR) ||
+        node.matches(".main-watchFeed-contentWrapper") ||
+        node.matches("h1")
+      ) &&
+      (
+        node.matches(NOW_PLAYING_VIEW_ROOT_SELECTOR) ||
+        typeof node.closest === "function" &&
+        Boolean(node.closest(NOW_PLAYING_VIEW_ROOT_SELECTOR))
+      )
+    ) return true;
+    if (
+      typeof node.closest === "function" &&
+      node.closest(NOW_PLAYING_VIEW_ROOT_SELECTOR)
+    ) return true;
+    return Boolean(
+      typeof node.querySelector === "function" &&
+      (
+        node.querySelector(NOW_PLAYING_VIEW_ROOT_SELECTOR) ||
+        node.querySelector(NOW_PLAYING_VIEW_TITLE_SELECTOR)
+      )
+    );
+  }
+
+  function relevantNowPlayingViewMutations(records) {
+    return (records || []).some(function relevant(record) {
+      if (nodeTouchesNowPlayingView(record && record.target)) {
+        return true;
+      }
+      return Array.prototype.some.call(
+        record && record.addedNodes || [],
+        nodeTouchesNowPlayingView
+      ) || Array.prototype.some.call(
+        record && record.removedNodes || [],
+        nodeTouchesNowPlayingView
+      );
+    });
+  }
+
+  function scheduleSourcePlaylistTitleSync() {
+    if (state.originSyncTimer || state.destroyed) return;
+    state.originSyncTimer = global.setTimeout(
+      function syncLater() {
+        state.originSyncTimer = 0;
+        syncSourcePlaylistNowPlayingTitle();
+      },
+      0
+    );
+  }
+
+  function bindNowPlayingOriginObserver() {
+    if (
+      !isMacRuntime() ||
+      !global.MutationObserver ||
+      state.destroyed ||
+      state.originObserver ||
+      !global.document.body
+    ) return false;
+    state.originObserver = new global.MutationObserver(
+      function changed(records) {
+        if (!relevantNowPlayingViewMutations(records)) return;
+        scheduleSourcePlaylistTitleSync();
+      }
+    );
+    state.originObserver.observe(global.document.body, {
+      childList: true,
+      characterData: true,
+      subtree: true
+    });
+    return true;
   }
 
   function bindPlaylistObserver() {
@@ -2015,8 +3380,17 @@
       }
       else {
         state.offlineRenderSequence += 1;
+        invalidateMacPlayerEventLifecycle();
+        if (state.activeTransportOperation) {
+          markMacTransportOperationSuperseded(
+            state.activeTransportOperation,
+            "mode-online",
+            ""
+          );
+        }
         cancelTransportTransition();
         resetInteractionDedup();
+        clearTrustedPlayerSnapshot();
         clearEnhancements();
       }
     });
@@ -2047,12 +3421,20 @@
       });
     });
     bindPlaylistObserver();
+    bindNowPlayingOriginObserver();
     try {
       const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
       if (history && typeof history.listen === "function") state.historyUnlisten = history.listen(markRouteChanged);
     }
     catch (_) {}
-    ["songchange", "onplaypause", "onprogress"].forEach(function listen(name) {
+    const playerEvents = ["songchange", "onplaypause"];
+    if (isMacRuntime()) {
+      addPlayerListener("onprogress", observeMacPlayerProgress);
+    }
+    else {
+      playerEvents.push("onprogress");
+    }
+    playerEvents.forEach(function listen(name) {
       addPlayerListener(name, connectFilteredPlayerEvent(name));
     });
   }
@@ -2130,6 +3512,11 @@
       lastQueueSourceUris: state.lastQueueSourceUris.slice(),
       previousQueueFingerprint: state.previousQueueFingerprint,
       activeQueueFingerprint: state.activeQueueFingerprint,
+      sourcePlaylistTitleText: state.sourcePlaylistTitleText,
+      sourcePlaylistTitleNodeCount:
+        state.sourcePlaylistTitleNodeCount,
+      sourcePlaylistTitleApplyCount:
+        state.sourcePlaylistTitleApplyCount,
       contextSwitchCount: state.contextSwitchCount,
       lastContextSwitchFrom: state.lastContextSwitchFrom,
       lastContextSwitchTo: state.lastContextSwitchTo,
@@ -2146,6 +3533,20 @@
       resumeRequestCount: state.resumeRequestCount,
       remotePreflightPauseCount: state.remotePreflightPauseCount,
       duplicateSuppressedCount: state.duplicateSuppressedCount,
+      transportOperationGeneration:
+        state.transportOperationGeneration,
+      transportSupersededCount:
+        state.transportSupersededCount,
+      activeTransportOperationAction:
+        state.activeTransportOperation &&
+        state.activeTransportOperation.action || "",
+      activeTransportExpectedLocalUri:
+        state.activeTransportOperation &&
+        state.activeTransportOperation.expectedLocalUri || "",
+      lastTransportSupersededReason:
+        state.lastTransportSupersededReason,
+      lastTransportSupersededByLocalUri:
+        state.lastTransportSupersededByLocalUri,
       validatedMappings: validatedMappings,
       validatedMappingCount: validatedMappings.length,
       mappingInvalidatedCount: state.mappingInvalidatedCount,
@@ -2153,6 +3554,12 @@
       mappingCacheFingerprint: state.mappingCacheFingerprint,
       mappingSource: state.mappingSource,
       mappingReadyAt: state.mappingReadyAt,
+      playbackRevalidationSource:
+        state.playbackRevalidationSource,
+      warmPlaybackRevalidationCount:
+        state.warmPlaybackRevalidationCount,
+      rejectedOfflinePlaybackRevalidationCount:
+        state.rejectedOfflinePlaybackRevalidationCount,
       performance: {
         apiCallCounts: Object.assign({}, state.apiCallCounts),
         apiCallDurationMs: Object.assign({}, state.apiCallDurationMs),
@@ -2199,6 +3606,40 @@
       restrictionObservedAt: state.restrictionObservedAt,
       presentationSuspended: state.presentationSuspended,
       transportTransition: state.transportTransition,
+      playerPresentationSequence:
+        state.playerPresentationSequence,
+      playerPresentationRetryCount:
+        state.playerPresentationRetryCount,
+      playerPresentationRetryReadCount:
+        state.playerPresentationRetryReadCount,
+      playerPresentationRevalidationCount:
+        state.playerPresentationRevalidationCount,
+      playerPresentationRevalidationRejectedCount:
+        state.playerPresentationRevalidationRejectedCount,
+      playerPresentationSettledCount:
+        state.playerPresentationSettledCount,
+      playerProgressObservationCount:
+        state.playerProgressObservationCount,
+      playerProgressObservationArmedCount:
+        state.playerProgressObservationArmedCount,
+      playerProgressObservationFailureCount:
+        state.playerProgressObservationFailureCount,
+      playerLogicalOriginPropagationCount:
+        state.playerLogicalOriginPropagationCount,
+      playerLogicalOriginFailureCount:
+        state.playerLogicalOriginFailureCount,
+      playerLogicalOriginSourceTrackUri:
+        state.playerLogicalOriginSourceTrackUri,
+      playerLogicalOriginLocalUri:
+        state.playerLogicalOriginLocalUri,
+      playerEventLifecycleEpoch:
+        state.playerEventLifecycleEpoch,
+      playerEventReceiptSequence:
+        state.playerEventReceiptSequence,
+      latestAcceptedPlayerEventReceipt:
+        state.latestAcceptedPlayerEventReceipt,
+      playerPresentationRetryTimerCount:
+        state.playerPresentationRetryTimers.size,
       mode: mode()
     };
   }
@@ -2233,12 +3674,23 @@
 
   function destroy() {
     state.destroyed = true;
+    invalidateMacPlayerEventLifecycle();
+    if (state.activeTransportOperation) {
+      markMacTransportOperationSuperseded(
+        state.activeTransportOperation,
+        "destroyed",
+        ""
+      );
+    }
     cancelTransportTransition();
     resetInteractionDedup();
+    clearTrustedPlayerSnapshot();
     if (state.bootstrapTimer) global.clearTimeout(state.bootstrapTimer);
     if (state.renderTimer) global.clearTimeout(state.renderTimer);
     if (state.observerBindTimer) global.clearTimeout(state.observerBindTimer);
+    if (state.originSyncTimer) global.clearTimeout(state.originSyncTimer);
     if (state.observer) state.observer.disconnect();
+    if (state.originObserver) state.originObserver.disconnect();
     state.lifecycleListeners.forEach(function remove(record) {
       if (!record.target || typeof record.target.removeEventListener !== "function") return;
       try { record.target.removeEventListener(record.name, record.handler, record.options); } catch (_) {}

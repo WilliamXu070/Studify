@@ -1,0 +1,8 @@
+{
+  "id": "macos-smoke",
+  "description": "Mac runner readiness followed by the independently validated native Offline Home canary.",
+  "flows": [
+    "macos-runner-readiness",
+    "macos-native-offline-home"
+  ]
+}

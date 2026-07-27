@@ -1,0 +1,149 @@
+{
+  "id": "macos-native-offline-home",
+  "description": "Prove a real coordinate click on the visible Studify toggle produces Spotify's centered native Offline Home and a neutral online recovery.",
+  "metadata": {
+    "phase": 2,
+    "component": "NativeSpotifyConnectivity",
+    "runtimeMode": "online",
+    "strict": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open Spotify Home online",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "online local Connect owner is settled before neutral baseline",
+      "action": "settleMacConnectOwnerOnline",
+      "requiredOwner": "local",
+      "timeoutMs": 8000,
+      "failureStatus": "infrastructure-blocked"
+    },
+    {
+      "name": "capture neutral runtime baseline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native Home transition baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home"
+    },
+    {
+      "name": "mark Home route before toggle",
+      "action": "markConnectivityRoute",
+      "label": "macos-home"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "before.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer has one native offline transition",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders centered native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture native Offline Home after real input",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "Offline toggle does not mutate playback or queue",
+      "assert": "studifyOfflineToggleDidNotMutatePlayback",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Studify owns no replacement surface",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Connect ownership remains unchanged offline",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "manual Offline state remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "remote traffic is blocked and localhost remains reachable",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-home"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "native Offline Home disappears online",
+      "assert": "spotifyNativeOfflineHomeCleared",
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "online recovery is a single neutral transition",
+      "assert": "onlineRecoveryNeutral",
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture online recovery connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-recovery"
+    },
+    {
+      "name": "capture recovered Spotify Home",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Spotify owns the centered Offline Home, network isolation is exact, and returning online preserves route, queue, playback, and Connect ownership."
+  }
+}

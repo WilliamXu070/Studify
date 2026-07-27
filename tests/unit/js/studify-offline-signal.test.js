@@ -343,3 +343,73 @@ test('native connectivity events update physical navigator state without activat
   assert.equal(app.context.navigator.onLine, true);
   assert.equal(app.signal.getState().active, false);
 });
+
+test('physical connectivity runs library preservation without activating simulation or redispatching offline', async () => {
+  const calls = [];
+  const guard = {
+    getState() {
+      return { status: calls.at(-1) || 'ready' };
+    },
+    captureBeforeOffline(options) {
+      calls.push({
+        action: 'capture',
+        source: options.source,
+        preferLastOnlineSnapshot: options.preferLastOnlineSnapshot,
+        transitionSequence: options.transitionSequence
+      });
+    },
+    settleAfterNativeOffline(options) {
+      calls.push({
+        action: 'settle',
+        source: options.source,
+        transitionSequence: options.transitionSequence
+      });
+      return Promise.resolve({ status: 'preserved' });
+    },
+    handleOnline(options) {
+      calls.push({
+        action: 'online',
+        source: options && options.source
+      });
+    }
+  };
+  const app = loadOfflineSignal({
+    physicalOnline: true,
+    libraryGuard: guard
+  });
+
+  app.physical.online = false;
+  app.context.dispatchEvent(new app.context.Event('offline'));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(app.signal.getState().active, false);
+  assert.equal(app.signal.getState().physicalOnline, false);
+  assert.equal(
+    app.signal.getState().counts.nativeOfflineEvents,
+    0,
+    'the already-native physical event must not be dispatched again'
+  );
+  assert.deepEqual(calls.slice(0, 2), [
+    {
+      action: 'capture',
+      source: 'physical-network',
+      preferLastOnlineSnapshot: true,
+      transitionSequence: 1
+    },
+    {
+      action: 'settle',
+      source: 'physical-network',
+      transitionSequence: 1
+    }
+  ]);
+
+  app.physical.online = true;
+  app.context.dispatchEvent(new app.context.Event('online'));
+
+  assert.equal(app.signal.getState().active, false);
+  assert.equal(app.signal.getState().physicalOnline, true);
+  assert.deepEqual(calls.at(-1), {
+    action: 'online',
+    source: 'physical-network'
+  });
+});

@@ -1,0 +1,378 @@
+{
+  "id": "macos-native-local-files-repeat-exact-endpoint",
+  "description": "Prove real Spotify Repeat button clicks produce Repeat Context and Repeat One behavior after an exact progress-endpoint release inside one genuine Offline Local Files queue.",
+  "metadata": {
+    "phase": 5,
+    "component": "NativeLocalFilesRepeatModes",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": true
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100
+    },
+    {
+      "name": "online Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready online",
+      "assert": "studifyNativeLocalFilesReady",
+      "minIndexed": 121,
+      "minMapped": 121,
+      "minValidatedMappings": 3,
+      "timeoutMs": 10000,
+      "intervalMs": 250
+    },
+    {
+      "name": "open My First Radio online for repeat setup only",
+      "action": "openPlaylist",
+      "playlist": "My First Radio",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "select at least three genuine downloaded tracks online",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "online local Connect owner is settled without transfer",
+      "action": "settleMacConnectOwnerOnline",
+      "requiredOwner": "local",
+      "timeoutMs": 5000,
+      "failureStatus": "infrastructure-blocked"
+    },
+    {
+      "name": "capture repeat playlist setup",
+      "type": "screenshot",
+      "file": "online-playlist.png"
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome"
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture connectivity and Connect baseline before Offline",
+      "action": "captureBaseline"
+    },
+    {
+      "name": "capture native online Home event baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-repeat-modes"
+    },
+    {
+      "name": "capture online Home before pointer input",
+      "type": "screenshot",
+      "file": "online-home.png"
+    },
+    {
+      "name": "real-click visible Studify Offline toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer enters native Offline",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline entry preserves Connect ownership",
+      "assert": "connectOwnershipUnchanged",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click My First Radio while already Offline",
+      "type": "realClickUntilRoute",
+      "selector": "[data-encore-id='listRow'],[role='listitem'],[role='row'],[role='link']",
+      "text": "My First Radio",
+      "strictTarget": true,
+      "expectedRoute": "/playlist/7pINtMYShAk7PW0rN0D7nf",
+      "maxAttempts": 4,
+      "timeoutMs": 8000,
+      "settleTimeoutMs": 1200,
+      "intervalMs": 100,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "renderer retains My First Radio while Offline",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-wheel Spotify playlist viewport to its deterministic top",
+      "action": "realScrollSpotifyMainViewToTop",
+      "maximumWheels": 12,
+      "wheelDeltaY": 1200,
+      "intervalMs": 30,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "all mounted repeat rows remain schema-v3 classified",
+      "assert": "downloadedPlaylistRowsClassified",
+      "playlistUri": "spotify:playlist:7pINtMYShAk7PW0rN0D7nf",
+      "expectedTrackCount": 30,
+      "minEnhancedRows": 2,
+      "minPlayableRows": 3,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "mark repeat-mode playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-repeat-modes"
+    },
+    {
+      "name": "real-double-click the first prepared downloaded row while Offline",
+      "action": "realDoubleClickPreparedNativeLocalTrack",
+      "trackIndex": 0,
+      "pointerSelector": ".main-trackList-rowSectionIndex",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "abort unless the exact genuine local queue is playing",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "normalize Spotify native Shuffle Off before repeat queue traversal",
+      "action": "realClickSpotifyNativeBottomControl",
+      "control": "shuffle",
+      "targetState": "off",
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "capture exact repeat playback precondition",
+      "type": "screenshot",
+      "file": "playing.png"
+    },
+    {
+      "name": "normalize Spotify Repeat to Off through real button clicks",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "off",
+      "maximumClicks": 3,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Repeat is definitely Off before behavior testing",
+      "assert": "macosNativeRepeatDisabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click native Next until the final prepared item",
+      "action": "realAdvanceSpotifyNativeQueueToEnd",
+      "control": "next",
+      "strictTarget": true,
+      "maximumClicks": 8,
+      "minimumInputGapMs": 200,
+      "transitionTimeoutMs": 3500,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "native queue is at its final prepared downloaded item",
+      "assert": "macosNativeQueueAtPreparedEnd",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 5000,
+      "intervalMs": 100
+    },
+    {
+      "name": "real-click Spotify Repeat from Off to Context",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "context",
+      "maximumClicks": 1,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Repeat Context native state is active",
+      "assert": "macosNativeRepeatContextEnabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture visible Repeat Context state",
+      "type": "screenshot",
+      "file": "repeat-context-enabled.png"
+    },
+    {
+      "name": "mark final item before its natural Repeat Context completion",
+      "action": "markSpotifyNativeNaturalEndBaseline",
+      "label": "repeat-context-natural-end",
+      "expectedCurrent": "last-prepared-track",
+      "targetRatio": 1.0
+    },
+    {
+      "name": "real-drag native progress to the absolute endpoint without invoking a seek API",
+      "action": "realDragSpotifyNativeProgress",
+      "targetRatio": 1.0,
+      "allowHorizontalEdge": true,
+      "deltaY": 0,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "natural completion wraps Repeat Context to the first download",
+      "assert": "macosNativeRepeatContextNaturallyWrapped",
+      "baselineLabel": "repeat-context-natural-end",
+      "expectedTrackIndex": 0,
+      "expectedPlayRequestDelta": 0,
+      "requiredNaturalEndDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture natural Repeat Context result",
+      "type": "screenshot",
+      "file": "repeat-context-natural-wrap.png"
+    },
+    {
+      "name": "real-click Spotify Repeat from Context to One",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "one",
+      "maximumClicks": 1,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Repeat One native mixed state is active",
+      "assert": "macosNativeRepeatOneEnabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture visible Repeat One state",
+      "type": "screenshot",
+      "file": "repeat-one-enabled.png"
+    },
+    {
+      "name": "mark exact item before its natural Repeat One completion",
+      "action": "markSpotifyNativeNaturalEndBaseline",
+      "label": "repeat-one-natural-end",
+      "expectedCurrent": "current-prepared-track",
+      "targetRatio": 1.0
+    },
+    {
+      "name": "real-drag native progress to the absolute endpoint for Repeat One",
+      "action": "realDragSpotifyNativeProgress",
+      "targetRatio": 1.0,
+      "allowHorizontalEdge": true,
+      "deltaY": 0,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "natural completion restarts the exact same local URI once",
+      "assert": "macosNativeRepeatOneExactEndpointRestarted",
+      "baselineLabel": "repeat-one-natural-end",
+      "expectedPlayRequestDelta": 0,
+      "requiredEndpointRotationDelta": 1,
+      "maximumRestartProgressMs": 2500,
+      "timeoutMs": 15000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture natural Repeat One result",
+      "type": "screenshot",
+      "file": "after-action.png"
+    },
+    {
+      "name": "return Spotify Repeat to Off through real button clicks",
+      "action": "realClickSpotifyNativeRepeatControl",
+      "targetState": "off",
+      "maximumClicks": 2,
+      "strictTarget": true,
+      "failureStatus": "feature-failed"
+    },
+    {
+      "name": "Repeat cleanup is Off without rebuilding the queue",
+      "assert": "macosNativeRepeatDisabled",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 4000,
+      "intervalMs": 100
+    },
+    {
+      "name": "capture repeat state, natural-end events, queue, and pointer diagnostics",
+      "action": "captureNativeLocalFilesDiagnostics",
+      "scope": "repeat-modes",
+      "file": "native-local-files-repeat-modes-diagnostics.json"
+    },
+    {
+      "name": "Studify owns no replacement player or audio element",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100
+    },
+    {
+      "name": "Offline repeat state remains stable before cleanup",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture Offline repeat connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-offline-local-files-repeat-modes"
+    },
+    {
+      "name": "real-click visible Studify Online toggle",
+      "type": "realClick",
+      "selector": "[data-studify-mode-toggle]",
+      "strictTarget": true
+    },
+    {
+      "name": "renderer recovers online after repeat testing",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250
+    },
+    {
+      "name": "capture repeat online recovery",
+      "action": "captureConnectivityReport",
+      "label": "macos-online-local-files-repeat-recovery"
+    },
+    {
+      "name": "capture recovered online state",
+      "type": "screenshot",
+      "file": "recovered.png"
+    }
+  ],
+  "expected": {
+    "outcome": "Real clicks cycle Spotify Repeat Off to Context to One; real progress drags leave media to finish naturally, Context wraps to the first prepared download, One restarts the same local URI, and neither completion starts or replaces the queue."
+  }
+}

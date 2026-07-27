@@ -1,0 +1,329 @@
+{
+  "id": "macos-native-local-files-row",
+  "description": "Start one exact schema-v3 genuine Mac Local File from its Spotify-owned playlist row after entering Offline, then prove route, queue, metadata, artwork, duration, and progress.",
+  "metadata": {
+    "phase": 4,
+    "component": "NativeLocalFilesPlayback",
+    "runtimeMode": "online",
+    "strict": true,
+    "diagnostic": false,
+    "profile": "default",
+    "profileRequirements": {
+      "requiredPlaylistAliases": [
+        "primaryCachedPlaylist"
+      ],
+      "minimumValidatedDownloads": 3,
+      "schemaVersion": 3,
+      "mediaPolicy": "genuine-mac-local-files-only"
+    },
+    "defectAction": "activatePreparedNativeLocalRowWithRealPointer"
+  },
+  "actions": [
+    {
+      "name": "exact Mac Spotify runtime is ready",
+      "assert": "runnerReady",
+      "timeoutMs": 1000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "online-first Spotify shell is ready",
+      "assert": "spotifyOnlineReady",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "open compact schema-v3 playlist online with real pointer input",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist title mounts online",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows mount online",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "schema-v3 Mac Local Files mappings are ready",
+      "assert": "studifyNativeLocalFilesReady",
+      "minPlayableRows": 3,
+      "minValidatedMappings": 3,
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "prepare exact genuine Mac Local Files identities",
+      "action": "prepareMacNativeLocalPlaybackPlan",
+      "minimumDownloads": 3,
+      "failureStatus": "feature-failed",
+      "required": true
+    },
+    {
+      "name": "return to Spotify Home before Offline entry",
+      "action": "openHome",
+      "required": true
+    },
+    {
+      "name": "normal online Home center is mounted",
+      "assert": "spotifyHomeCenterMounted",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture native online Home viewport baseline",
+      "action": "captureSpotifyHomeViewport",
+      "label": "macos-online-home-before-local-row",
+      "required": true
+    },
+    {
+      "name": "capture neutral online playback baseline",
+      "action": "captureBaseline",
+      "required": true
+    },
+    {
+      "name": "capture Connect ownership before local playback",
+      "action": "capturePlaybackBaseline",
+      "required": true
+    },
+    {
+      "name": "capture native library before Offline",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "before-offline",
+      "scope": "all-playlist-identities",
+      "required": true
+    },
+    {
+      "name": "capture online Home before Offline row reproduction",
+      "action": "screenshot",
+      "file": "online-row-setup.png",
+      "required": true
+    },
+    {
+      "name": "enter Offline with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "offline",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer enters native Offline mode",
+      "assert": "nativeSpotifyConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "Spotify visibly renders native Offline Home",
+      "assert": "spotifyNativeOfflineHomeViewport",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture preserved native library after Offline entry",
+      "action": "captureNativeLibrarySelectionState",
+      "label": "after-offline",
+      "scope": "all-playlist-identities",
+      "waitForOfflineSelectionSettlement": true,
+      "required": true
+    },
+    {
+      "name": "native library remains selectable after Offline entry",
+      "assert": "studifyNativeLibrarySelectionPreserved",
+      "beforeLabel": "before-offline",
+      "afterLabel": "after-offline",
+      "expectedMissingCount": 0,
+      "expectedDisabledCount": 0,
+      "timeoutMs": 8000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "open prepared profile playlist while already Offline",
+      "action": "openProfilePlaylistWithRealPointer",
+      "playlistAlias": "primaryCachedPlaylist",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "profile playlist title remounts Offline",
+      "assert": "spotifyPlaylistTitleMatches",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "profile playlist rows remount Offline",
+      "assert": "spotifyPlaylistRowsLoaded",
+      "playlistAlias": "primaryCachedPlaylist",
+      "timeoutMs": 15000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "renderer retains native playlist under Offline connectivity",
+      "assert": "nativeSpotifyPlaylistConnectivityOffline",
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "downloaded native rows are visible and unavailable rows stay inert",
+      "assert": "studifyNativeOfflineDownloadedRowsVisible",
+      "minRows": 3,
+      "minPlayableRows": 3,
+      "minUnavailableRows": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "mark exact native row playback baseline",
+      "action": "markNativeLocalFilesPlaybackBaseline",
+      "label": "before-macos-native-row-playback",
+      "required": true
+    },
+    {
+      "name": "capture actionable Offline row before pointer activation",
+      "action": "screenshot",
+      "file": "offline-row-ready.png",
+      "required": true
+    },
+    {
+      "name": "real-activate prepared downloaded row while already Offline",
+      "action": "activatePreparedNativeLocalRowWithRealPointer",
+      "trackIndex": 0,
+      "gesture": "double-click",
+      "pointerRegion": "row-index",
+      "strictTarget": true,
+      "allowRetry": false,
+      "required": true
+    },
+    {
+      "name": "exact prepared genuine download owns Spotify playback once",
+      "assert": "macosPreparedNativeLocalExactPlayback",
+      "trackIndex": 0,
+      "expectedSurface": "row",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 15000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "playlist route and schema queue remain stable after row activation",
+      "assert": "studifyNativeLocalRouteStable",
+      "expectedPlaylistAlias": "primaryCachedPlaylist",
+      "expectedPlayDelta": 1,
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "mark exact genuine local progress baseline",
+      "action": "markNativeLocalProgressBaseline",
+      "label": "macos-native-row-playing",
+      "required": true
+    },
+    {
+      "name": "native genuine local playback progress advances",
+      "assert": "studifyNativeLocalProgressAdvanced",
+      "baselineLabel": "macos-native-row-playing",
+      "minimumAdvanceMs": 250,
+      "timeoutMs": 5000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "local row playback preserves Connect ownership",
+      "assert": "playbackConnectOwnershipPreserved",
+      "timeoutMs": 5000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture exact row and Spotify-owned bottom player",
+      "action": "screenshot",
+      "file": "after-action.png",
+      "required": true
+    },
+    {
+      "name": "capture required playback evidence image",
+      "action": "screenshot",
+      "file": "playing.png",
+      "required": true
+    },
+    {
+      "name": "write exact native Local Files identity and progress report",
+      "action": "captureNativeLocalFilesReport",
+      "file": "native-local-files-report.json",
+      "reportKind": "exact-row-playback",
+      "planSource": "macos-backend-schema-v3",
+      "required": true
+    },
+    {
+      "name": "Studify owns no replacement player or audio surface",
+      "assert": "noStudifyOwnedOfflineSurface",
+      "timeoutMs": 3000,
+      "intervalMs": 100,
+      "required": true
+    },
+    {
+      "name": "capture exact row Offline connectivity report",
+      "action": "captureConnectivityReport",
+      "label": "macos-native-local-files-row",
+      "required": true
+    },
+    {
+      "name": "Offline row playback remains stable before deliberate recovery",
+      "assert": "offlineStateRemainsStable",
+      "durationMs": 3000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "recover Online with real pointer input",
+      "action": "setStudifyModeWithRealPointer",
+      "mode": "online",
+      "strictTarget": true,
+      "required": true
+    },
+    {
+      "name": "renderer completes explicit Online cleanup",
+      "assert": "nativeSpotifyConnectivityOnline",
+      "timeoutMs": 20000,
+      "intervalMs": 250,
+      "required": true
+    },
+    {
+      "name": "capture row flow Online cleanup connectivity",
+      "action": "captureConnectivityReport",
+      "label": "macos-native-local-files-row-online-cleanup",
+      "required": true
+    },
+    {
+      "name": "capture recovered Spotify playlist",
+      "action": "screenshot",
+      "file": "recovered.png",
+      "required": true
+    }
+  ],
+  "expected": {
+    "outcome": "One real Offline row gesture starts the exact schema-v3 genuine Mac Local File once through Spotify-owned row and player surfaces with stable route, queue, metadata, artwork, duration, progress, and Connect ownership."
+  }
+}

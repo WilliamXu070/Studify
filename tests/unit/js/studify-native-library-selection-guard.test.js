@@ -183,6 +183,17 @@ function createHarness({ downloadedSelected = false, homeVisible = true } = {}) 
           if (!library.children.includes(row)) library.append(row);
         });
       };
+    },
+    applyAutomaticDownloadedFilter() {
+      downloaded.setAttribute("aria-checked", "true");
+      library.children = library.children.filter((node) =>
+        node.getAttribute("role") === "option" || node === rows[0]
+      );
+      option.onClick = () => {
+        rows.slice(1).forEach((row) => {
+          if (!library.children.includes(row)) library.append(row);
+        });
+      };
     }
   };
 }
@@ -261,4 +272,27 @@ test("does not select a new Playlists filter when native rows are still remounti
   assert.equal(settled.libraryRefreshAttempts, 0);
   assert.ok(settled.missingAfterOfflineUris.length > 0);
   assert.equal(harness.option.clickCount, 0);
+});
+
+test("physical Offline uses the last Online selection when Spotify filters before the helper listener", async () => {
+  const harness = createHarness();
+  harness.applyAutomaticDownloadedFilter();
+
+  const captured = harness.api.captureBeforeOffline({
+    transitionSequence: 9,
+    source: "physical-network",
+    preferLastOnlineSnapshot: true
+  });
+  const settled = await harness.api.settleAfterNativeOffline({
+    transitionSequence: 9,
+    source: "physical-network",
+    timeoutMs: 0
+  });
+
+  assert.deepEqual(Array.from(captured.preSelectedFilters), []);
+  assert.equal(captured.downloadedWasSelected, false);
+  assert.equal(captured.beforeOfflineUris.length, 3);
+  assert.equal(harness.option.clickCount, 1);
+  assert.equal(harness.downloaded.getAttribute("aria-checked"), "false");
+  assert.deepEqual(Array.from(settled.missingAfterOfflineUris), []);
 });

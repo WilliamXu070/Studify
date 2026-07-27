@@ -1,0 +1,7 @@
+{
+  "id": "macos-repeat-online-remote",
+  "description": "Owner-conditioned strict Repeat case for an already-active remote Spotify Connect device.",
+  "flows": [
+    "macos-native-online-remote-repeat-one"
+  ]
+}

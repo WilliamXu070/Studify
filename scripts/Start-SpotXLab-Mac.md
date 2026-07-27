@@ -2,21 +2,78 @@
 
 This launcher patches the installed `/Applications/Spotify.app` with the pinned SpotX-Bash build, applies Spicetify, installs the current Studify helper, starts the local services, and opens Spotify online for manual Offline-toggle testing.
 
+Plain launcher invocations intentionally open Spotify in the foreground for
+manual acceptance. Automated onboarding and live test setup pass
+`--background-launch`, which uses `open -g -na` so Spotify remains visible and
+rendering behind the current app. Do not hide or minimize Spotify: CDP pointer
+input and screenshots do not require focus, while a hidden Electron window can
+throttle the rendering that the tests verify.
+
+## Mac-native development branch
+
+Use `codex/macos-spotx-bash-testing` as the macOS build-and-test branch. The
+checkout builds the Studify extension directly on the Mac; Windows, SCP, and
+VNC are not part of the normal build loop.
+
+For a Mac testing agent, run the complete onboarding and live readiness gate:
+
+```bash
+bash ./scripts/macos/onboard-studify-agent.sh --full --launch
+```
+
+The agent must then follow:
+
+```text
+tests/platform/macos/AGENT-ONBOARDING.md
+tests/platform/macos/TEST-PLAN.md
+tests/platform/macos/EVIDENCE-TEMPLATE.md
+```
+
+From the Mac checkout:
+
+```bash
+git switch codex/macos-spotx-bash-testing
+git pull --ff-only
+node --test tests/unit/js/*.test.js
+bash -n ./scripts/Start-SpotXLab-Mac.sh
+bash ./scripts/Start-SpotXLab-Mac.sh
+```
+
+The launcher fingerprints the helper sources and rebuilds/reapplies the
+extension when they change. For a live mode-transition diagnostic:
+
+```bash
+node ./scripts/macos/probe-studify-toggle.mjs --action inspect
+node ./scripts/macos/probe-studify-toggle.mjs --action click
+```
+
+The profile cache and real audio remain Mac-local and are intentionally not
+committed to the branch. They are a one-time data migration, not a build
+artifact. Once present, they are reused by every native build and test run.
+
 ## First-time files
 
-Clone this repository on the Mac, then copy the Windows profile cache into:
+The prepared `Studify-SpotX-MacLab` checkout already has its Mac-local profile
+state and reuses it on every build. Do not reseed it from Windows.
+
+A brand-new Mac checkout needs one initial canonical schema-v3 profile state.
+Prefer copying it from the existing prepared Mac checkout into:
 
 ```text
 labs/spotx-lab/state/default/studify-download-cache/
 ```
 
-Copy the matching real audio files into:
+Keep the matching genuine audio files in the shared Mac-local root:
 
 ```text
 ~/Desktop/Spotify/
 ```
 
-The schema builder converts copied Windows Desktop roots to the portable `desktop-spotify` identity. It preserves playlist memberships and creates a timestamped schema backup before changing the copied cache. Missing files become metadata-only.
+Only an initial cross-platform migration may originate from a Windows cache.
+The schema builder converts copied Windows Desktop roots to the portable
+`desktop-spotify` identity. It preserves playlist memberships and creates a
+timestamped schema backup before changing the copied cache. Missing files
+become metadata-only.
 
 Spotify itself must already be installed, signed in, and quit before the first patch. The launcher installs missing Homebrew-managed Node.js, Python, and Spicetify dependencies, but it never installs or replaces Spotify.
 
@@ -35,6 +92,7 @@ Useful checks:
 ```bash
 bash ./scripts/Start-SpotXLab-Mac.sh --verify-only
 bash ./scripts/Start-SpotXLab-Mac.sh --fast
+bash ./scripts/Start-SpotXLab-Mac.sh --background-launch
 bash ./scripts/Start-SpotXLab-Mac.sh --restore
 ```
 

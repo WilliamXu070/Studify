@@ -54,10 +54,12 @@ test('offline transition captures Connect ownership before changing the simulate
 });
 
 test('Local Files checks ownership before any compatibility pause or queue submission', () => {
-  const validationIndex = localFilesPlayback.indexOf('ownership.validatePlaybackState');
-  const pauseIndex = localFilesPlayback.indexOf('await pauseActiveRemoteItem(api)', validationIndex);
+  const startTrackIndex = localFilesPlayback.indexOf('async function startTrack');
+  const validationIndex = localFilesPlayback.indexOf('ownership.validatePlaybackState', startTrackIndex);
+  const pauseIndex = localFilesPlayback.indexOf('await pauseActiveRemoteItem(', validationIndex);
   const countIndex = localFilesPlayback.indexOf('state.playRequestCount += 1', validationIndex);
   const playIndex = localFilesPlayback.indexOf('await Promise.resolve(api.play(', validationIndex);
+  assert.ok(startTrackIndex >= 0);
   assert.ok(validationIndex >= 0);
   assert.ok(pauseIndex > validationIndex);
   assert.ok(countIndex > pauseIndex);

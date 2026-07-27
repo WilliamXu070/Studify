@@ -218,7 +218,10 @@ export function migrateLibraryForMac(library, options) {
     }
     else {
       const windowsRootRelative = desktopSpotifyRelative(root);
-      const macRootRelative = isPosixAbsolute(root) ? relativeInside(mediaRoot, root, false) : null;
+      const decodedRoot = decodeFilePath(root);
+      const macRootRelative = isPosixAbsolute(decodedRoot)
+        ? relativeInside(mediaRoot, decodedRoot, false)
+        : null;
       if (windowsRootRelative !== null || macRootRelative !== null) {
         if (isAbsoluteMediaPath(local)) {
           const relative = isWindowsAbsolute(local)
@@ -372,9 +375,24 @@ function readRequired(filePath) {
 export function buildHelper(repoRoot, fixture) {
   const helperRoot = path.join(repoRoot, "labs", "spotx-lab", "helpers", "js-helper");
   const templatePath = path.join(helperRoot, "offlineFixture.js");
+  const macHitTargetPath = path.join(
+    repoRoot,
+    "scripts",
+    "macos",
+    "studify-macos-hit-target.js"
+  );
+  const macOnlineEndpointPath = path.join(
+    repoRoot,
+    "scripts",
+    "macos",
+    "studify-macos-online-endpoint.js"
+  );
   const manifest = readHelperManifest(repoRoot);
   const fixtureJson = JSON.stringify(fixture);
   const template = readRequired(templatePath);
+  const macHitTargetSource = readRequired(macHitTargetPath);
+  const macOnlineEndpointSource =
+    readRequired(macOnlineEndpointPath);
   const marker = "/* SPOTX_OFFLINE_FIXTURES_JSON */ {\"enabled\":false,\"tracks\":[]}";
   if (!template.includes(marker)) throw new Error(`Offline fixture marker changed: ${templatePath}`);
   const offlineSource = manifest.offlineFixtureModules.map(readRequired).join("\n");
@@ -383,6 +401,8 @@ export function buildHelper(repoRoot, fixture) {
     readRequired(templatePath),
     ...manifest.offlineFixtureModules.map(readRequired),
     ...manifest.studifyModules.map(readRequired),
+    macHitTargetSource,
+    macOnlineEndpointSource,
     fixtureJson,
     "macos-extension-v1"
   ].join("\n|\n");
@@ -393,7 +413,9 @@ export function buildHelper(repoRoot, fixture) {
     `window.__studifyEmbeddedFixture = ${fixtureJson};`,
     offlineSource,
     materializedTemplate,
-    studifySource
+    studifySource,
+    macHitTargetSource,
+    macOnlineEndpointSource
   ].join("\n");
   return { source, fingerprint, manifestPath: manifest.manifestPath };
 }

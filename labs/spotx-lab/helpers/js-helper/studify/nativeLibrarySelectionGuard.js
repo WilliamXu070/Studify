@@ -1,7 +1,7 @@
 (function installStudifyNativeLibrarySelectionGuard(global) {
   "use strict";
 
-  const VERSION = "1.2.0";
+  const VERSION = "1.2.1";
   if (!global || (global.__studifyNativeLibrarySelectionGuard &&
     global.__studifyNativeLibrarySelectionGuard.version === VERSION)) {
     return;
@@ -31,12 +31,17 @@
     restorationPendingAt: 0,
     userDownloadedSelectionChanged: false,
     nativeOfflineHomeObserved: false,
+    offlineSource: "",
+    lastOnlineSnapshotAt: 0,
+    lastOnlineSelectedFilters: [],
+    lastOnlineVisibleUris: [],
     beforeOfflineUris: [],
     afterOfflineUris: [],
     missingAfterOfflineUris: [],
     lastFailureReason: "",
     observer: null,
     renderTimer: 0,
+    onlineSnapshotTimer: 0,
     guardMutating: false,
     destroyed: false
   };
@@ -185,6 +190,14 @@
     state.nativeOfflineHomeObserved = state.nativeOfflineHomeObserved || nativeOfflineHomeVisible();
   }
 
+  function snapshotOnline() {
+    if (state.offline || state.destroyed || !libraryRoot()) return false;
+    state.lastOnlineSelectedFilters = selectedFilters();
+    state.lastOnlineVisibleUris = visibleLibraryUris();
+    state.lastOnlineSnapshotAt = Date.now();
+    return true;
+  }
+
   function schedulePreservation() {
     if (!state.offline || state.destroyed) return;
     // MutationObserver delivery is not timer-throttled while Spotify replaces
@@ -200,22 +213,76 @@
     }, 800);
   }
 
+  function nodeContains(parent, child) {
+    if (!parent || !child) return false;
+    if (parent === child) return true;
+    try {
+      return typeof parent.contains === "function" && parent.contains(child);
+    }
+    catch (_) {
+      return false;
+    }
+  }
+
+  function mutationTouchesLibrary(mutations) {
+    const root = libraryRoot();
+    if (!root) return false;
+    return Array.prototype.some.call(mutations || [], function relevant(mutation) {
+      if (nodeContains(root, mutation && mutation.target)) return true;
+      const added = mutation && mutation.addedNodes || [];
+      const removed = mutation && mutation.removedNodes || [];
+      return Array.prototype.some.call(added, function addedNearLibrary(node) {
+        return nodeContains(root, node) || nodeContains(node, root);
+      }) || Array.prototype.some.call(removed, function removedNearLibrary(node) {
+        return nodeContains(root, node) || nodeContains(node, root);
+      });
+    });
+  }
+
+  function scheduleOnlineSnapshot() {
+    if (state.onlineSnapshotTimer || state.offline || state.destroyed) return;
+    state.onlineSnapshotTimer = global.setTimeout(function recordOnlineLibrary() {
+      state.onlineSnapshotTimer = 0;
+      snapshotOnline();
+    }, 50);
+  }
+
+  function observeLibraryMutation(mutations) {
+    if (state.offline) {
+      schedulePreservation();
+      return;
+    }
+    if (mutationTouchesLibrary(mutations)) scheduleOnlineSnapshot();
+  }
+
   function installObserver() {
     if (state.observer || !doc || !doc.body || typeof global.MutationObserver !== "function") return;
-    state.observer = new global.MutationObserver(schedulePreservation);
+    state.observer = new global.MutationObserver(observeLibraryMutation);
     state.observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-checked"] });
   }
 
   function captureBeforeOffline(options) {
+    const preferLastOnlineSnapshot = Boolean(
+      options && options.preferLastOnlineSnapshot
+    );
+    const hasOnlineSnapshot = preferLastOnlineSnapshot &&
+      state.lastOnlineSnapshotAt > 0;
+    const baselineFilters = hasOnlineSnapshot
+      ? state.lastOnlineSelectedFilters.slice()
+      : selectedFilters();
+    const baselineUris = hasOnlineSnapshot
+      ? state.lastOnlineVisibleUris.slice()
+      : visibleLibraryUris();
     state.offline = true;
     state.transitionSequence = Number(options && options.transitionSequence || state.transitionSequence + 1);
+    state.offlineSource = String(options && options.source || "studify-offline-signal");
     state.capturedAt = Date.now();
     state.settleStartedAt = 0;
     state.settledAt = 0;
     state.settleDurationMs = 0;
     state.settleInspectionCount = 0;
     state.status = "captured";
-    state.preSelectedFilters = selectedFilters();
+    state.preSelectedFilters = baselineFilters;
     state.currentSelectedFilters = state.preSelectedFilters.slice();
     state.downloadedWasSelected = state.preSelectedFilters.some(function downloaded(label) {
       return label.toLowerCase() === "downloaded";
@@ -227,7 +294,7 @@
     state.restorationPendingAt = 0;
     state.userDownloadedSelectionChanged = false;
     state.nativeOfflineHomeObserved = false;
-    state.beforeOfflineUris = visibleLibraryUris();
+    state.beforeOfflineUris = baselineUris;
     state.afterOfflineUris = state.beforeOfflineUris.slice();
     state.missingAfterOfflineUris = [];
     state.lastFailureReason = "";
@@ -280,6 +347,7 @@
   function handleOnline() {
     state.offline = false;
     state.transitionSequence += 1;
+    state.offlineSource = "";
     state.status = "online";
     state.currentSelectedFilters = selectedFilters();
     state.afterOfflineUris = visibleLibraryUris();
@@ -290,6 +358,8 @@
       global.clearTimeout(state.renderTimer);
       state.renderTimer = 0;
     }
+    installObserver();
+    snapshotOnline();
     return getState();
   }
 
@@ -324,6 +394,10 @@
       libraryRefreshAttempts: state.libraryRefreshAttempts,
       userDownloadedSelectionChanged: state.userDownloadedSelectionChanged,
       nativeOfflineHomeObserved: state.nativeOfflineHomeObserved,
+      offlineSource: state.offlineSource,
+      lastOnlineSnapshotAt: state.lastOnlineSnapshotAt,
+      lastOnlineSelectedFilters: state.lastOnlineSelectedFilters.slice(),
+      lastOnlineVisibleUris: state.lastOnlineVisibleUris.slice(),
       beforeOfflineUris: state.beforeOfflineUris.slice(),
       afterOfflineUris: state.afterOfflineUris.slice(),
       missingAfterOfflineUris: state.missingAfterOfflineUris.slice(),
@@ -334,6 +408,9 @@
   function destroy() {
     state.destroyed = true;
     if (state.renderTimer) global.clearTimeout(state.renderTimer);
+    if (state.onlineSnapshotTimer) {
+      global.clearTimeout(state.onlineSnapshotTimer);
+    }
     if (state.observer) state.observer.disconnect();
     if (doc && typeof doc.removeEventListener === "function") {
       doc.removeEventListener("click", handleDocumentClick, true);
@@ -353,4 +430,7 @@
     getState: getState,
     destroy: destroy
   };
+
+  installObserver();
+  snapshotOnline();
 })(window);
