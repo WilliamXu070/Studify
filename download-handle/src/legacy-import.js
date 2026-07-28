@@ -75,7 +75,7 @@ function probeMediaFile(filePath, options = {}) {
   }
   const result = spawnSync(ffprobeBin, [
     "-v", "error",
-    "-show_entries", "format=duration:format_tags",
+    "-show_entries", "format=format_name,duration:format_tags:stream=codec_type,codec_name",
     "-of", "json",
     filePath
   ], {
@@ -94,6 +94,8 @@ function probeMediaFile(filePath, options = {}) {
   try {
     const parsed = JSON.parse(String(result.stdout || "{}"));
     const format = parsed && parsed.format || {};
+    const audioStreams = (Array.isArray(parsed && parsed.streams) ? parsed.streams : [])
+      .filter((stream) => String(stream && stream.codec_type || "").toLowerCase() === "audio");
     const tags = Object.fromEntries(
       Object.entries(format.tags || {}).map(([key, value]) => [String(key).toLowerCase(), String(value || "")])
     );
@@ -102,6 +104,9 @@ function probeMediaFile(filePath, options = {}) {
       ok: true,
       tags,
       durationMs: Number.isFinite(durationSeconds) ? Math.round(durationSeconds * 1000) : null,
+      formatName: String(format.format_name || "").toLowerCase(),
+      audioCodec: String(audioStreams[0] && audioStreams[0].codec_name || "").toLowerCase(),
+      audioStreamCount: audioStreams.length,
       error: ""
     };
   } catch (error) {

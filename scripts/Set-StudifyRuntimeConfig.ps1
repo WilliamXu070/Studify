@@ -11,7 +11,11 @@ param(
     [bool]$DisableOfflinePlaylists = $false,
     [bool]$ResetPlaylistCaptureCache = $false,
     [string]$DownloadCacheRoot = '',
-    [string]$LocalMediaRoot = ''
+    [string]$LocalMediaRoot = '',
+    [ValidateSet('prepared', 'managed')]
+    [string]$SoulseekBootstrapMode = 'prepared',
+    [ValidateRange(0, 500)]
+    [int]$DownloadLimit = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -147,6 +151,8 @@ $properties['studifyRuntimeConfig'] = [ordered]@{
     downloadCacheBaseUrl = 'http://127.0.0.1:43879/media-cache'
     windowsMediaBridgeBaseUrl = 'http://127.0.0.1:43880'
     downloadHandleBaseUrl = 'http://[::1]:8000'
+    downloadLimit = $DownloadLimit
+    soulseekBootstrapMode = $SoulseekBootstrapMode
     downloadCacheRoot = $downloadCacheRoot
     downloadAudioRoot = $downloadAudioRoot
     localMediaRoot = $localMediaRoot

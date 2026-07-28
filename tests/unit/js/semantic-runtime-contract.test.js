@@ -222,6 +222,44 @@ test("native Local Files playback cannot report successful UI before presentatio
   }).pass, false);
 });
 
+test("Soulseek completion reports stable terminal failures without waiting for the full download timeout", () => {
+  const source = fs.readFileSync(path.join(semanticRoot, "downloadCacheSoulseek.js"), "utf8");
+  const window = {
+    __studifySemanticModules: {
+      shared: {
+        normalize: (value) => String(value || "").trim().toLowerCase(),
+        queryVisible: () => []
+      }
+    },
+    document: { querySelector: () => null }
+  };
+  vm.runInContext(source, vm.createContext({ window, globalThis: window }));
+  const assertion = window.__studifySemanticModules.downloadCacheSoulseek.assertions.studifyBackendDownloadHandleCompleted;
+  const result = assertion(
+    { playlist: "Test", expectedTracks: 4 },
+    {
+      studifyBackendClientInstalled: true,
+      studifyBackendDownloadRequestTargetUrl: "http://127.0.0.1:8000/download",
+      studifyBackendDownloadRequestSpotifyTokenSent: false,
+      studifyBackendDownloadStatus: "audio_incomplete",
+      studifyBackendDownloadLastErrorCode: "audio_incomplete",
+      studifyBackendDownloadTrackCount: 4,
+      studifyDownloadCachePlaylistSummaries: [{ name: "Test", audioTrackCount: 3 }]
+    }
+  );
+
+  assert.equal(result.pass, false);
+  assert.equal(result.terminalFailure, true);
+  assert.equal(result.actual.status, "audio_incomplete");
+  assert.equal(result.actual.lastErrorCode, "audio_incomplete");
+  assert.equal(result.actual.expectedAudioCount, 4);
+  assert.equal(result.actual.actualAudioCount, 3);
+  assert.match(
+    fs.readFileSync(path.join(root, "tests", "platform", "runner", "lib", "SemanticExecution.ps1"), "utf8"),
+    /terminalFailure/
+  );
+});
+
 test("semantic runtime detects but never owns legacy replacement surfaces", () => {
   const entrypoint = path.join(root, "tests", "platform", "core", "semantic-runtime.js");
   const moduleFiles = fs.readdirSync(semanticRoot).filter((file) => file.endsWith(".js"));

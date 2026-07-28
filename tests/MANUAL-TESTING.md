@@ -28,6 +28,93 @@ The development launcher refuses to bootstrap automatically. It preserves Browse
 
 If the launcher reports that an older profile service cannot be stopped, open PowerShell as Administrator and terminate only the PIDs printed by that error. Then rerun the development launcher. The root-aware health check intentionally refuses to reuse a service that predates the current schema/media-root contract.
 
+## Prepared-first Soulseek download gate
+
+This gate is isolated from the default profile and
+`C:\Users\William\Desktop\Spotify`. It uses profile `soulseek-first-run`, cache
+`labs\spotx-lab\state\soulseek-first-run\studify-download-cache`, and media
+root `C:\Users\William\Desktop\Studify-Soulseek-Canary`.
+
+The checked-in profile targets William's dedicated four-track `Test` playlist
+(`spotify:playlist:0SyuhUlfpZqeSQHFreDBYX`). Do not substitute the existing
+default profile's downloaded cache. To change the authorized canary, configure
+the replacement Spotify playlist and its current live track count. Every
+selected item must be media William owns or is explicitly licensed to download:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Set-StudifySoulseekCanaryPlaylist.ps1 -PlaylistUri 'spotify:playlist:0SyuhUlfpZqeSQHFreDBYX' -PlaylistName 'Test' -ExpectedTrackCount 4
+```
+
+No generated audio or sample file may satisfy the gate. A live run can still
+end in `audio_incomplete` when a specific recording has no Soulseek peer result;
+that is a recorded peer-availability failure, not a successful download.
+
+Prepare the verified downloader and profile-specific private identity from
+William's normal desktop login:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-StudifySoulseekProfile.ps1 -Profile soulseek-first-run
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Prepare-StudifySoulseekProfile.ps1 -Profile soulseek-first-run -Status
+```
+
+Stop the isolated test services, then seed a recoverable no-download baseline.
+This moves only the canary cache and media into a timestamped directory under
+`Downloads\Studify-Quarantine`; it preserves the pinned tool, private identity,
+default profile, Desktop Spotify library, and legacy quarantine:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Reset-StudifySoulseekCanaryState.ps1 -Profile soulseek-first-run
+```
+
+Bootstrap the isolated Spotify workspace once in prepared mode:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-SpotXLab-OneClick.ps1 -Profile soulseek-first-run -LocalMediaRoot "$env:USERPROFILE\Desktop\Studify-Soulseek-Canary" -DownloadLimit 4 -SoulseekBootstrapMode prepared -ForceRecreate -Online -StudifyHelper -StudifyInitialMode online -ResetStudifyDownloadCache -RemoteDebugPort 9223
+```
+
+For subsequent code/test iterations, use the development launcher:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-SpotXLab-Dev.ps1 -Profile soulseek-first-run -LocalMediaRoot "$env:USERPROFILE\Desktop\Studify-Soulseek-Canary" -DownloadLimit 4 -SoulseekBootstrapMode prepared -RemoteDebugPort 9223
+```
+
+Then run the combined genuine-download, idempotency, Offline-toggle, native
+Local Files, and Windows media-session flow:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-platform.ps1 -Attach -Flow studify-soulseek-first-run-download -Profile soulseek-first-run -LocalMediaRoot "$env:USERPROFILE\Desktop\Studify-Soulseek-Canary" -RemoteDebugPort 9223
+```
+
+The download service reports an observable job timeline:
+`queued -> preflight -> exporting_metadata -> searching -> downloading ->
+converting -> mapping -> indexing -> completed`. Managed first-run may insert
+`installing_downloader` and `creating_identity`. Public job/status responses
+contain stable state and counts only; they do not expose credentials, config
+paths, commands, or raw process output.
+
+Soulseek search remains format-flexible. Every newly accepted source is staged
+outside the Local Files root, validated, and normalized before publication.
+The canary media root must contain only canonical
+`spotify_track_<track-id>.flac` files, and every schema-v3 mapping must report
+that exact root plus FLAC normalization provenance. Existing mapped MP3/AAC
+libraries are not silently migrated; reset only the isolated canary for this
+gate. Converting a lossy source to FLAC standardizes storage but cannot restore
+discarded audio quality and generally increases file size.
+
+The live flow also requires visible evidence, not only backend completion. It
+asserts that the playlist begins without cached audio, the target song markers
+and playlist control become `Downloading`, the markers survive cache and DOM
+refreshes, every requested song and the control become `Downloaded`, and the
+downloaded markers remain beside the native rows after the visible Offline toggle. Offline
+acceptance additionally requires an exact schema-v3 audio mapping, a validated
+Spotify Local Files identity, and native Spotify playback.
+
+Only after this prepared gate passes should the isolated credential, cache,
+canary media directory, and ignored `scripts\tools\sldl.exe` be reset for the
+managed first-run gate. The final one-click launcher defaults to `managed`; the
+development launcher defaults to `prepared`. Keep the legacy quarantine until
+both live gates pass.
+
 ## Import existing Desktop media once
 
 With the development Spotify window and helper service running, execute:

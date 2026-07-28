@@ -29,18 +29,19 @@ $studifyServiceLogDir = Join-Path $studifyServiceStateDir 'logs'
 $studifyLocalDownloadsPath = if ($LocalMediaRoot) {
     [System.IO.Path]::GetFullPath($LocalMediaRoot)
 }
+elseif ($Profile -eq 'soulseek-first-run') {
+    Join-Path ([Environment]::GetFolderPath('Desktop')) 'Studify-Soulseek-Canary'
+}
 else {
     Join-Path ([Environment]::GetFolderPath('Desktop')) 'Spotify'
 }
 $studifyLocalMediaPort = 43879
 $downloadHandlePort = 8000
 $downloadHandleHost = '::1'
-$studifySoulseekBinaryPath = [string]$env:STUDIFY_SLDL_BIN
-if (-not $studifySoulseekBinaryPath) {
-    $bundledSoulseekBinary = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\sldl_win-x86_self-contained\sldl.exe'
-    if (Test-Path -LiteralPath $bundledSoulseekBinary -PathType Leaf) {
-        $studifySoulseekBinaryPath = $bundledSoulseekBinary
-    }
+$studifySoulseekBootstrapMode = 'prepared'
+$soulseekModeVariable = Get-Variable -Name SoulseekBootstrapMode -ErrorAction SilentlyContinue
+if ($null -ne $soulseekModeVariable -and $soulseekModeVariable.Value) {
+    $studifySoulseekBootstrapMode = [string]$soulseekModeVariable.Value
 }
 
 $moduleNames = @(

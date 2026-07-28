@@ -1,22 +1,20 @@
 {
   "id": "studify-online-soulseek-signin-verify",
-  "description": "Verify the online Soulseek banner, setup controls, and credential failure state without depending on Spotify private menu internals.",
+  "description": "Verify the online managed downloader banner and status panel without exposing or submitting Soulseek credentials.",
   "metadata": {
-    "component": "StudifySoulseekSigninUi",
+    "component": "StudifyManagedSoulseekUi",
     "runtimeMode": "online",
     "testType": "feature-soulseek"
   },
   "actions": [
     { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "Studify is online", "assert": "studifyModeOnline", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "unsigned Soulseek banner is visible", "assert": "studifySoulseekUnsignedBannerVisible", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "open Soulseek sign-in popover", "action": "studifyOpenSoulseekSigninPopover" },
-    { "name": "Soulseek setup controls are visible", "assert": "studifySoulseekSetupControlsVisible", "timeoutMs": 5000, "intervalMs": 250 },
-    { "name": "run invalid credential verification", "action": "studifyFillSoulseekCredentialsAndVerify", "username": "studify_probe_user", "password": "studify_probe_password" },
-    { "name": "credential failure is visible", "assert": "studifySoulseekVerifyFailureVisible", "timeoutMs": 30000, "intervalMs": 500 },
-    { "name": "capture Soulseek verification state", "type": "screenshot" }
+    { "name": "managed downloader setup banner is visible", "assert": "studifySoulseekSetupBannerVisible", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "open managed downloader setup", "action": "studifyOpenSoulseekSetup" },
+    { "name": "managed setup has status and no credential fields", "assert": "studifySoulseekManagedSetupControlsVisible", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "capture managed downloader setup state", "type": "screenshot" }
   ],
   "expected": {
-    "outcome": "Soulseek UI is reachable from the Studify overlay, supports its controls, and reports backend verification failure without storing probe credentials."
+    "outcome": "Managed downloader setup is reachable from Studify and never renders username or password controls."
   }
 }

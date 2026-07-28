@@ -36,6 +36,14 @@ function Get-StudifyAliasMap {
         if ([int]$definition.minPlayableRows -lt 0) {
             throw "Profile test alias '$($property.Name)' has an invalid minPlayableRows value."
         }
+        $expectedTrackCount = if (Test-StudifyJsonProperty -Object $definition -Name 'expectedTrackCount') {
+            [int]$definition.expectedTrackCount
+        } else {
+            [int]$definition.minPlayableRows
+        }
+        if ($expectedTrackCount -lt 1) {
+            throw "Profile test alias '$($property.Name)' has an invalid expectedTrackCount value."
+        }
 
         $aliases[$normalizedName] = [pscustomobject]@{
             alias = $property.Name
@@ -43,6 +51,7 @@ function Get-StudifyAliasMap {
             name = [string]$definition.name
             cacheKey = [string]$definition.cacheKey
             minPlayableRows = [int]$definition.minPlayableRows
+            expectedTrackCount = $expectedTrackCount
         }
     }
 
@@ -62,6 +71,12 @@ function Add-StudifyResolvedAliasFields {
     $Step | Add-Member -NotePropertyName cacheKey -NotePropertyValue $Alias.cacheKey -Force
     if (-not (Test-StudifyJsonProperty -Object $Step -Name 'minPlayableRows')) {
         $Step | Add-Member -NotePropertyName minPlayableRows -NotePropertyValue $Alias.minPlayableRows -Force
+    }
+    if (-not (Test-StudifyJsonProperty -Object $Step -Name 'expectedTrackCount')) {
+        $Step | Add-Member -NotePropertyName expectedTrackCount -NotePropertyValue $Alias.expectedTrackCount -Force
+    }
+    if (-not (Test-StudifyJsonProperty -Object $Step -Name 'expectedTracks')) {
+        $Step | Add-Member -NotePropertyName expectedTracks -NotePropertyValue $Alias.expectedTrackCount -Force
     }
 
     $playlistIdMatch = [regex]::Match($Alias.uri, '(?:spotify:playlist:|/playlist/)([A-Za-z0-9]{22})')

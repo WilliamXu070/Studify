@@ -51,7 +51,9 @@ function Test-StudifyServiceCacheRoot {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][string]$ExpectedCacheRoot,
-        [string]$ExpectedLocalMediaRoot = ''
+        [string]$ExpectedLocalMediaRoot = '',
+        [string]$ExpectedProfile = '',
+        [string]$ExpectedSoulseekBootstrapMode = ''
     )
 
     try {
@@ -68,6 +70,18 @@ function Test-StudifyServiceCacheRoot {
                 return $false
             }
         }
+        if ($ExpectedProfile) {
+            $actualProfile = if ($health.PSObject.Properties.Name -contains 'profile') { [string]$health.profile } else { '' }
+            if ($actualProfile -ine $ExpectedProfile) {
+                return $false
+            }
+        }
+        if ($ExpectedSoulseekBootstrapMode) {
+            $actualMode = if ($health.PSObject.Properties.Name -contains 'soulseekBootstrapMode') { [string]$health.soulseekBootstrapMode } else { '' }
+            if ($actualMode -ine $ExpectedSoulseekBootstrapMode) {
+                return $false
+            }
+        }
         return $true
     }
     catch {
@@ -80,10 +94,12 @@ function Stop-StudifyMismatchedService {
         [Parameter(Mandatory = $true)][string]$Uri,
         [Parameter(Mandatory = $true)][int]$Port,
         [Parameter(Mandatory = $true)][string]$ExpectedCacheRoot,
-        [string]$ExpectedLocalMediaRoot = ''
+        [string]$ExpectedLocalMediaRoot = '',
+        [string]$ExpectedProfile = '',
+        [string]$ExpectedSoulseekBootstrapMode = ''
     )
 
-    if ((Test-StudifyHttpEndpoint -Uri $Uri) -and -not (Test-StudifyServiceCacheRoot -Uri $Uri -ExpectedCacheRoot $ExpectedCacheRoot -ExpectedLocalMediaRoot $ExpectedLocalMediaRoot)) {
+    if ((Test-StudifyHttpEndpoint -Uri $Uri) -and -not (Test-StudifyServiceCacheRoot -Uri $Uri -ExpectedCacheRoot $ExpectedCacheRoot -ExpectedLocalMediaRoot $ExpectedLocalMediaRoot -ExpectedProfile $ExpectedProfile -ExpectedSoulseekBootstrapMode $ExpectedSoulseekBootstrapMode)) {
         $listenerPid = Get-StudifyListenerProcessId -Port $Port
         if ($listenerPid -gt 0) {
             try {
@@ -193,7 +209,7 @@ function Start-StudifyHelperServices {
     }
 
     $downloadHealth = "http://[::1]:$downloadHandlePort/health"
-    Stop-StudifyMismatchedService -Uri $downloadHealth -Port $downloadHandlePort -ExpectedCacheRoot $studifyDownloadCacheRoot -ExpectedLocalMediaRoot $studifyLocalDownloadsPath
+    Stop-StudifyMismatchedService -Uri $downloadHealth -Port $downloadHandlePort -ExpectedCacheRoot $studifyDownloadCacheRoot -ExpectedLocalMediaRoot $studifyLocalDownloadsPath -ExpectedProfile $safeServiceProfile -ExpectedSoulseekBootstrapMode $studifySoulseekBootstrapMode
     if (Test-StudifyHttpEndpoint -Uri $downloadHealth) {
         $downloadPid = Get-StudifyListenerProcessId -Port $downloadHandlePort
         if ($downloadPid -gt 0) { Set-StudifyServicePid -Name 'download-handle' -ProcessId $downloadPid }
@@ -220,24 +236,25 @@ function Start-StudifyHelperServices {
     $previousCacheRoot = $env:STUDIFY_DOWNLOAD_CACHE_ROOT
     $previousHost = $env:DOWNLOAD_HANDLE_HOST
     $previousPort = $env:DOWNLOAD_HANDLE_PORT
-    $previousSoulseekBin = $env:STUDIFY_SLDL_BIN
     $previousLocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT
+    $previousStudifyProfile = $env:STUDIFY_PROFILE
+    $previousSoulseekBootstrapMode = $env:STUDIFY_SOULSEEK_BOOTSTRAP_MODE
     try {
         $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $studifyDownloadCacheRoot
         $env:STUDIFY_LOCAL_MEDIA_ROOT = $studifyLocalDownloadsPath
         $env:DOWNLOAD_HANDLE_HOST = $downloadHandleHost
         $env:DOWNLOAD_HANDLE_PORT = [string]$downloadHandlePort
-        if ($studifySoulseekBinaryPath) {
-            $env:STUDIFY_SLDL_BIN = $studifySoulseekBinaryPath
-        }
+        $env:STUDIFY_PROFILE = $safeServiceProfile
+        $env:STUDIFY_SOULSEEK_BOOTSTRAP_MODE = $studifySoulseekBootstrapMode
         $downloadProcess = Start-Process -FilePath $nodeCommand.Source -ArgumentList @('server.js') -WorkingDirectory $downloadHandleRoot -PassThru -WindowStyle Hidden -RedirectStandardOutput $downloadStdout -RedirectStandardError $downloadStderr
     }
     finally {
         $env:STUDIFY_DOWNLOAD_CACHE_ROOT = $previousCacheRoot
         $env:DOWNLOAD_HANDLE_HOST = $previousHost
         $env:DOWNLOAD_HANDLE_PORT = $previousPort
-        $env:STUDIFY_SLDL_BIN = $previousSoulseekBin
         $env:STUDIFY_LOCAL_MEDIA_ROOT = $previousLocalMediaRoot
+        $env:STUDIFY_PROFILE = $previousStudifyProfile
+        $env:STUDIFY_SOULSEEK_BOOTSTRAP_MODE = $previousSoulseekBootstrapMode
     }
 
     if (-not (Wait-StudifyHttpEndpoint -Uri $downloadHealth -TimeoutSeconds 10)) {

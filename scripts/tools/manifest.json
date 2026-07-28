@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "tools": {
+    "sldl": {
+      "version": "2.6.0",
+      "releaseTag": "v2.6.0",
+      "repository": "https://github.com/fiso64/sockseek",
+      "architecture": "x86",
+      "runtime": "self-contained",
+      "assetName": "sldl_win-x86_self-contained.zip",
+      "url": "https://github.com/fiso64/sockseek/releases/download/v2.6.0/sldl_win-x86_self-contained.zip",
+      "archiveSha256": "6E39232C8C22F9B4E5F6A635DAE85FDC405E50BCC56392351001D8964CF29A63",
+      "binaryName": "sldl.exe",
+      "binarySha256": "F94BFF3D2C757CAE0D0A922694722A274F97BCC963BDE9D9B6501D5F167085B4",
+      "versionArgs": [
+        "--version"
+      ],
+      "versionNeedle": "2.6.0.0"
+    },
+    "ffmpeg": {
+      "version": "8.1.1",
+      "provider": "gyan.dev essentials",
+      "assetName": "ffmpeg-release-essentials.zip",
+      "url": "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+      "binaryName": "ffmpeg.exe",
+      "binarySha256": "228D7A8556258DE907FDB55F36850078EBC7680B84EC30D84EA02E99BEC1D1EB",
+      "probeBinaryName": "ffprobe.exe",
+      "probeBinarySha256": "0FDE260F5ABD35C9CAFD96F594CC76365A780C1B73A90E35B6A3409EA1DB1BF0",
+      "versionArgs": [
+        "-version"
+      ],
+      "versionNeedle": "ffmpeg version 8.1.1-essentials_build-www.gyan.dev",
+      "probeVersionNeedle": "ffprobe version 8.1.1-essentials_build-www.gyan.dev",
+      "requiredEncoder": "flac",
+      "requiredMuxer": "flac"
+    }
+  }
+}

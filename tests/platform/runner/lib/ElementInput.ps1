@@ -344,6 +344,7 @@ function Resolve-RealClickTarget {
         [Parameter(Mandatory = $true)] $Session,
         [Parameter(Mandatory = $true)] [string[]]$Selectors,
         [string]$PlaylistName,
+        [string]$PlaylistUri,
         [string]$Text,
         [int]$Index = -1,
         [bool]$AllowFallback = $true
@@ -351,6 +352,7 @@ function Resolve-RealClickTarget {
 
     $selectorsJson = ConvertTo-Json -InputObject ([object[]]@($Selectors)) -Depth 20 -Compress
     $wantedJson = if ($PlaylistName) { $PlaylistName | ConvertTo-Json -Depth 20 -Compress } elseif ($Text) { $Text | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
+    $playlistUriJson = if ($PlaylistUri) { $PlaylistUri | ConvertTo-Json -Depth 20 -Compress } else { 'null' }
     $indexJson = [string]$Index
     $allowFallbackJson = if ($AllowFallback) { 'true' } else { 'false' }
 
@@ -358,6 +360,9 @@ function Resolve-RealClickTarget {
 (() => {
   const selectors = $selectorsJson;
   const wanted = String($wantedJson || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const wantedUri = String($playlistUriJson || '').toLowerCase().trim();
+  const playlistIdMatch = wantedUri.match(/(?:spotify:playlist:|\/playlist\/)([a-z0-9]{22})/i);
+  const wantedPlaylistId = playlistIdMatch ? playlistIdMatch[1].toLowerCase() : '';
   const requestedIndex = Number('$indexJson') >= 0 ? Number('$indexJson') : -1;
   const allowFallback = $allowFallbackJson;
   const normalize = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -374,12 +379,23 @@ function Resolve-RealClickTarget {
     const style = window.getComputedStyle ? window.getComputedStyle(node) : null;
     return !(style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0'));
   };
+  const hrefsOf = (node) => {
+    const nodes = [node];
+    try {
+      if (node && node.querySelectorAll) nodes.push(...Array.from(node.querySelectorAll('a[href]')));
+    }
+    catch (_) {}
+    return nodes
+      .map((candidate) => candidate && candidate.getAttribute ? String(candidate.getAttribute('href') || '') : '')
+      .filter(Boolean);
+  };
   const score = (node) => {
-    if (!wanted) return 1;
+    const hrefs = hrefsOf(node).map(normalize);
+    if (wantedPlaylistId && hrefs.some((href) => href.includes(wantedPlaylistId))) return 100;
+    if (!wanted) return wantedPlaylistId ? 0 : 1;
     const label = normalize(labelOf(node));
-    const href = normalize(node.getAttribute ? node.getAttribute('href') : '');
-    if (label === wanted || href === wanted) return 10;
-    if (label.includes(wanted) || href.includes(wanted)) return 5;
+    if (label === wanted || hrefs.some((href) => href === wanted)) return 10;
+    if (label.includes(wanted) || hrefs.some((href) => href.includes(wanted))) return 5;
     return 0;
   };
   const collect = [];
@@ -390,8 +406,9 @@ function Resolve-RealClickTarget {
         if (!node || seen.has(node) || !node.isConnected || !visible(node)) return;
         seen.add(node);
         const nodeScore = score(node);
-        if (wanted && nodeScore <= 0) return;
+        if ((wanted || wantedPlaylistId) && nodeScore <= 0) return;
         const rect = node.getBoundingClientRect();
+        const hrefs = hrefsOf(node);
         collect.push({
           selector,
           score: nodeScore,
@@ -401,6 +418,7 @@ function Resolve-RealClickTarget {
           aria: node.getAttribute ? node.getAttribute('aria-label') : null,
           text: String(node.textContent || '').trim().slice(0, 220),
           href: node.getAttribute ? String(node.getAttribute('href') || '') : '',
+          matchedHref: wantedPlaylistId ? (hrefs.find((href) => normalize(href).includes(wantedPlaylistId)) || '') : '',
           x: Math.round(rect.left + rect.width / 2),
           y: Math.round(rect.top + rect.height / 2),
           width: Math.round(rect.width),
@@ -430,12 +448,13 @@ function Invoke-RealElementClick {
         [Parameter(Mandatory = $true)] $Session,
         [Parameter(Mandatory = $true)] [string[]]$Selectors,
         [string]$PlaylistName,
+        [string]$PlaylistUri,
         [string]$Text,
         [int]$Index = -1,
         [bool]$StrictTarget = $false
     )
 
-    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -Text $Text -Index $Index -AllowFallback:(-not $StrictTarget)
+    $resolved = Resolve-RealClickTarget -Session $Session -Selectors $Selectors -PlaylistName $PlaylistName -PlaylistUri $PlaylistUri -Text $Text -Index $Index -AllowFallback:(-not $StrictTarget)
     if (-not $resolved -or $resolved.success -ne $true -or -not $resolved.target) {
         return $resolved
     }

@@ -274,10 +274,11 @@ switch ($stepType) {
             throw "Real click step requires selector list selector/selectorKey in spotify-selectors.json."
         }
         $playlistName = if ($step.PSObject.Properties.Name -contains 'playlistName') { [string]$step.playlistName } else { '' }
+        $playlistUri = if ($step.PSObject.Properties.Name -contains 'playlistUri') { [string]$step.playlistUri } else { '' }
         $text = if ($step.PSObject.Properties.Name -contains 'text') { [string]$step.text } else { '' }
         $index = if ($step.PSObject.Properties.Name -contains 'index' -and $null -ne $step.index) { [int]$step.index } else { -1 }
         $strictTarget = if ($step.PSObject.Properties.Name -contains 'strictTarget') { [bool]$step.strictTarget } else { $false }
-        $result = Invoke-RealElementClick -Session $session -Selectors $selectors -PlaylistName $playlistName -Text $text -Index $index -StrictTarget:$strictTarget
+        $result = Invoke-RealElementClick -Session $session -Selectors $selectors -PlaylistName $playlistName -PlaylistUri $playlistUri -Text $text -Index $index -StrictTarget:$strictTarget
         if (-not $result -or $result.success -ne $true) {
             $stepResult.status = 'fail'
             $stepResult.result = $result

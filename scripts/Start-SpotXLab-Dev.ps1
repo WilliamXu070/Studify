@@ -3,6 +3,10 @@ param(
     [string]$Profile = 'default',
     [int]$RemoteDebugPort = 9223,
     [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
+    [ValidateSet('prepared', 'managed')]
+    [string]$SoulseekBootstrapMode = 'prepared',
+    [ValidateRange(0, 500)]
+    [int]$DownloadLimit = 0,
     [int]$ShellReadyWaitSeconds = 20,
     [switch]$NoHelperServices
 )
@@ -27,7 +31,8 @@ function Get-FirstSpotifyExecutable {
 
 function Get-DevBootstrapCommand {
     $sourceArgument = if ($SpotifySourcePath -ne "$env:APPDATA\Spotify") { " -SpotifySourcePath `"$SpotifySourcePath`"" } else { '' }
-    return "powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-SpotXLab-OneClick.ps1 -Profile $Profile$sourceArgument -ForceRecreate -Online -StudifyHelper -StudifyInitialMode online -RemoteDebugPort $RemoteDebugPort"
+    $downloadLimitArgument = if ($DownloadLimit -gt 0) { " -DownloadLimit $DownloadLimit" } else { '' }
+    return "powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Start-SpotXLab-OneClick.ps1 -Profile $Profile$sourceArgument$downloadLimitArgument -SoulseekBootstrapMode $SoulseekBootstrapMode -ForceRecreate -Online -StudifyHelper -StudifyInitialMode online -RemoteDebugPort $RemoteDebugPort"
 }
 
 function Stop-ForBootstrap {
@@ -90,7 +95,7 @@ Stop-LabSpotifyProcesses -WorkspacePath $workspaceSpotify
 Start-Sleep -Milliseconds 250
 Complete-DevPhase -Name 'spotifyStopMs'
 
-Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode 'online' -ScriptsRoot $PSScriptRoot -ProbeEnabled:$false -DownloadCacheRoot $studifyDownloadCacheRoot -LocalMediaRoot $studifyLocalDownloadsPath
+Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode 'online' -ScriptsRoot $PSScriptRoot -ProbeEnabled:$false -DownloadCacheRoot $studifyDownloadCacheRoot -LocalMediaRoot $studifyLocalDownloadsPath -SoulseekBootstrapMode $SoulseekBootstrapMode -DownloadLimit $DownloadLimit
 Disable-SpotXLabClientOffline -SpotifyPath $spotifyExe.DirectoryName
 Complete-DevPhase -Name 'runtimeConfigMs'
 

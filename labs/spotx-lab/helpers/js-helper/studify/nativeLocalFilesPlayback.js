@@ -1,7 +1,7 @@
 (function installStudifyNativeLocalFilesPlayback(global) {
   "use strict";
 
-  const VERSION = "1.8.0";
+  const VERSION = "1.8.2";
   if (!global || global.__studifyNativeLocalFiles && global.__studifyNativeLocalFiles.version === VERSION) {
     return;
   }
@@ -43,6 +43,7 @@
     pauseRequestCount: 0,
     resumeRequestCount: 0,
     remotePreflightPauseCount: 0,
+    localDeviceTransferCount: 0,
     duplicateSuppressedCount: 0,
     mappingInvalidatedCount: 0,
     presentationAppliedAt: 0,
@@ -101,6 +102,14 @@
 
   function playerApi() {
     return global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.PlayerAPI || null;
+  }
+
+  function connectApi() {
+    return global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.ConnectAPI || null;
+  }
+
+  function connectTransferApi() {
+    return global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.ConnectTransferAPI || null;
   }
 
   function spotifyPlayer() {
@@ -265,55 +274,23 @@
     }).filter(Boolean);
   }
 
-  function queueItem(localTrack, song, sourceUri) {
-    const names = artistNames(song);
-    const sourceTitle = String(song && (song.name || song.title) || "");
-    const sourceAlbum = typeof (song && song.album) === "string" ? song.album : String(song && song.album && song.album.name || "");
+  function sourceArtworkUrl(song) {
     const sourceImage = song && song.image || {};
     const config = runtimeConfig();
     const localArtwork = String(sourceImage.local || "");
     const cacheArtworkBase = String(config.downloadCacheBaseUrl || "").replace(/\/+$/, "");
-    const artworkUrl = localArtwork && cacheArtworkBase
-      ? cacheArtworkBase + "/" + localArtwork.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/")
-      : String(sourceImage.remote || asArray(sourceImage.candidates)[0] || "");
-    const durationMs = Number(song && (song.lengthMs || song.durationMs) || song && song.music && song.music.durationMs || 0);
-    const item = Object.assign({}, localTrack, {
-      uri: localTrackUri(localTrack),
-      uid: localTrack && localTrack.uid,
-      provider: null
-    });
-    // The schema identifies the source Spotify song. Overlay that canonical
-    // metadata while retaining Spotify's indexed local URI/UID and native
-    // object shapes so the bottom player and Windows media session remain
-    // Spotify-owned.
-    if (sourceTitle) {
-      item.name = sourceTitle;
-      item.title = sourceTitle;
+    if (localArtwork && cacheArtworkBase) {
+      return cacheArtworkBase + "/" + localArtwork.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map(encodeURIComponent).join("/");
     }
-    if (names.length) {
-      const indexedArtists = Array.isArray(item.artists) ? item.artists : [];
-      item.artists = names.map(function artist(name, index) {
-        const indexed = indexedArtists[index];
-        return typeof indexed === "object"
-          ? Object.assign({}, indexed, { name: name })
-          : { name: name, type: "artist", uri: "spotify:local:" };
-      });
-    }
-    if (sourceAlbum) {
-      item.album = item.album && typeof item.album === "object"
-        ? Object.assign({}, item.album, { name: sourceAlbum })
-        : { name: sourceAlbum, type: "album", uri: "spotify:local:" };
-    }
-    if (Number.isFinite(durationMs) && durationMs > 0) {
-      item.duration = durationMs;
-      item.durationMs = durationMs;
-    }
-    if (artworkUrl) {
-      item.imageUrl = artworkUrl;
-      item.images = [{ url: artworkUrl }];
-      item.covers = [{ url: artworkUrl }];
-    }
-    return item;
+    return String(sourceImage.remote || asArray(sourceImage.candidates)[0] || "");
+  }
+
+  function queueItem(localTrack, song, sourceUri) {
+    // PlayerAPI expects Spotify's own LocalFilesAPI public-track shape. Keep
+    // nested fields such as duration untouched; schema-v3 source metadata is
+    // retained separately in adapter state and must not mutate this transport
+    // object.
+    return Object.assign({}, localTrack, { provider: null });
   }
 
   function sourcePathForSong(song) {
@@ -1139,6 +1116,32 @@
     return true;
   }
 
+  function activeConnectDevice() {
+    const api = connectApi();
+    return api && api.state && api.state.activeDevice || null;
+  }
+
+  async function ensureLocalConnectDevice() {
+    let device = activeConnectDevice();
+    // Older Spotify builds and unit harnesses may not expose Connect state.
+    // In that case PlayerAPI remains the source of truth, as before.
+    if (!device || device.isLocal === true && device.isActive !== false) return device;
+    const transfer = connectTransferApi();
+    if (!transfer || typeof transfer.pullToLocalDevice !== "function") {
+      throw new Error("spotify-local-device-transfer-unavailable");
+    }
+    await Promise.resolve(transfer.pullToLocalDevice({}));
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      device = activeConnectDevice();
+      if (device && device.isLocal === true && device.isActive !== false) {
+        state.localDeviceTransferCount += 1;
+        return device;
+      }
+      await new Promise(function wait(resolve) { global.setTimeout(resolve, 100); });
+    }
+    throw new Error("spotify-local-device-transfer-not-confirmed");
+  }
+
   async function startTrack(sourceTrackUri, playlistUri, surface) {
     const sourceUri = canonicalTrackUri(sourceTrackUri);
     const uri = canonicalPlaylistUri(playlistUri || currentPlaylistUri());
@@ -1163,6 +1166,7 @@
       const validated = await revalidatePlaybackSelection(sourceUri, uri);
       const validatedPlaylistState = validated.playlistState;
       const validatedMapping = validated.mapping;
+      await ensureLocalConnectDevice();
       await pauseActiveRemoteItem(api);
       state.playRequestCount += 1;
       state.lastTransportAction = "play";
@@ -1170,10 +1174,19 @@
       state.activeSourceTrackUri = sourceUri;
       state.activeLocalUri = localTrackUri(validatedMapping.localTrack);
       state.lastContextUri = LOCAL_FILES_CONTEXT_URI;
+      const selectedIndex = validatedPlaylistState.queueItems.findIndex(function selected(item) {
+        return localTrackUri(item) === state.activeLocalUri;
+      });
+      const selectedItem = validatedPlaylistState.queueItems[selectedIndex];
+      const origin = { featureIdentifier: "local_files" };
+      if (typeof api.getReferrer === "function") {
+        const referrer = api.getReferrer();
+        if (referrer) origin.referrerIdentifier = referrer;
+      }
       await Promise.resolve(api.play(
         { uri: LOCAL_FILES_CONTEXT_URI, pages: [{ items: validatedPlaylistState.queueItems }] },
-        { featureIdentifier: "local_files" },
-        { skipTo: { uri: state.activeLocalUri } }
+        origin,
+        { skipTo: { uid: selectedItem && selectedItem.uid, uri: state.activeLocalUri, index: selectedIndex } }
       ));
       const snapshot = await waitForPlayer(true, state.activeLocalUri, 1800);
       if (!snapshot.playing || snapshot.localUri !== state.activeLocalUri) throw new Error("spotify-local-files-playback-not-started");
@@ -1503,7 +1516,12 @@
       activeSourceAlbum: typeof activeSong.album === "string" ? activeSong.album : String(activeSong.album && activeSong.album.name || ""),
       activeDurationMs: Number(activeSong.lengthMs || activeSong.durationMs || activeMusic.durationMs || 0) || null,
       activeArtworkIdentity: String(activeMusic.artworkIdentity || activeSong.image && (activeSong.image.local || activeSong.image.remote) || ""),
-      activeArtworkUrl: String(activeItem.imageUrl || activeItem.images && activeItem.images[0] && activeItem.images[0].url || ""),
+      activeArtworkUrl: String(
+        activeItem.imageUrl ||
+        activeItem.images && activeItem.images[0] && activeItem.images[0].url ||
+        sourceArtworkUrl(activeSong) ||
+        ""
+      ),
       lastActivationSurface: state.lastActivationSurface,
       lastTransportAction: state.lastTransportAction,
       routeBeforeActivation: state.routeBeforeActivation,
@@ -1519,6 +1537,16 @@
       pauseRequestCount: state.pauseRequestCount,
       resumeRequestCount: state.resumeRequestCount,
       remotePreflightPauseCount: state.remotePreflightPauseCount,
+      localDeviceTransferCount: state.localDeviceTransferCount,
+      activeConnectDevice: (function connectDeviceSnapshot() {
+        const device = activeConnectDevice();
+        return device ? {
+          id: String(device.id || ""),
+          name: String(device.name || ""),
+          isLocal: device.isLocal === true,
+          isActive: device.isActive !== false
+        } : null;
+      })(),
       duplicateSuppressedCount: state.duplicateSuppressedCount,
       validatedMappings: validatedMappings,
       validatedMappingCount: validatedMappings.length,

@@ -96,6 +96,19 @@
     });
   }
 
+  function declaredPlaylistTrackCount(document, heading) {
+    const main = document.querySelector("[data-testid='playlist-page'],[data-testid='main-view-container'],main,[role='main']");
+    if (!main) return 0;
+    let text = String(main.innerText || main.textContent || "").replace(/\s+/g, " ").trim();
+    const headingText = String(heading && heading.textContent || "").replace(/\s+/g, " ").trim();
+    if (headingText) {
+      const headingIndex = text.toLowerCase().indexOf(headingText.toLowerCase());
+      if (headingIndex >= 0) text = text.slice(headingIndex + headingText.length);
+    }
+    const match = text.match(/\b([0-9][0-9,]*)\s+(?:songs?|tracks?)\b/i);
+    return match ? Number(match[1].replace(/,/g, "")) : 0;
+  }
+
   function nativeRowPresentation(row) {
     const presentationSelector = [
       ".main-trackList-rowSectionStart > :not([data-encore-id='buttonTertiary'])",
@@ -196,15 +209,12 @@
     const soulseek = safeCall(backend, "getSoulseekAuthState", global.__studifySoulseekAuth || {});
     const cacheSummaries = shared.cacheSummaries();
     const onlineMarkers = shared.queryVisible("[data-studify-download-marker]");
+    const onlinePendingMarkers = onlineMarkers.filter((marker) => marker.getAttribute("data-studify-download-marker") === "pending");
+    const onlineDownloadedMarkers = onlineMarkers.filter((marker) => marker.getAttribute("data-studify-download-marker") === "downloaded");
     const offlineMarkers = rows.flatMap((row) => Array.from(row.querySelectorAll("[data-studify-download-marker],[data-studify-offline-download-icon]"))).filter(shared.visible);
+    const downloadControl = document.querySelector("[data-studify-download-control='true']");
     const soulseekPopover = document.querySelector("[data-studify-soulseek-popover='true']");
     const soulseekStatus = document.querySelector("[data-studify-soulseek-status='true']");
-    const soulseekInteraction = Object.assign({}, global.__studifySoulseekInputDragProbe || {});
-    if (soulseekPopover && soulseekInteraction.before && soulseekPopover.getBoundingClientRect) {
-      const current = soulseekPopover.getBoundingClientRect();
-      soulseekInteraction.movedX = Math.round(current.left - Number(soulseekInteraction.before.left || current.left));
-      soulseekInteraction.movedY = Math.round(current.top - Number(soulseekInteraction.before.top || current.top));
-    }
     const bodyText = String(document.body && document.body.innerText || "");
     const title = selectedRow && selectedRow.getAttribute("data-studify-track-title") || "";
     const bottomTitle = bottomHost && bottomHost.getAttribute("data-studify-native-bottom-title") || "";
@@ -297,6 +307,7 @@
       title: document.title || "",
       spotifyPageHeading: heading && heading.textContent || "",
       playlistRowCount: allTrackRows.length,
+      playlistDeclaredTrackCount: declaredPlaylistTrackCount(document, heading),
       spotifyLeftLibraryVisible: shared.visible(leftHost),
       spotifyTopChromeVisible: shared.visible(topHost),
       spotifyBottomPlayerVisible: shared.visible(spotifyBottom),
@@ -491,13 +502,28 @@
       studifyDownloadActionTargetLabel: global.__studifyLastDownloadAction && global.__studifyLastDownloadAction.targetLabel || "",
       studifyBackendClientInstalled: Boolean(backend),
       studifyBackendDownloadStatus: download.status || "",
+      studifyBackendDownloadJobId: download.lastJob && download.lastJob.jobId || "",
+      studifyBackendDownloadJobPhase: download.lastJob && (download.lastJob.phase || download.lastJob.status) || "",
+      studifyBackendDownloadJobHistory: download.lastJob && Array.isArray(download.lastJob.history) ? download.lastJob.history : [],
+      studifyBackendDownloadLastErrorCode: download.lastResult && download.lastResult.lastErrorCode || "",
+      studifyBackendDownloadAlreadyDownloadedCount: Number(download.lastResult && download.lastResult.alreadyDownloadedCount || 0),
+      studifyBackendDownloadRequestedDownloadCount: Number(download.lastResult && download.lastResult.requestedDownloadCount || 0),
+      studifyBackendDownloadTrackCount: Number(download.lastResult && download.lastResult.trackCount || 0),
       studifyBackendDownloadResultOk: Boolean(download.lastResult && download.lastResult.ok),
       studifyBackendDownloadAudioCount: Number(download.lastResult && (download.lastResult.audioCount || download.lastResult.downloadedAudioCount) || 0),
       studifyBackendDownloadCacheImportedAt: download.cacheImportedAt || "",
       studifyBackendDownloadRequestTargetUrl: download.lastRequest && (download.lastRequest.targetUrl || download.lastRequest.url) || "",
       studifyBackendDownloadRequestSpotifyTokenSent: Boolean(download.lastRequest && download.lastRequest.spotifyTokenSent),
       studifyBackendDownloadRequestPlaylistName: download.lastRequest && (download.lastRequest.playlistName || download.lastRequest.playlist && download.lastRequest.playlist.name) || "",
+      studifyBackendDownloadRequestPlaylistRef: download.lastRequest && download.lastRequest.playlistRef || "",
+      studifyDownloadIdempotencyBaseline: global.__studifyDownloadIdempotencyBaseline || null,
+      studifyDownloadCacheTotalAudioCount: cacheSummaries.reduce((total, item) => total + Number(item.audioTrackCount || 0), 0),
       studifyOnlineDownloadMarkerCount: onlineMarkers.length,
+      studifyOnlinePendingDownloadMarkerCount: onlinePendingMarkers.length,
+      studifyOnlineDownloadedMarkerCount: onlineDownloadedMarkers.length,
+      studifyPlaylistDownloadControlState: downloadControl && downloadControl.getAttribute("data-studify-download-state") || "",
+      studifyPlaylistDownloadControlPhase: downloadControl && downloadControl.getAttribute("data-studify-download-phase") || "",
+      studifyPlaylistDownloadControlLabel: downloadControl && (downloadControl.getAttribute("aria-label") || downloadControl.textContent) || "",
       studifyOfflineDownloadIconArtistPlacementCount: offlineMarkers.length,
       studifyOfflineDownloadIconCellPlacementCount: 0,
       studifySoulseekBannerVisible: shared.visible(document.querySelector("[data-studify-soulseek-banner='true']")),
@@ -506,16 +532,17 @@
       studifySoulseekProfileRowVisible: shared.visible(document.querySelector("[data-studify-soulseek-profile-row='true']")),
       studifySoulseekProfileRowText: document.querySelector("[data-studify-soulseek-profile-row='true']")?.textContent || "",
       studifySoulseekPopoverVisible: shared.visible(soulseekPopover),
-      studifySoulseekUsernameInputVisible: shared.visible(document.querySelector("[data-studify-soulseek-username='true']")),
-      studifySoulseekPasswordInputVisible: shared.visible(document.querySelector("[data-studify-soulseek-password='true']")),
-      studifySoulseekOpenClientButtonVisible: shared.visible(document.querySelector("[data-studify-soulseek-open-client='true']")),
-      studifySoulseekVerifyButtonVisible: shared.visible(document.querySelector("[data-studify-soulseek-verify='true']")),
+      studifySoulseekCredentialInputsAbsent: !soulseekPopover || !soulseekPopover.querySelector("input,[data-studify-soulseek-username],[data-studify-soulseek-password]"),
+      studifySoulseekBootstrapButtonVisible: shared.visible(document.querySelector("[data-studify-soulseek-bootstrap='true']")),
       studifySoulseekStatusVisible: shared.visible(soulseekStatus),
       studifySoulseekStatusText: soulseekStatus && soulseekStatus.textContent || "",
       studifySoulseekStatusState: soulseek.status || "",
-      studifySoulseekAuthConnected: soulseek.connected === true,
+      studifySoulseekBootstrapMode: soulseek.mode || "",
+      studifySoulseekReady: soulseek.ready === true,
+      studifySoulseekToolState: soulseek.toolState || "",
+      studifySoulseekIdentityState: soulseek.identityState || "",
+      studifySoulseekLastErrorCode: soulseek.lastErrorCode || "",
       studifySoulseekAuthLastError: soulseek.lastError || "",
-      studifySoulseekInputDragProbe: soulseekInteraction,
       studifyOnlineDownloadMarkers: onlineMarkers.length,
       studifyOfflinePlaylistName: shellState.playlist && shellState.playlist.name || ""
     };

@@ -1,5 +1,5 @@
 (function installStudifyReactPatch(global) {
-  if (!global || global.__studifyReactPatch && global.__studifyReactPatch.version === "1.6.0") {
+  if (!global || global.__studifyReactPatch && global.__studifyReactPatch.version === "2.0.0") {
     return;
   }
 
@@ -7,8 +7,11 @@
     soulseekBannerDismissed: false,
     soulseekAuth: {
       status: "unknown",
+      ready: false,
       connected: false,
-      username: "",
+      toolState: "unknown",
+      identityState: "unknown",
+      lastErrorCode: "",
       lastError: ""
     }
   };
@@ -253,7 +256,7 @@
 
   function soulseekConnected() {
     const auth = state.soulseekAuth || global.__studifySoulseekAuth || {};
-    return Boolean(auth.connected || auth.configured);
+    return Boolean(auth.ready || auth.connected);
   }
 
   function backendClient() {
@@ -261,11 +264,16 @@
   }
 
   function applySoulseekAuth(payload) {
-    const next = Object.assign({}, state.soulseekAuth, payload || global.__studifySoulseekAuth || {});
-    next.connected = Boolean(next.connected);
-    next.username = String(next.username || "");
+    const update = payload || global.__studifySoulseekAuth || {};
+    const next = Object.assign({}, state.soulseekAuth, update);
+    const hasReady = Object.prototype.hasOwnProperty.call(update, "ready");
+    const hasConnected = Object.prototype.hasOwnProperty.call(update, "connected");
+    next.ready = hasReady
+      ? Boolean(update.ready)
+      : hasConnected ? Boolean(update.connected) : Boolean(next.ready || next.connected);
+    next.connected = next.ready;
     next.lastError = String(next.lastError || next.error || "");
-    next.status = String(next.status || (next.connected ? "connected" : "needs_signin"));
+    next.status = String(next.status || (next.ready ? "ready" : "setup_required"));
     state.soulseekAuth = next;
     global.__studifySoulseekAuth = Object.assign({}, next);
     ensureSoulseekBanner();
@@ -310,9 +318,6 @@
       ".studify-soulseek-popover-close{width:28px;height:28px;border:0;border-radius:50%;background:transparent;color:#b3b3b3;font-size:20px;cursor:pointer;}",
       ".studify-soulseek-popover-close:hover{background:rgba(255,255,255,.08);color:#fff;}",
       ".studify-soulseek-form{display:grid;gap:10px;padding:0 16px 16px;}",
-      ".studify-soulseek-label{display:grid;gap:6px;font-size:12px;font-weight:800;color:#b3b3b3;}",
-      ".studify-soulseek-input{height:40px;border-radius:4px;border:1px solid #727272;background:#121212;color:#fff;padding:0 10px;font-size:14px;outline:none;user-select:text;}",
-      ".studify-soulseek-input:focus{border-color:#fff;}",
       ".studify-soulseek-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px;}",
       ".studify-soulseek-button{height:32px;border:0;border-radius:999px;padding:0 14px;font-size:13px;font-weight:900;cursor:pointer;}",
       ".studify-soulseek-button-secondary{background:transparent;color:#fff;border:1px solid #727272;}",
@@ -327,12 +332,20 @@
 
   function soulseekStatusMessage(auth) {
     const current = auth || state.soulseekAuth || {};
-    if (current.connected) return "Connected as " + String(current.username || "Soulseek user") + ". Credentials were saved for downloads.";
-    if (current.status === "verifying") return "Testing Soulseek sign in...";
-    if (current.status === "opening" || current.status === "installer_opened") return "SoulseekQt is opening. Create or sign in there, then verify here.";
+    if (current.status === "installing_downloader") return "Installing the verified downloader...";
+    if (current.status === "creating_identity") return "Creating a private downloader identity...";
+    if (current.status === "verifying_identity") return "Checking the private downloader identity...";
+    if (current.status === "searching") return "Searching for the requested track...";
+    if (current.status === "downloading") return "Downloading the requested track...";
+    if (current.status === "converting") return "Converting the downloaded track to FLAC...";
+    if (current.status === "mapping") return "Connecting the downloaded track to its Spotify identity...";
+    if (current.status === "indexing") return "Asking Spotify to index the downloaded track...";
+    if (current.ready || current.connected) return "High-quality downloader ready.";
+    if (current.lastErrorCode === "managed_identity_unsupported") return "Automatic private identity setup was not accepted by the Soulseek network.";
+    if (current.lastErrorCode === "download_environment_not_prepared") return "Developer preparation is required before this profile can download.";
     if (current.status === "backend_unavailable") return current.lastError || "Studify backend is not available.";
     if (current.lastError) return current.lastError;
-    return "Open SoulseekQt, create or sign into an account, then enter the same credentials here.";
+    return "Studify will install and configure the local high-quality downloader for this profile.";
   }
 
   function renderSoulseekStatus() {
@@ -340,24 +353,25 @@
     const statusNode = popover && popover.querySelector("[data-studify-soulseek-status='true']");
     if (!statusNode) return;
     const auth = state.soulseekAuth || {};
-    const stateName = auth.connected ? "connected" : (auth.lastError ? "failed" : String(auth.status || "needs_signin"));
+    const stateName = auth.ready || auth.connected ? "connected" : (auth.lastError ? "failed" : String(auth.status || "setup_required"));
     statusNode.setAttribute("data-state", stateName);
     statusNode.textContent = soulseekStatusMessage(auth);
-    const usernameInput = popover.querySelector("[data-studify-soulseek-username='true']");
-    if (usernameInput && auth.username && !usernameInput.value) {
-      usernameInput.value = auth.username;
+    const bootstrap = popover.querySelector("[data-studify-soulseek-bootstrap='true']");
+    if (bootstrap) {
+      bootstrap.textContent = auth.lastError ? "Retry setup" : "Set up downloader";
+      bootstrap.hidden = Boolean(auth.ready || auth.connected);
     }
   }
 
   function setSoulseekButtonsBusy(popover, busy) {
     if (!popover) return;
-    Array.from(popover.querySelectorAll("[data-studify-soulseek-open-client='true'],[data-studify-soulseek-verify='true']")).forEach(function setBusy(button) {
+    Array.from(popover.querySelectorAll("[data-studify-soulseek-bootstrap='true']")).forEach(function setBusy(button) {
       button.disabled = Boolean(busy);
     });
   }
 
   function installSoulseekPopoverInteraction(popover) {
-    const interactionVersion = "1.5.2";
+    const interactionVersion = "2.0.0";
     if (!popover || popover.__studifySoulseekInteractionInstalled === interactionVersion) return;
     popover.__studifySoulseekInteractionInstalled = interactionVersion;
 
@@ -371,7 +385,7 @@
     if (!header) return;
     function beginPopoverDrag(event) {
       const target = event.target;
-      if (target && target.closest && target.closest("button,input,textarea,select,a")) return;
+      if (target && target.closest && target.closest("button,textarea,select,a")) return;
       if (event.button !== undefined && event.button !== 0) return;
       const rect = popover.getBoundingClientRect();
       const startX = event.clientX;
@@ -449,22 +463,19 @@
       popover.className = "studify-soulseek-popover";
       popover.setAttribute("data-studify-soulseek-popover", "true");
       popover.setAttribute("role", "dialog");
-      popover.setAttribute("aria-label", "Soulseek sign in");
+      popover.setAttribute("aria-label", "High-quality downloader setup");
       popover.innerHTML = [
         '<div class="studify-soulseek-popover-head">',
           '<div>',
-            '<div class="studify-soulseek-popover-title">Soulseek sign in</div>',
-            '<div class="studify-soulseek-popover-subtitle">Create or sign into SoulseekQt first, then verify the same username and password for Studify downloads.</div>',
+            '<div class="studify-soulseek-popover-title">High-quality downloader</div>',
+            '<div class="studify-soulseek-popover-subtitle">Studify manages a private local downloader identity for this test profile.</div>',
           '</div>',
-          '<button type="button" class="studify-soulseek-popover-close" data-studify-soulseek-close="true" aria-label="Close Soulseek sign in">x</button>',
+          '<button type="button" class="studify-soulseek-popover-close" data-studify-soulseek-close="true" aria-label="Close downloader setup">x</button>',
         '</div>',
         '<div class="studify-soulseek-form">',
-          '<label class="studify-soulseek-label">Username<input class="studify-soulseek-input" data-studify-soulseek-username="true" autocomplete="username" spellcheck="false"></label>',
-          '<label class="studify-soulseek-label">Password<input class="studify-soulseek-input" data-studify-soulseek-password="true" type="password" autocomplete="current-password"></label>',
           '<div class="studify-soulseek-status" data-studify-soulseek-status="true"></div>',
           '<div class="studify-soulseek-actions">',
-            '<button type="button" class="studify-soulseek-button studify-soulseek-button-secondary" data-studify-soulseek-open-client="true">Open SoulseekQt</button>',
-            '<button type="button" class="studify-soulseek-button studify-soulseek-button-primary" data-studify-soulseek-verify="true">Verify sign in</button>',
+            '<button type="button" class="studify-soulseek-button studify-soulseek-button-primary" data-studify-soulseek-bootstrap="true">Set up downloader</button>',
           '</div>',
         '</div>'
       ].join("");
@@ -476,26 +487,12 @@
           popover.hidden = true;
           return;
         }
-        const openClient = event.target && event.target.closest && event.target.closest("[data-studify-soulseek-open-client='true']");
-        if (openClient) {
+        const bootstrap = event.target && event.target.closest && event.target.closest("[data-studify-soulseek-bootstrap='true']");
+        if (bootstrap) {
           const client = backendClient();
-          applySoulseekAuth({ status: "opening", connected: false, lastError: "" });
+          applySoulseekAuth({ status: "installing_downloader", ready: false, connected: false, lastError: "", lastErrorCode: "" });
           setSoulseekButtonsBusy(popover, true);
-          Promise.resolve(client && typeof client.openSoulseekSetup === "function" ? client.openSoulseekSetup() : { status: "backend_unavailable", lastError: "Studify backend is not available." })
-            .then(applySoulseekAuth)
-            .finally(function done() { setSoulseekButtonsBusy(popover, false); });
-          return;
-        }
-        const verify = event.target && event.target.closest && event.target.closest("[data-studify-soulseek-verify='true']");
-        if (verify) {
-          const client = backendClient();
-          const username = popover.querySelector("[data-studify-soulseek-username='true']");
-          const password = popover.querySelector("[data-studify-soulseek-password='true']");
-          applySoulseekAuth({ status: "verifying", connected: false, username: username && username.value || "", lastError: "" });
-          setSoulseekButtonsBusy(popover, true);
-          Promise.resolve(client && typeof client.verifySoulseekCredentials === "function"
-            ? client.verifySoulseekCredentials({ username: username && username.value || "", password: password && password.value || "" })
-            : { status: "backend_unavailable", connected: false, lastError: "Studify backend is not available." })
+          Promise.resolve(client && typeof client.bootstrapSoulseek === "function" ? client.bootstrapSoulseek() : { status: "backend_unavailable", lastError: "Studify backend is not available." })
             .then(applySoulseekAuth)
             .finally(function done() { setSoulseekButtonsBusy(popover, false); });
         }
@@ -510,10 +507,10 @@
     popover.hidden = false;
     renderSoulseekStatus();
     refreshSoulseekStatus();
-    const firstInput = popover.querySelector("[data-studify-soulseek-username='true']");
-    if (firstInput && typeof firstInput.focus === "function") {
-      global.setTimeout(function focusSoulseekInput() {
-        try { firstInput.focus({ preventScroll: true }); } catch (_) {}
+    const setupButton = popover.querySelector("[data-studify-soulseek-bootstrap='true']");
+    if (setupButton && typeof setupButton.focus === "function" && !setupButton.hidden) {
+      global.setTimeout(function focusSoulseekSetup() {
+        try { setupButton.focus({ preventScroll: true }); } catch (_) {}
       }, 0);
     }
     return popover;
@@ -529,11 +526,11 @@
       banner.setAttribute("role", "status");
       banner.innerHTML = [
         '<div class="studify-soulseek-banner-main" data-studify-soulseek-open="true">',
-          '<div class="studify-soulseek-banner-title">Soulseek sign in required</div>',
-          '<div class="studify-soulseek-banner-subtitle">High-quality downloads will need a local Soulseek connection.</div>',
+          '<div class="studify-soulseek-banner-title">High-quality downloader setup</div>',
+          '<div class="studify-soulseek-banner-subtitle">Studify can configure this automatically for the current test profile.</div>',
         '</div>',
-        '<button type="button" class="studify-soulseek-banner-action" data-studify-soulseek-open="true">Sign in</button>',
-        '<button type="button" class="studify-soulseek-banner-close" data-studify-soulseek-dismiss="true" aria-label="Dismiss Soulseek sign in banner">x</button>'
+        '<button type="button" class="studify-soulseek-banner-action" data-studify-soulseek-open="true">Set up</button>',
+        '<button type="button" class="studify-soulseek-banner-close" data-studify-soulseek-dismiss="true" aria-label="Dismiss downloader setup banner">x</button>'
       ].join("");
       document.body.appendChild(banner);
       banner.addEventListener("click", function onBannerClick(event) {
@@ -695,7 +692,7 @@
   }
 
   global.__studifyReactPatch = {
-    version: "1.6.0",
+    version: "2.0.0",
     mount: mount,
     isMounted: function isMounted() { return state.mounted; },
     getHost: function getHost() { return state.host; },

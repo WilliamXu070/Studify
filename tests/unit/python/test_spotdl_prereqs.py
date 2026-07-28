@@ -1,4 +1,4 @@
-"""Smoke test for the vendored Studify tools (ffmpeg + deno).
+"""Smoke test for the vendored Studify tools (FFmpeg suite + deno).
 
 Run via:
     python tests/unit/python/test_spotdl_prereqs.py
@@ -13,11 +13,13 @@ test should pass.
 Assertions when tools are present:
   1. scripts/tools/ffmpeg.exe exists, is a file, and prints a string
      containing "ffmpeg version" within 5 seconds.
-  2. scripts/tools/deno.exe exists, is a file, and prints a string
+  2. scripts/tools/ffprobe.exe exists and reports the pinned suite version.
+  3. ffmpeg advertises the FLAC encoder and muxer.
+  4. scripts/tools/deno.exe exists, is a file, and prints a string
      containing "deno" within 5 seconds.
-  3. spotdl.utils.ffmpeg.is_ffmpeg_installed(vendored_path) returns
+  5. spotdl.utils.ffmpeg.is_ffmpeg_installed(vendored_path) returns
      True when handed the vendored ffmpeg.exe path.
-  4. A subprocess launched with scripts/tools/ prepended to PATH can
+  6. A subprocess launched with scripts/tools/ prepended to PATH can
      run [ffmpeg, -version] and [deno, --version] without the original
      1-hour hang signature (asserted via a 10s total wall-clock budget
      across both probes).
@@ -84,6 +86,7 @@ class StudifyPrereqsTest(unittest.TestCase):
 
     def setUp(self):
         self.ffmpeg_path = TOOLS_DIR / _exe_name("ffmpeg")
+        self.ffprobe_path = TOOLS_DIR / _exe_name("ffprobe")
         self.deno_path = TOOLS_DIR / _exe_name("deno")
 
     def test_ffmpeg_binary_present(self):
@@ -98,6 +101,12 @@ class StudifyPrereqsTest(unittest.TestCase):
             f"deno binary missing at {self.deno_path}",
         )
 
+    def test_ffprobe_binary_present(self):
+        self.assertTrue(
+            self.ffprobe_path.is_file(),
+            f"ffprobe binary missing at {self.ffprobe_path}",
+        )
+
     def test_ffmpeg_responds_to_version(self):
         ok, detail = _probe(self.ffmpeg_path, ["-version"], "ffmpeg version")
         self.assertTrue(ok, f"ffmpeg -version failed: {detail}")
@@ -106,6 +115,20 @@ class StudifyPrereqsTest(unittest.TestCase):
     def test_deno_responds_to_version(self):
         ok, detail = _probe(self.deno_path, ["--version"], "deno")
         self.assertTrue(ok, f"deno --version failed: {detail}")
+
+    def test_ffprobe_responds_to_version(self):
+        ok, detail = _probe(self.ffprobe_path, ["-version"], "ffprobe version")
+        self.assertTrue(ok, f"ffprobe -version failed: {detail}")
+
+    def test_ffmpeg_has_flac_encoder_and_muxer(self):
+        encoder_ok, encoder_detail = _probe(
+            self.ffmpeg_path, ["-hide_banner", "-encoders"], "flac"
+        )
+        muxer_ok, muxer_detail = _probe(
+            self.ffmpeg_path, ["-hide_banner", "-muxers"], "flac"
+        )
+        self.assertTrue(encoder_ok, f"ffmpeg FLAC encoder probe failed: {encoder_detail}")
+        self.assertTrue(muxer_ok, f"ffmpeg FLAC muxer probe failed: {muxer_detail}")
 
     def test_spotdl_recognises_vendored_ffmpeg(self):
         """spotdl.utils.ffmpeg.is_ffmpeg_installed must accept the vendored path."""

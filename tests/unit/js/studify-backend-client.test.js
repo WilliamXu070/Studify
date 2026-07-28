@@ -358,3 +358,209 @@ test("background catalog synchronization stays disabled unless explicitly auto-s
     "mode transitions must not auto-sync or reconcile"
   );
 });
+
+test("Soulseek bootstrap preserves structured non-2xx failure codes", async () => {
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target.endsWith("/soulseek/bootstrap")) {
+      return {
+        ok: false,
+        status: 503,
+        statusText: "Service Unavailable",
+        text: async () => JSON.stringify({
+          ok: false,
+          status: "failed",
+          mode: "managed",
+          toolState: "ready",
+          identityState: "managed_identity_unsupported",
+          ready: false,
+          lastErrorCode: "managed_identity_unsupported",
+          error: "Automatic identity creation is unavailable."
+        })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      text: async () => JSON.stringify({
+        ok: true,
+        status: "idle",
+        mode: "managed",
+        toolState: "missing",
+        identityState: "missing",
+        ready: false,
+        lastErrorCode: ""
+      })
+    };
+  };
+  const { client } = loadClient({}, "online", new Map(), fetchImpl);
+  const result = await client.bootstrapSoulseek();
+
+  assert.equal(result.ready, false);
+  assert.equal(result.lastErrorCode, "managed_identity_unsupported");
+  assert.equal(result.identityState, "managed_identity_unsupported");
+  assert.match(result.lastError, /Automatic identity creation/);
+});
+
+test("playlist download polls queued jobs through progress and imports terminal schema v3", async () => {
+  const playlistUri = "spotify:playlist:AAAAAAAAAAAAAAAAAAAAAA";
+  const requests = [];
+  let statusReads = 0;
+  const fetchImpl = async (url, options = {}) => {
+    const target = String(url);
+    requests.push({ target, options });
+    let status = 200;
+    let payload;
+    if (target.endsWith("/soulseek/status")) {
+      payload = {
+        ok: true,
+        status: "ready",
+        mode: "prepared",
+        toolState: "ready",
+        identityState: "ready",
+        ready: true,
+        lastErrorCode: ""
+      };
+    } else if (target.endsWith("/download")) {
+      status = 202;
+      payload = { ok: false, jobId: "job-1", status: "queued", phase: "queued" };
+    } else if (target.includes("/download/status?id=job-1")) {
+      statusReads += 1;
+      payload = statusReads === 1
+        ? { ok: false, jobId: "job-1", status: "downloading", phase: "downloading" }
+        : {
+          ok: true,
+          jobId: "job-1",
+          status: "completed",
+          phase: "completed",
+          trackCount: 1,
+          audioCount: 1,
+          schemaVersion: 3
+        };
+    } else if (target.endsWith("/cache")) {
+      payload = { ok: true, cache: cache({}, {}) };
+    } else {
+      throw new Error(`Unexpected request: ${target}`);
+    }
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: status === 202 ? "Accepted" : "OK",
+      text: async () => JSON.stringify(payload)
+    };
+  };
+  const { client } = loadClient({
+    studifyRuntimeConfig: {
+      downloadLimit: 1,
+      downloadAudio: true
+    }
+  }, "online", new Map(), fetchImpl);
+
+  const result = await client.startDownload({
+    playlist: { uri: playlistUri, name: "Authorized Canary" }
+  });
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.audioCount, 1);
+  assert.equal(statusReads, 2);
+  const post = requests.find((request) => request.target.endsWith("/download"));
+  assert.ok(post);
+  const submitted = JSON.parse(post.options.body);
+  assert.equal(submitted.playlistRef, playlistUri);
+  assert.equal(submitted.limit, 1);
+  assert.equal(client.getDownloadJobState().lastError, "");
+  assert.equal(client.getSoulseekAuthState().status, "ready");
+});
+
+test("terminal download-job errors retain stable service codes in client state", async () => {
+  const playlistUri = "spotify:playlist:BBBBBBBBBBBBBBBBBBBBBB";
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    let status = 200;
+    let payload;
+    if (target.endsWith("/soulseek/status")) {
+      payload = { ok: true, status: "ready", toolState: "ready", identityState: "ready", ready: true };
+    } else if (target.endsWith("/download")) {
+      status = 202;
+      payload = { ok: false, jobId: "job-failed", status: "queued", phase: "queued" };
+    } else if (target.includes("/download/status?id=job-failed")) {
+      payload = {
+        ok: false,
+        jobId: "job-failed",
+        status: "failed",
+        phase: "failed",
+        lastErrorCode: "managed_identity_unsupported",
+        error: "Automatic identity creation is unavailable."
+      };
+    } else {
+      throw new Error(`Unexpected request: ${target}`);
+    }
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: status === 202 ? "Accepted" : "OK",
+      text: async () => JSON.stringify(payload)
+    };
+  };
+  const { client } = loadClient({
+    studifyRuntimeConfig: { downloadAudio: true }
+  }, "online", new Map(), fetchImpl);
+  const result = await client.startDownload({
+    playlist: { uri: playlistUri, name: "Authorized Canary" }
+  });
+
+  assert.equal(result.status, "failed");
+  assert.equal(result.lastErrorCode, "managed_identity_unsupported");
+  assert.equal(client.getDownloadJobState().lastError, "Automatic identity creation is unavailable.");
+  assert.equal(client.getSoulseekAuthState().lastErrorCode, "managed_identity_unsupported");
+});
+
+test("audio-incomplete jobs remain visible and retryable after cache import", async () => {
+  const playlistUri = "spotify:playlist:CCCCCCCCCCCCCCCCCCCCCC";
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    let status = 200;
+    let payload;
+    if (target.endsWith("/soulseek/status")) {
+      payload = { ok: true, status: "ready", toolState: "ready", identityState: "ready", ready: true };
+    } else if (target.endsWith("/download")) {
+      status = 202;
+      payload = { ok: false, jobId: "job-incomplete", status: "queued", phase: "queued" };
+    } else if (target.includes("/download/status?id=job-incomplete")) {
+      payload = {
+        ok: false,
+        jobId: "job-incomplete",
+        status: "audio_incomplete",
+        phase: "audio_incomplete",
+        lastErrorCode: "audio_incomplete",
+        error: "No genuine audio mapping was finalized."
+      };
+    } else if (target.endsWith("/cache")) {
+      payload = { ok: true, cache: cache({}, {}) };
+    } else {
+      throw new Error(`Unexpected request: ${target}`);
+    }
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      statusText: status === 202 ? "Accepted" : "OK",
+      text: async () => JSON.stringify(payload)
+    };
+  };
+  const { client } = loadClient({
+    studifyRuntimeConfig: { downloadAudio: true }
+  }, "online", new Map(), fetchImpl);
+  const result = await client.startDownload({
+    playlist: { uri: playlistUri, name: "Authorized Canary" }
+  });
+
+  assert.equal(result.status, "audio_incomplete");
+  assert.equal(result.lastErrorCode, "audio_incomplete");
+  assert.equal(client.getDownloadJobState().lastError, "No genuine audio mapping was finalized.");
+  assert.equal(client.getSoulseekAuthState().status, "ready");
+  assert.equal(client.getSoulseekAuthState().ready, true);
+  assert.equal(client.getSoulseekAuthState().toolState, "ready");
+  assert.equal(client.getSoulseekAuthState().identityState, "ready");
+  assert.equal(client.getSoulseekAuthState().lastErrorCode, "");
+});

@@ -1,5 +1,9 @@
 ffmpeg.exe
 deno.exe
+sldl.exe
 *.zip
+*.partial
+*.new
+*.backup
 *.sha256
 _dl/

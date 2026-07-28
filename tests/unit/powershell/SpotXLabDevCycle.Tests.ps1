@@ -2,6 +2,8 @@ Describe 'SpotX Lab development cycle' {
     BeforeAll {
         $script:repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
         $script:devLauncherPath = Join-Path $script:repoRoot 'scripts\Start-SpotXLab-Dev.ps1'
+        $script:oneClickLauncherPath = Join-Path $script:repoRoot 'scripts\Start-SpotXLab-OneClick.ps1'
+        $script:prepareSoulseekPath = Join-Path $script:repoRoot 'scripts\Prepare-StudifySoulseekProfile.ps1'
         $script:helperInjectionPath = Join-Path $script:repoRoot 'scripts\lib\SpotXLab.HelperInjection.ps1'
         $script:bootstrapPath = Join-Path $script:repoRoot 'scripts\lib\SpotXLab.Bootstrap.ps1'
         $script:processPath = Join-Path $script:repoRoot 'scripts\lib\SpotXLab.Process.ps1'
@@ -25,6 +27,21 @@ Describe 'SpotX Lab development cycle' {
         $source | Should Not Match 'Initialize-SpotXLabWorkspace'
     }
 
+    It 'defaults development to prepared mode and final one-click to managed mode' {
+        $devSource = Get-Content -LiteralPath $script:devLauncherPath -Raw -Encoding UTF8
+        $oneClickSource = Get-Content -LiteralPath $script:oneClickLauncherPath -Raw -Encoding UTF8
+        $prepareSource = Get-Content -LiteralPath $script:prepareSoulseekPath -Raw -Encoding UTF8
+
+        $devSource | Should Match "\[string\]\`$SoulseekBootstrapMode = 'prepared'"
+        $oneClickSource | Should Match "\[string\]\`$SoulseekBootstrapMode = 'managed'"
+        $devSource | Should Match '-SoulseekBootstrapMode \$SoulseekBootstrapMode'
+        $oneClickSource | Should Match '-SoulseekBootstrapMode \$SoulseekBootstrapMode'
+        $prepareSource | Should Match "soulseek-first-run"
+        $prepareSource | Should Match '--status'
+        $prepareSource | Should Not Match 'password'
+        $prepareSource | Should Not Match 'STUDIFY_SOULSEEK_(USER|PASS)'
+    }
+
     It 'keeps profile media outside workspace recreation and rejects services bound to another cache root' {
         $bootstrapSource = Get-Content -LiteralPath $script:bootstrapPath -Raw -Encoding UTF8
         $processSource = Get-Content -LiteralPath $script:processPath -Raw -Encoding UTF8
@@ -32,11 +49,16 @@ Describe 'SpotX Lab development cycle' {
 
         $bootstrapSource | Should Match "studifyProfileStateRoot\s*=\s*Join-Path.+state"
         $bootstrapSource | Should Match 'legacyStudifyDownloadCacheRoot'
-        $bootstrapSource | Should Match 'studifySoulseekBinaryPath'
+        $bootstrapSource | Should Match 'studifySoulseekBootstrapMode'
+        $bootstrapSource | Should Not Match 'Downloads\\sldl_win-x86_self-contained'
         $processSource | Should Match 'Test-StudifyServiceCacheRoot'
         $processSource | Should Match 'Stop-StudifyMismatchedService'
-        $processSource | Should Match 'STUDIFY_SLDL_BIN'
+        $processSource | Should Not Match 'STUDIFY_SLDL_BIN'
+        $processSource | Should Match 'STUDIFY_SOULSEEK_BOOTSTRAP_MODE'
+        $processSource | Should Match 'ExpectedProfile'
+        $processSource | Should Match 'ExpectedSoulseekBootstrapMode'
         $processSource | Should Match 'STUDIFY_LOCAL_MEDIA_ROOT'
+        $processSource | Should Match 'STUDIFY_PROFILE'
         $workspaceSource | Should Not Match "labs\\spotx-lab\\state"
         $workspaceSource | Should Not Match 'studifyProfileStateRoot'
     }

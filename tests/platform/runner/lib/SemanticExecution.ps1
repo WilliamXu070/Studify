@@ -115,6 +115,11 @@ function Invoke-SemanticAssert {
         if ($passed) {
             return $state
         }
+        if ($state -and
+            ($state.PSObject.Properties.Name -contains 'terminalFailure') -and
+            [System.Convert]::ToBoolean($state.terminalFailure)) {
+            return $state
+        }
         if ($state -and $state.expected -eq 'Semantic runtime is not installed') {
             try {
                 Install-SemanticRuntime -Session $Session -PlatformRoot $PlatformRoot | Out-Null

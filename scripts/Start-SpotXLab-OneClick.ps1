@@ -21,6 +21,10 @@ param(
     [switch]$SkipRuntimeCacheClear,
     [switch]$FastStartup,
     [string]$LocalMediaRoot = $env:STUDIFY_LOCAL_MEDIA_ROOT,
+    [ValidateSet('prepared', 'managed')]
+    [string]$SoulseekBootstrapMode = 'managed',
+    [ValidateRange(0, 500)]
+    [int]$DownloadLimit = 0,
     [int]$ShellReadyWaitSeconds = 20,
     [int]$RemoteDebugPort = 0
 )
@@ -140,7 +144,7 @@ else {
     'offline'
 }
 $probeEnabled = [bool]$Probe -and ($studifyRuntimeMode -eq 'offline')
-Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode $studifyRuntimeMode -ScriptsRoot $PSScriptRoot -ProbeEnabled:$probeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetStudifyDownloadCache -DownloadCacheRoot $studifyDownloadCacheRoot -LocalMediaRoot $studifyLocalDownloadsPath
+Set-SpotXLabRuntimeConfiguration -FixturePath $offlineFixturePath -Mode $studifyRuntimeMode -ScriptsRoot $PSScriptRoot -ProbeEnabled:$probeEnabled -DisableOfflineHome:$DisableOfflineHome -DisableOfflinePlaylists:$DisableOfflinePlaylists -ResetPlaylistCaptureCache:$ResetStudifyDownloadCache -DownloadCacheRoot $studifyDownloadCacheRoot -LocalMediaRoot $studifyLocalDownloadsPath -SoulseekBootstrapMode $SoulseekBootstrapMode -DownloadLimit $DownloadLimit
 
 if ($StudifyHelper) {
     Start-StudifyHelperServices

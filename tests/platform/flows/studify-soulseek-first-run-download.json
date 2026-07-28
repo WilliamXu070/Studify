@@ -1,0 +1,53 @@
+{
+  "id": "studify-soulseek-first-run-download",
+  "description": "Use one authorized playlist click to download, map, index, replay idempotently, and play one genuine local track through Spotify while offline.",
+  "metadata": {
+    "component": "StudifyPlaylistDownload",
+    "runtimeMode": "online",
+    "testType": "soulseek-first-run-live"
+  },
+  "actions": [
+    { "name": "online Spotify shell is ready", "assert": "spotifyOnlineReady", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "Studify is online", "assert": "studifyModeOnline", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "return to Spotify Home before selecting the canary", "action": "openHome" },
+    { "name": "Spotify Home is mounted for deterministic playlist selection", "assert": "spotifyHomeCenterMounted", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "open the authorized canary playlist", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "authorizedCanaryPlaylist" },
+    { "name": "authorized playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "authorized playlist contains the configured tracks", "assert": "spotifyPlaylistHasExactRows", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 20000, "intervalMs": 250 },
+    { "name": "authorized playlist starts with no downloaded state", "assert": "studifyDownloadCanaryStartsClean", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "click the native playlist Download control once", "action": "triggerDownload", "playlistAlias": "authorizedCanaryPlaylist" },
+    { "name": "download targets the real native control", "assert": "studifyDownloadTargetReal", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "Studify intercepts exactly the playlist request", "assert": "studifyDownloadIntercepted", "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "every song and the playlist UI visibly show Downloading", "assert": "studifyDownloadRowsVisiblyPending", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 30000, "intervalMs": 100 },
+    { "name": "capture visible Soulseek download progress", "type": "screenshot" },
+    { "name": "every genuine download reaches completed", "assert": "studifyBackendDownloadHandleCompleted", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 1200000, "intervalMs": 1000 },
+    { "name": "download job recorded the complete phase sequence", "assert": "studifyDownloadJobPhaseHistoryComplete", "phases": ["queued", "preflight", "exporting_metadata", "searching", "downloading", "converting", "mapping", "completed"], "timeoutMs": 5000, "intervalMs": 250 },
+    { "name": "schema v3 contains every playable authorized track", "assert": "studifyDownloadedAudioCacheContainsPlaylist", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 30000, "intervalMs": 500 },
+    { "name": "playlist Download control visibly becomes Downloaded", "assert": "studifyPlaylistDownloadControlCompleted", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "every downloaded song icon appears beside native row metadata", "assert": "studifyOnlineDownloadIconsBesideArtists", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "Spotify indexes every genuine local file", "assert": "studifyNativeLocalFilesReady", "playlistAlias": "authorizedCanaryPlaylist", "minValidatedMappings": 1, "timeoutMs": 120000, "intervalMs": 500 },
+    { "name": "capture the first completed job and cache counts", "action": "captureDownloadIdempotencyBaseline" },
+    { "name": "click Download a second time", "action": "triggerDownload", "playlistAlias": "authorizedCanaryPlaylist" },
+    { "name": "the repeated click creates no duplicate file or mapping", "assert": "studifyDownloadIdempotent", "minAlreadyDownloaded": 1, "timeoutMs": 120000, "intervalMs": 1000 },
+    { "name": "select the indexed local track", "action": "selectPreparedNativeLocalFilesTracks", "minimumDownloads": 1 },
+    { "name": "capture expected title", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].title)()" },
+    { "name": "capture expected artist", "type": "capture", "expression": "(() => window.__studifyNativeLocalFilesAcceptancePlan.tracks[0].artists.join(', '))()" },
+    { "name": "mark native playback baseline", "action": "markNativeLocalFilesPlaybackBaseline", "label": "before-soulseek-offline-playback" },
+    { "name": "click the visible Studify Offline toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "playlist remains mounted in native offline connectivity", "assert": "studifyNativeLocalConnectivityOffline", "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "the downloaded native row remains playable", "assert": "studifyNativeOfflineDownloadedRowsVisible", "minRows": 1, "minPlayableRows": 1, "minUnavailableRows": 0, "timeoutMs": 15000, "intervalMs": 100 },
+    { "name": "offline playlist status is fully downloaded and Local Files mapped", "assert": "studifyOfflinePlaylistFullyDownloaded", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
+    { "name": "every downloaded song icon remains beside native row metadata offline", "assert": "studifyOfflineDownloadIconsBesideArtists", "playlistAlias": "authorizedCanaryPlaylist", "timeoutMs": 10000, "intervalMs": 250 },
+    { "name": "click the downloaded row Play control", "type": "realClick", "selector": "[data-studify-native-local-row='true'][data-studify-native-local-playable='true'] button[aria-label*='play' i]", "index": 0, "strictTarget": true },
+    { "name": "the exact local track plays through Spotify", "assert": "studifyNativeLocalExactPlayback", "trackIndex": 0, "expectedSurface": "row", "expectedPlayDelta": 1, "timeoutMs": 10000, "intervalMs": 100 },
+    { "name": "Windows reports the same Spotify media session", "type": "windowsMediaSession", "action": "get", "expectedPlaybackStatus": "Playing", "expectedTitle": "{{capture expected title}}", "expectedArtist": "{{capture expected artist}}", "timeoutMs": 7000, "intervalMs": 250 },
+    { "name": "Studify owns no replacement playback surface", "assert": "noStudifyOwnedOfflineSurface", "timeoutMs": 3000, "intervalMs": 100 },
+    { "name": "capture live prepared-first evidence", "type": "screenshot" },
+    { "name": "capture redacted connectivity evidence", "action": "captureConnectivityReport", "label": "soulseek-first-run-offline-playing" },
+    { "name": "return through the visible Online toggle", "type": "realClick", "selector": "[data-studify-mode-toggle]", "strictTarget": true },
+    { "name": "renderer recovers online", "assert": "nativeSpotifyConnectivityOnline", "timeoutMs": 20000, "intervalMs": 250 }
+  ],
+  "expected": {
+    "outcome": "One authorized genuine track is downloaded once, mapped atomically, indexed by Spotify, and played through Spotify's native Windows media session while the visible Studify toggle is Offline."
+  }
+}

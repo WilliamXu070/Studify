@@ -27,6 +27,17 @@
         "native online Spotify playlist rows are visible"
       );
     },
+    spotifyPlaylistHasExactRows(payload, state) {
+      const expected = Number(payload.expectedTrackCount || 0);
+      const declared = Number(state.playlistDeclaredTrackCount || 0);
+      return result(
+        state.studifyMode === "online" &&
+          declared === expected &&
+          state.playlistRowCount >= expected &&
+          !state.legacyReplacementSurfaceVisible,
+        "Spotify declares the exact authorized playlist track count and renders at least those native rows"
+      );
+    },
     spotifyPlaylistTitleMatches(payload, state) {
       const wanted = modules.shared.normalize(payload.playlist || payload.playlistName);
       const actual = modules.shared.normalize(`${state.spotifyPageHeading} ${state.title}`);

@@ -11,7 +11,7 @@
     { "name": "open primary playlist natively", "type": "realClick", "selector": "[data-encore-id='listRow'],[role='listitem'],[role='link']", "playlistAlias": "primaryCachedPlaylist" },
     { "name": "primary playlist title is mounted", "assert": "spotifyPlaylistTitleMatches", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
     { "name": "primary playlist rows are loaded", "assert": "spotifyPlaylistRowsLoaded", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 15000, "intervalMs": 250 },
-    { "name": "trigger native playlist download", "action": "triggerDownload", "playlistAlias": "primaryCachedPlaylist" },
+    { "name": "trigger native playlist download", "action": "triggerDownload", "playlistAlias": "primaryCachedPlaylist", "limit": 1 },
     { "name": "download targets a real playlist", "assert": "studifyDownloadTargetReal", "timeoutMs": 5000, "intervalMs": 250 },
     { "name": "Studify intercepts the native control", "assert": "studifyDownloadIntercepted", "timeoutMs": 5000, "intervalMs": 250 },
     { "name": "backend download handle completes", "assert": "studifyBackendDownloadHandleCompleted", "playlistAlias": "primaryCachedPlaylist", "timeoutMs": 120000, "intervalMs": 1000 },

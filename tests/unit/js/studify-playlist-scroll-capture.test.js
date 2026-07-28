@@ -64,6 +64,7 @@ function createHarness({ initialCache = null, fixture = {}, initialRows = [], ti
   let rows = initialRows;
   let playlistTitle = title;
   let observerCallback = null;
+  const eventListeners = new Map();
   const main = element("main", { scrollHeight: 300, clientHeight: 300 });
   main.querySelectorAll = (selector) => selector.includes("tracklist-row") || selector.includes("role='row'") ? rows : [];
   const body = element("body", { text: "Fixture Owner · 2 songs" });
@@ -86,13 +87,23 @@ function createHarness({ initialCache = null, fixture = {}, initialRows = [], ti
     },
     location: { href: "https://xpui.app.spotify.com/index.html" },
     Event: class Event { constructor(type) { this.type = type; } },
+    CustomEvent: class CustomEvent {
+      constructor(type, options = {}) { this.type = type; this.detail = options.detail; }
+    },
     MutationObserver: class MutationObserver {
       constructor(callback) { observerCallback = callback; }
       observe() {}
     },
     setTimeout(callback) { callback(); return 1; },
     clearTimeout() {},
-    addEventListener() {},
+    addEventListener(type, callback) {
+      const callbacks = eventListeners.get(type) || [];
+      callbacks.push(callback);
+      eventListeners.set(type, callbacks);
+    },
+    dispatchEvent(event) {
+      (eventListeners.get(event.type) || []).forEach((callback) => callback(event));
+    },
     getComputedStyle() { return { display: "block", visibility: "visible", opacity: "1", backgroundImage: "", backgroundColor: "" }; },
     localStorage: {
       getItem(key) { return storage.get(key) || null; },
@@ -114,6 +125,7 @@ function createHarness({ initialCache = null, fixture = {}, initialRows = [], ti
     session,
     setRows(next) { rows = next; },
     setTitle(next) { playlistTitle = next; },
+    dispatch(type, detail = {}) { context.dispatchEvent(new context.CustomEvent(type, { detail })); },
     notifyRowsChanged() { observerCallback?.([{ type: "childList", addedNodes: rows, removedNodes: [] }]); }
   };
 }
@@ -208,4 +220,126 @@ test("playlist capture reapplies downloaded markers after native rows are recrea
   harness.setRows([replacement]);
   harness.notifyRowsChanged();
   assert.equal(replacement.querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloaded");
+});
+
+test("pending row markers survive cache refresh and become downloaded only after audio is mapped", () => {
+  const playlistUri = "spotify:playlist:primary";
+  const songUri = "spotify:track:one";
+  const first = row(1, "One", "Artist", "one");
+  const second = row(2, "Two", "Artist", "two");
+  const harness = createHarness({
+    initialRows: [first, second],
+    fixture: { studifyRuntimeConfig: { downloadLimit: 1 } }
+  });
+
+  harness.dispatch("studify:playlist-download-requested", {
+    playlist: { uri: playlistUri, name: "Primary" }
+  });
+  assert.equal(first.querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloading");
+  assert.equal(second.querySelector("[data-studify-download-marker]"), null);
+  assert.equal(harness.api.pendingTrackCount, 1);
+
+  harness.api.applyCachedDownloadedMarkers();
+  assert.equal(first.querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloading");
+
+  harness.dispatch("studify:download-cache-updated", {
+    cache: v3Cache(
+      { [playlistUri]: { uri: playlistUri, name: "Primary", tracks: [{ uri: songUri, position: 1 }] } },
+      { [songUri]: { uri: songUri, name: "One", authors: ["Artist"], music: { local: "audio/one.mp3", status: "audio" }, playlists: [{ uri: playlistUri, position: 1 }] } }
+    )
+  });
+  assert.equal(first.querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloaded");
+
+  harness.dispatch("studify:playlist-download-completed", { status: "completed" });
+  assert.equal(harness.api.pendingTrackCount, 0);
+  assert.equal(first.querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloaded");
+});
+
+test("partial completion keeps three downloaded markers and makes only the missing row retryable", () => {
+  const playlistUri = "spotify:playlist:primary";
+  const trackIds = ["one", "two", "three", "four"];
+  const trackUris = trackIds.map((id) => `spotify:track:${id}`);
+  const rows = trackIds.map((id, index) => row(index + 1, id[0].toUpperCase() + id.slice(1), "Artist", id));
+  const harness = createHarness({ initialRows: rows });
+
+  harness.dispatch("studify:playlist-download-requested", {
+    playlist: { uri: playlistUri, name: "Primary" }
+  });
+  assert.equal(harness.api.pendingTrackCount, 4);
+
+  const partialSongs = Object.fromEntries(trackUris.map((uri, index) => [
+    uri,
+    {
+      uri,
+      name: trackIds[index][0].toUpperCase() + trackIds[index].slice(1),
+      authors: ["Artist"],
+      music: index < 3
+        ? { local: `audio/${trackIds[index]}.mp3`, status: "audio" }
+        : { local: "", status: "metadata" },
+      playlists: [{ uri: playlistUri, position: index + 1 }]
+    }
+  ]));
+  harness.dispatch("studify:download-cache-updated", {
+    cache: v3Cache(
+      {
+        [playlistUri]: {
+          uri: playlistUri,
+          name: "Primary",
+          tracks: trackUris.map((uri, index) => ({ uri, position: index + 1 }))
+        }
+      },
+      partialSongs
+    )
+  });
+  harness.dispatch("studify:playlist-download-completed", {
+    status: "audio_incomplete",
+    trackCount: 4,
+    audioCount: 3
+  });
+
+  assert.deepEqual(
+    rows.slice(0, 3).map((current) => current.querySelector("[data-studify-download-marker]").getAttribute("aria-label")),
+    ["Downloaded", "Downloaded", "Downloaded"]
+  );
+  assert.equal(rows[3].querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Download failed. Retry available");
+  assert.equal(harness.api.pendingTrackCount, 0);
+  assert.equal(harness.api.failedTrackCount, 1);
+
+  harness.dispatch("studify:playlist-download-requested", {
+    playlist: { uri: playlistUri, name: "Primary" }
+  });
+  assert.deepEqual(
+    rows.slice(0, 3).map((current) => current.querySelector("[data-studify-download-marker]").getAttribute("aria-label")),
+    ["Downloaded", "Downloaded", "Downloaded"]
+  );
+  assert.equal(rows[3].querySelector("[data-studify-download-marker]").getAttribute("aria-label"), "Downloading");
+  assert.equal(harness.api.pendingTrackCount, 1);
+  assert.equal(harness.api.failedTrackCount, 0);
+
+  const completeSongs = Object.fromEntries(Object.entries(partialSongs).map(([uri, song], index) => [
+    uri,
+    Object.assign({}, song, {
+      music: { local: `audio/${trackIds[index]}.mp3`, status: "audio" }
+    })
+  ]));
+  harness.dispatch("studify:download-cache-updated", {
+    cache: v3Cache(
+      {
+        [playlistUri]: {
+          uri: playlistUri,
+          name: "Primary",
+          tracks: trackUris.map((uri, index) => ({ uri, position: index + 1 }))
+        }
+      },
+      completeSongs
+    )
+  });
+  harness.dispatch("studify:playlist-download-completed", { status: "completed" });
+
+  assert.deepEqual(
+    rows.map((current) => current.querySelector("[data-studify-download-marker]").getAttribute("aria-label")),
+    ["Downloaded", "Downloaded", "Downloaded", "Downloaded"]
+  );
+  assert.equal(harness.api.pendingTrackCount, 0);
+  assert.equal(harness.api.failedTrackCount, 0);
 });

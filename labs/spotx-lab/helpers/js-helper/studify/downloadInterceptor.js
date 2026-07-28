@@ -1,17 +1,28 @@
 (function installStudifyDownloadInterceptor(global) {
-  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.1.5") {
+  if (!global || global.__studifyDownloadInterceptor && global.__studifyDownloadInterceptor.version === "1.2.2") {
     return;
   }
 
   const state = {
-    version: "1.1.5",
+    version: "1.2.2",
     interceptCount: 0,
     lastEvent: null,
     backendStatus: "idle",
     backendResult: null,
     backendError: "",
     suppressNativeUntil: 0,
-    lastSuppressedNavigation: ""
+    lastSuppressedNavigation: "",
+    controlState: "idle",
+    controlPhase: "",
+    terminalPlaylistKey: "",
+    terminalResult: null
+  };
+
+  const CONTROL_ICONS = {
+    idle: '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>',
+    downloading: '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" opacity=".35"></circle><path d="M12 7v7"></path><path d="m8.5 11.5 3.5 3.5 3.5-3.5"></path></svg>',
+    downloaded: '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm5.21 8.71-6 6a1 1 0 0 1-1.42 0l-3-3a1 1 0 1 1 1.42-1.42l2.29 2.3 5.29-5.3a1 1 0 0 1 1.42 1.42Z"></path></svg>',
+    failed: '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 5.66"></path><path d="M20 4v7h-7"></path></svg>'
   };
 
   function textOf(node) {
@@ -109,6 +120,19 @@
       playlistIdentityFromValue(opened.key, "last-opened.key");
   }
 
+  function playlistIdentityFromSpicetifyHistory() {
+    try {
+      const history = global.Spicetify && global.Spicetify.Platform && global.Spicetify.Platform.History;
+      const location = history && history.location || {};
+      return playlistIdentityFromValue(location.pathname, "spicetify-history.pathname") ||
+        playlistIdentityFromValue(location.href, "spicetify-history.href") ||
+        playlistIdentityFromValue(location.uri, "spicetify-history.uri");
+    }
+    catch (_) {
+      return null;
+    }
+  }
+
   function closestActionNode(target) {
     if (!target || !target.closest) return null;
     return target.closest("button,[role='button'],a,[data-testid],[aria-label]");
@@ -148,10 +172,103 @@
     return false;
   }
 
+  function currentPlaylistIsDownloaded() {
+    const client = global.__studifyBackendClient;
+    if (!client || typeof client.getDownloadCache !== "function") return false;
+    const identity = readPlaylistIdentity();
+    const playlistUri = String(identity && identity.uri || "");
+    if (!playlistUri) return false;
+    try {
+      const cache = client.getDownloadCache();
+      const playlists = cache && cache.playlists || {};
+      const playlistKey = Object.keys(playlists).find(function sameUri(key) {
+        return String(key).toLowerCase() === playlistUri.toLowerCase() ||
+          String(playlists[key] && playlists[key].uri || "").toLowerCase() === playlistUri.toLowerCase();
+      });
+      const playlist = playlistKey && playlists[playlistKey];
+      const tracks = playlist && Array.isArray(playlist.tracks) ? playlist.tracks : [];
+      return tracks.length > 0 && tracks.every(function hasAudio(reference) {
+        const uri = String(reference && (reference.uri || reference.songKey || reference.trackKey) || "");
+        const song = cache.songs && cache.songs[uri];
+        const music = song && song.music || {};
+        return String(music.status || "").toLowerCase() === "audio" && Boolean(music.local);
+      });
+    }
+    catch (_) {
+      return false;
+    }
+  }
+
+  function playlistStateKey(playlist) {
+    const source = playlist || {};
+    return normalize(source.uri || source.canonicalRef || source.id || source.href || "");
+  }
+
+  function failedControlLabel(result) {
+    const detail = result && typeof result === "object" ? result : {};
+    const total = Number(detail.trackCount || 0);
+    const audio = Number(detail.audioCount || detail.cacheAudioCount || 0);
+    const missing = Array.isArray(detail.missingAfterDownload)
+      ? detail.missingAfterDownload.length
+      : total > 0 ? Math.max(0, total - audio) : 0;
+    if (total > 0 && audio >= 0 && missing > 0) {
+      return audio + " of " + total + " downloaded. Retry " + missing + " with Studify";
+    }
+    return "Retry Download with Studify";
+  }
+
+  function applyDownloadControlState(button, nextState, phase) {
+    if (!button) return null;
+    const normalized = CONTROL_ICONS[nextState] ? nextState : "idle";
+    const detail = phase && typeof phase === "object" ? phase : {};
+    const phaseText = String(detail.phase || detail.status || phase || "");
+    const labels = {
+      idle: "Download with Studify",
+      downloading: "Downloading with Studify",
+      downloaded: "Downloaded with Studify",
+      failed: failedControlLabel(detail)
+    };
+    state.controlState = normalized;
+    state.controlPhase = phaseText;
+    const previousState = button.getAttribute("data-studify-download-state");
+    button.setAttribute("data-studify-download-state", normalized);
+    button.setAttribute("data-studify-download-phase", state.controlPhase);
+    button.setAttribute("aria-label", labels[normalized]);
+    button.setAttribute("title", state.controlPhase && normalized === "downloading"
+      ? labels[normalized] + ": " + state.controlPhase.replace(/_/g, " ")
+      : labels[normalized]);
+    button.setAttribute("aria-busy", normalized === "downloading" ? "true" : "false");
+    button.style.color = normalized === "downloaded"
+      ? "#1ed760"
+      : normalized === "failed" ? "#ffb4a9" : "var(--text-subdued,#b3b3b3)";
+    if (previousState !== normalized || !button.querySelector || !button.querySelector("svg")) {
+      button.innerHTML = CONTROL_ICONS[normalized];
+    }
+    return button;
+  }
+
+  function refreshDownloadControlState() {
+    const button = document.querySelector("[data-studify-download-control='true']");
+    if (!button || state.controlState === "downloading") return button;
+    if (currentPlaylistIsDownloaded()) {
+      state.terminalPlaylistKey = "";
+      state.terminalResult = null;
+      return applyDownloadControlState(button, "downloaded", "completed");
+    }
+    const currentKey = playlistStateKey(readPlaylistIdentity());
+    if (state.terminalResult && currentKey && currentKey === state.terminalPlaylistKey) {
+      return applyDownloadControlState(button, "failed", state.terminalResult);
+    }
+    return applyDownloadControlState(button, "idle", "");
+  }
+
   function ensureDownloadControl() {
     if (!document || !document.querySelector || !isPlaylistContext()) return null;
     const existing = document.querySelector("[data-studify-download-control='true']");
-    if (existing && existing.isConnected) return existing;
+    if (existing && existing.isConnected) {
+      refreshDownloadControlState();
+      return existing;
+    }
     const main = document.querySelector("main,[role='main'],[data-testid='main-view-container']");
     if (!main) return null;
     const play = main.querySelector("[data-testid='play-button'],button[aria-label^='Play ']");
@@ -162,12 +279,9 @@
     const button = document.createElement("button");
     button.type = "button";
     button.setAttribute("data-studify-download-control", "true");
-    button.setAttribute("aria-label", "Download with Studify");
-    button.setAttribute("title", "Download with Studify");
     button.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;min-width:32px;border:0;border-radius:50%;padding:0;margin:0 8px;background:transparent;color:var(--text-subdued,#b3b3b3);cursor:pointer;";
-    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>';
     actionBar.appendChild(button);
-    return button;
+    return applyDownloadControlState(button, currentPlaylistIsDownloaded() ? "downloaded" : "idle", "");
   }
 
   function suppressNativeDownloadNavigation() {
@@ -234,6 +348,7 @@
     }) || (!wantedName ? anchorCandidates[0] : null);
     const identity =
       playlistIdentityFromValue(href, "location.href") ||
+      playlistIdentityFromSpicetifyHistory() ||
       anchorIdentity ||
       playlistIdentityFromLastOpened(title) ||
       playlistIdentityFromIconCache(title) ||
@@ -248,6 +363,8 @@
   }
 
   function record(node) {
+    state.terminalPlaylistKey = "";
+    state.terminalResult = null;
     state.interceptCount += 1;
     state.lastEvent = {
       time: Date.now(),
@@ -259,6 +376,7 @@
     state.backendResult = null;
     state.backendError = "";
     global.__studifyDownloadInterceptorLastEvent = state.lastEvent;
+    applyDownloadControlState(document.querySelector("[data-studify-download-control='true']") || node, "downloading", "queued");
     try {
       console.log("Studify download intercept: backend download requested", state.lastEvent);
     }
@@ -279,6 +397,19 @@
         state.backendResult = result || null;
         state.backendStatus = result && result.status || "completed";
         state.backendError = result && result.error || "";
+        if (result && result.status === "completed") {
+          state.terminalPlaylistKey = "";
+          state.terminalResult = null;
+        }
+        else {
+          state.terminalPlaylistKey = playlistStateKey(state.lastEvent && state.lastEvent.playlist);
+          state.terminalResult = result || { status: "failed", phase: "failed" };
+        }
+        applyDownloadControlState(
+          document.querySelector("[data-studify-download-control='true']") || node,
+          result && result.status === "completed" ? "downloaded" : "failed",
+          result || "failed"
+        );
         try {
           global.dispatchEvent(new CustomEvent("studify:playlist-download-completed", { detail: result || {} }));
         }
@@ -289,6 +420,13 @@
     else {
       state.backendStatus = "failed";
       state.backendError = "Studify backend client is not installed.";
+      state.terminalPlaylistKey = playlistStateKey(state.lastEvent && state.lastEvent.playlist);
+      state.terminalResult = { status: "failed", phase: "failed" };
+      applyDownloadControlState(
+        document.querySelector("[data-studify-download-control='true']") || node,
+        "failed",
+        state.terminalResult
+      );
     }
   }
 
@@ -326,6 +464,28 @@
   document.addEventListener("mousedown", onNativeGesture, true);
   document.addEventListener("mouseup", onNativeGesture, true);
   document.addEventListener("auxclick", onNativeGesture, true);
+
+  if (typeof global.addEventListener === "function") {
+    global.addEventListener("studify:download-job-updated", function onDownloadJobUpdated(event) {
+      const detail = event && event.detail || {};
+      const phase = String(detail.phase || detail.status || "");
+      if (["completed", "audio_incomplete", "needs_auth", "failed"].indexOf(String(detail.status || "")) >= 0) return;
+      applyDownloadControlState(
+        document.querySelector("[data-studify-download-control='true']"),
+        "downloading",
+        phase
+      );
+    });
+
+    global.addEventListener("studify:download-cache-updated", function onDownloadCacheUpdated() {
+      const button = document.querySelector("[data-studify-download-control='true']");
+      if (button && currentPlaylistIsDownloaded()) {
+        state.terminalPlaylistKey = "";
+        state.terminalResult = null;
+        applyDownloadControlState(button, "downloaded", "completed");
+      }
+    });
+  }
 
   let ensureTimer = 0;
   function scheduleEnsureDownloadControl() {
@@ -365,11 +525,18 @@
     get backendError() {
       return state.backendError;
     },
+    get controlState() {
+      return state.controlState;
+    },
+    get controlPhase() {
+      return state.controlPhase;
+    },
     get lastSuppressedNavigation() {
       return state.lastSuppressedNavigation;
     },
     isDownloadButton: isDownloadButton,
     ensureDownloadControl: ensureDownloadControl,
+    refreshDownloadControlState: refreshDownloadControlState,
     suppressPremiumPopup: suppressPremiumPopup
   };
 })(window);

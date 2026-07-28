@@ -1,5 +1,5 @@
 (function installStudifyBackendClient(global) {
-  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "2.1.0") {
+  if (!global || global.__studifyBackendClient && global.__studifyBackendClient.version === "2.2.0") {
     return;
   }
 
@@ -23,13 +23,16 @@
   };
   const soulseekState = {
     status: "unknown",
+    ready: false,
     connected: false,
-    username: "",
+    toolState: "unknown",
+    converterState: "unknown",
+    identityState: "unknown",
+    lastErrorCode: "",
     lastError: "",
-    soulseekQtInstalled: false,
-    soulseekQtRunning: false,
     downloaderInstalled: false,
-    verifiedAt: ""
+    verifiedAt: "",
+    updatedAt: ""
   };
   const catalogState = {
     status: "idle",
@@ -571,7 +574,10 @@
         }
         if (!response.ok) {
           const message = parsed && parsed.error || response.status + " " + response.statusText;
-          throw new Error(message);
+          const error = new Error(message);
+          error.statusCode = response.status;
+          error.payload = parsed;
+          throw error;
         }
         return parsed;
       });
@@ -582,6 +588,47 @@
     return new Promise(function delay(resolve) {
       global.setTimeout(resolve, ms);
     });
+  }
+
+  function applyDownloadHandleProgress(job) {
+    const phase = String(job && (job.phase || job.status) || "queued");
+    downloadState.status = phase;
+    downloadState.lastJob = job || null;
+    if (["installing_downloader", "creating_identity", "searching", "downloading", "converting", "mapping", "indexing"].indexOf(phase) >= 0) {
+      updateSoulseekState({
+        status: phase,
+        ready: phase === "installing_downloader" || phase === "creating_identity"
+          ? false
+          : soulseekState.ready,
+        lastErrorCode: "",
+        lastError: ""
+      });
+    }
+    try {
+      global.dispatchEvent(new CustomEvent("studify:download-job-updated", { detail: Object.assign({}, job || {}) }));
+    }
+    catch (_) {
+    }
+    return job;
+  }
+
+  function pollDownloadHandleJob(jobId, startedAt) {
+    const maxElapsedMs = 60 * 60 * 1000;
+    return requestJson(downloadHandleBaseUrl() + "/download/status?id=" + encodeURIComponent(jobId))
+      .then(function handleDownloadHandleJob(job) {
+        applyDownloadHandleProgress(job);
+        if (["completed", "audio_incomplete", "needs_auth", "failed"].indexOf(String(job.status || "")) >= 0) {
+          return job;
+        }
+        if (Date.now() - startedAt > maxElapsedMs) {
+          const error = new Error("Studify download job timed out.");
+          error.payload = { ok: false, status: "failed", lastErrorCode: "download_timeout" };
+          throw error;
+        }
+        return wait(500).then(function pollAgain() {
+          return pollDownloadHandleJob(jobId, startedAt);
+        });
+      });
   }
 
   function pollDownloadJob(jobId, startedAt) {
@@ -749,11 +796,20 @@
   }
 
   function updateSoulseekState(payload) {
-    const next = Object.assign({}, soulseekState, payload || {});
-    next.connected = Boolean(next.connected);
-    next.username = String(next.username || "");
+    const update = payload || {};
+    const next = Object.assign({}, soulseekState, update);
+    const hasReady = Object.prototype.hasOwnProperty.call(update, "ready");
+    const hasConnected = Object.prototype.hasOwnProperty.call(update, "connected");
+    next.ready = hasReady
+      ? Boolean(update.ready)
+      : hasConnected ? Boolean(update.connected) : Boolean(next.ready || next.connected);
+    next.connected = next.ready;
+    next.toolState = String(next.toolState || (next.downloaderInstalled ? "ready" : "missing"));
+    next.converterState = String(next.converterState || (next.ready ? "ready" : "missing"));
+    next.identityState = String(next.identityState || (next.ready ? "ready" : "missing"));
+    next.lastErrorCode = String(next.lastErrorCode || "");
     next.lastError = String(next.lastError || next.error || "");
-    next.status = String(next.status || (next.connected ? "connected" : "needs_signin"));
+    next.status = String(next.status || (next.ready ? "ready" : "setup_required"));
     Object.keys(soulseekState).forEach(function assign(key) {
       soulseekState[key] = next[key];
     });
@@ -767,49 +823,39 @@
   }
 
   function getSoulseekStatus() {
-    return requestJson(backendBaseUrl() + "/soulseek/status")
+    return requestJson(downloadHandleBaseUrl() + "/soulseek/status")
       .then(updateSoulseekState)
       .catch(function failed(error) {
+        const payload = error && error.payload || {};
         return updateSoulseekState({
           ok: false,
-          status: "failed",
-          connected: false,
-          lastError: error && error.message || String(error)
+          status: payload.status || "failed",
+          ready: false,
+          toolState: payload.toolState || soulseekState.toolState,
+          converterState: payload.converterState || soulseekState.converterState,
+          identityState: payload.identityState || soulseekState.identityState,
+          lastErrorCode: payload.lastErrorCode || "",
+          lastError: payload.error || error && error.message || String(error)
         });
       });
   }
 
-  function openSoulseekSetup() {
-    return requestJson(backendBaseUrl() + "/soulseek/open", {
+  function bootstrapSoulseek() {
+    return requestJson(downloadHandleBaseUrl() + "/soulseek/bootstrap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ installIfMissing: true })
+      body: "{}"
     }).then(updateSoulseekState).catch(function failed(error) {
+      const payload = error && error.payload || {};
       return updateSoulseekState({
         ok: false,
-        status: "failed",
-        connected: false,
-        lastError: error && error.message || String(error)
-      });
-    });
-  }
-
-  function verifySoulseekCredentials(credentials) {
-    const payload = {
-      username: String(credentials && credentials.username || ""),
-      password: String(credentials && credentials.password || "")
-    };
-    return requestJson(backendBaseUrl() + "/soulseek/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    }).then(updateSoulseekState).catch(function failed(error) {
-      return updateSoulseekState({
-        ok: false,
-        status: "failed",
-        connected: false,
-        username: payload.username,
-        lastError: error && error.message || String(error)
+        status: payload.status || "failed",
+        ready: false,
+        toolState: payload.toolState || soulseekState.toolState,
+        converterState: payload.converterState || soulseekState.converterState,
+        identityState: payload.identityState || soulseekState.identityState,
+        lastErrorCode: payload.lastErrorCode || "",
+        lastError: payload.error || error && error.message || String(error)
       });
     });
   }
@@ -1506,7 +1552,7 @@
   }
 
   function startDownload(context) {
-    const configuredLimit = Number(runtimeConfig().downloadLimit || 0);
+    const configuredLimit = Number(global.__studifyTestDownloadLimit || runtimeConfig().downloadLimit || 0);
     const skipAudio = runtimeConfig().downloadAudio === false || runtimeConfig().skipDownloadAudio === true;
     const playlist = enrichPlaylistForDownload(context && context.playlist || context || {});
     const endpoint = downloadHandleBaseUrl() + "/download";
@@ -1535,27 +1581,69 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request)
+    }).then(function queued(job) {
+      applyDownloadHandleProgress(job);
+      if (!job || !job.jobId) {
+        throw new Error("Studify download service did not return a job id.");
+      }
+      return pollDownloadHandleJob(job.jobId, Date.now());
     }).then(function completed(job) {
-      downloadState.status = job.status || "completed";
-      downloadState.lastJob = job;
       if (job.status === "needs_auth") {
         downloadState.lastError = job.error || "Exportify OAuth required.";
         downloadState.lastResult = job;
         return job;
       }
-      if (!job.ok || ["completed", "audio_incomplete"].indexOf(job.status) < 0) {
-        throw new Error(job.error || "Studify download-handle request failed.");
+      if (["completed", "audio_incomplete"].indexOf(job.status) < 0) {
+        const failure = new Error(job.error || "Studify download-handle request failed.");
+        failure.payload = job;
+        throw failure;
       }
+      applyDownloadHandleProgress(Object.assign({}, job, {
+        status: "indexing",
+        phase: "indexing"
+      }));
       return fetchAndImportCache().then(function withCache(cacheResult) {
-        const result = Object.assign({}, job, cacheResult, { status: job.status === "audio_incomplete" ? "audio_incomplete" : "completed" });
+        const result = Object.assign({}, cacheResult, job, {
+          cacheAudioCount: Number(cacheResult.audioCount || 0),
+          status: job.status === "audio_incomplete" ? "audio_incomplete" : "completed"
+        });
         downloadState.status = result.status;
         downloadState.lastResult = result;
+        if (result.status === "audio_incomplete") {
+          downloadState.lastError = result.error || "One or more requested tracks were not mapped to genuine audio.";
+          updateSoulseekState({
+            status: "ready",
+            ready: true,
+            lastErrorCode: "",
+            lastError: ""
+          });
+        }
+        else {
+          updateSoulseekState({ status: "ready", ready: true, lastErrorCode: "", lastError: "" });
+        }
         return result;
       });
     }).catch(function failed(error) {
-      downloadState.status = "failed";
-      downloadState.lastError = error && error.message || String(error);
-      downloadState.lastResult = { ok: false, status: "failed", error: downloadState.lastError };
+      const payload = error && error.payload || {};
+      downloadState.status = payload.status || "failed";
+      downloadState.lastError = payload.error || error && error.message || String(error);
+      downloadState.lastResult = Object.assign({
+        ok: false,
+        status: downloadState.status,
+        error: downloadState.lastError,
+        lastErrorCode: payload.lastErrorCode || ""
+      }, payload);
+      if (payload.lastErrorCode || payload.toolState || payload.converterState || payload.identityState) {
+        updateSoulseekState({
+          status: payload.status || "failed",
+          ready: false,
+          toolState: payload.toolState || soulseekState.toolState,
+          converterState: payload.converterState || soulseekState.converterState,
+          identityState: payload.identityState || soulseekState.identityState,
+          lastErrorCode: payload.lastErrorCode || "",
+          lastError: downloadState.lastError
+        });
+      }
       return downloadState.lastResult;
     });
   }
@@ -1566,7 +1654,7 @@
   installCatalogSyncLifecycle();
 
   global.__studifyBackendClient = {
-    version: "2.1.0",
+    version: "2.2.0",
     getOfflineState: getOfflineState,
     getPlaylistState: getPlaylistState,
     getPlaylists: getPlaylists,
@@ -1590,8 +1678,7 @@
     captureSpotifyTokenFromRequest: captureSpotifyTokenFromRequest,
     canonicalizePlaylistForDownload: enrichPlaylistForDownload,
     getSoulseekStatus: getSoulseekStatus,
-    openSoulseekSetup: openSoulseekSetup,
-    verifySoulseekCredentials: verifySoulseekCredentials,
+    bootstrapSoulseek: bootstrapSoulseek,
     getSoulseekAuthState: function getSoulseekAuthState() { return Object.assign({}, soulseekState); }
   };
   getSoulseekStatus();

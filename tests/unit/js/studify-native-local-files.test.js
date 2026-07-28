@@ -257,6 +257,7 @@ function createHarness(options = {}) {
   const pauseCalls = [];
   const resumeCalls = [];
   const setLocalFilesEnabledCalls = [];
+  const connectTransferCalls = [];
   const statusCalls = [];
   const configuredAudioRoot = "C:\\workspace\\studify-download-cache\\audio";
   const desktopAudioRoot = "C:\\Users\\Fixture\\Desktop\\Spotify";
@@ -341,6 +342,7 @@ function createHarness(options = {}) {
       title: "Indexed Fixture Track",
       artists: [{ name: "Indexed Artist", type: "artist", uri: "spotify:local:artist" }],
       album: { name: "Indexed Album", type: "album", uri: "spotify:local:album" },
+      duration: { milliseconds: 259000 },
       isPlayable: true
     });
     rawTracks.push({
@@ -459,6 +461,20 @@ function createHarness(options = {}) {
   const globalListeners = new Map();
   const initialPath = options.collectionRoute ? "/collection/tracks" : `/playlist/${playlistUri.split(":").pop()}`;
   const history = { location: { pathname: initialPath } };
+  const connectState = {
+    activeDevice: options.remoteConnectDevice
+      ? { id: "remote-device", name: "TheQuestion", isLocal: false, isActive: true }
+      : { id: "local_device", name: "THEANSWER", isLocal: true, isActive: true }
+  };
+  const connectTransferApi = options.connectTransferUnavailable ? null : {
+    async pullToLocalDevice(optionsValue) {
+      connectTransferCalls.push(optionsValue);
+      if (options.connectTransferReject) throw new Error("connect-transfer-rejected");
+      if (!options.connectTransferNoConfirm) {
+        connectState.activeDevice = { id: "local_device", name: "THEANSWER", isLocal: true, isActive: true };
+      }
+    }
+  };
   const FakeDate = class extends Date { static now() { return fakeNow; } };
   const window = {
     document,
@@ -482,7 +498,12 @@ function createHarness(options = {}) {
     Spicetify: {
       Platform: {
         LocalFilesAPI: localFiles,
+        ConnectAPI: { state: connectState },
+        ...(connectTransferApi ? { ConnectTransferAPI: connectTransferApi } : {}),
         PlayerAPI: {
+          getReferrer() {
+            return "your_library";
+          },
           async play(...args) {
             playCalls.push(args);
             const selected = args[0].pages[0].items.find((item) => item.uri === args[2].skipTo.uri);
@@ -545,6 +566,7 @@ function createHarness(options = {}) {
     pauseCalls,
     resumeCalls,
     setLocalFilesEnabledCalls,
+    connectTransferCalls,
     statusCalls,
     setPublicPlayable(value) {
       if (!indexedTracks[0]) return;
@@ -766,18 +788,22 @@ test("uses the exact native PlayerAPI local-files context and suppresses duplica
   assert.equal(harness.playCalls.length, 1);
   assert.equal(harness.playCalls[0][0].uri, "spotify:internal:local-files");
   assert.equal(harness.playCalls[0][0].pages[0].items.length, 1);
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].name, "Fixture Track");
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].title, "Fixture Track");
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].artists[0].name, "Fixture Artist");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].name, "Indexed Fixture Track");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].title, "Indexed Fixture Track");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].artists[0].name, "Indexed Artist");
   assert.equal(harness.playCalls[0][0].pages[0].items[0].artists[0].uri, "spotify:local:artist");
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].album.name, "Fixture Album");
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].album.name, "Indexed Album");
   assert.equal(harness.playCalls[0][0].pages[0].items[0].album.uri, "spotify:local:album");
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].durationMs, 266200);
-  assert.equal(harness.playCalls[0][0].pages[0].items[0].imageUrl, "http://127.0.0.1:43879/media-cache/artwork/tracks/fixture.jpg");
+  assert.deepEqual(harness.playCalls[0][0].pages[0].items[0].duration, { milliseconds: 259000 });
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].durationMs, undefined);
+  assert.equal(harness.playCalls[0][0].pages[0].items[0].imageUrl, undefined);
   assert.equal(harness.playCalls[0][0].pages[0].items[0].provider, null);
   assert.equal(harness.playCalls[0][0].pages[0].items[0].__studifySourceTrackUri, undefined);
   assert.equal(harness.playCalls[0][1].featureIdentifier, "local_files");
+  assert.equal(harness.playCalls[0][1].referrerIdentifier, "your_library");
+  assert.equal(harness.playCalls[0][2].skipTo.uid, "row-1");
   assert.equal(harness.playCalls[0][2].skipTo.uri, localUri);
+  assert.equal(harness.playCalls[0][2].skipTo.index, 0);
   const state = harness.window.__studifyNativeLocalFiles.getState();
   assert.equal(state.playRequestCount, 1);
   assert.equal(state.duplicateSuppressedCount, 1);
@@ -803,6 +829,48 @@ test("pauses one active remote item before the single Local Files queue start", 
   assert.equal(state.remotePreflightPauseCount, 1);
   assert.equal(state.pauseRequestCount, 0);
   assert.equal(state.playRequestCount, 1);
+});
+
+test("pulls playback from a remote Connect device before starting a Windows Local File", async () => {
+  const remoteUri = "spotify:track:FFFFFFFFFFFFFFFFFFFFFF";
+  const harness = createHarness({
+    initialPlayerUri: remoteUri,
+    initialPlayerPlaying: true,
+    remoteConnectDevice: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  const result = await harness.window.__studifyNativeLocalFiles.play(trackUri);
+  assert.equal(result.ok, true);
+  assert.equal(harness.connectTransferCalls.length, 1);
+  assert.deepEqual(Object.keys(harness.connectTransferCalls[0]), []);
+  assert.equal(harness.pauseCalls.length, 1);
+  assert.equal(harness.playCalls.length, 1);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.localDeviceTransferCount, 1);
+  assert.equal(state.activeConnectDevice.id, "local_device");
+  assert.equal(state.activeConnectDevice.name, "THEANSWER");
+  assert.equal(state.activeConnectDevice.isLocal, true);
+  assert.equal(state.activeConnectDevice.isActive, true);
+});
+
+test("fails closed when a remote Connect device cannot be transferred locally", async () => {
+  const harness = createHarness({
+    initialPlayerUri: "spotify:track:FFFFFFFFFFFFFFFFFFFFFF",
+    initialPlayerPlaying: true,
+    remoteConnectDevice: true,
+    connectTransferUnavailable: true
+  });
+  await harness.window.__studifyNativeLocalFiles.refresh({ timeoutMs: 20 });
+  await assert.rejects(
+    harness.window.__studifyNativeLocalFiles.play(trackUri),
+    /spotify-local-device-transfer-unavailable/
+  );
+  assert.equal(harness.pauseCalls.length, 0);
+  assert.equal(harness.playCalls.length, 0);
+  const state = harness.window.__studifyNativeLocalFiles.getState();
+  assert.equal(state.localDeviceTransferCount, 0);
+  assert.equal(state.lastFailureReason, "spotify-local-device-transfer-unavailable");
+  assert.equal(state.activeConnectDevice.id, "remote-device");
 });
 
 test("does not issue a compatibility pause when the prior remote item is already paused", async () => {

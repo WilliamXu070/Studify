@@ -39,6 +39,7 @@ Describe 'Set-StudifyRuntimeConfig' {
         $fixture.studifyRuntimeConfig.capabilities.nativeLocalFilesPlayback | Should Be $true
         $fixture.studifyRuntimeConfig.capabilities.nativePlaylistRowEnhancement | Should Be $true
         $fixture.studifyRuntimeConfig.downloadAudioRoot | Should Be (Join-Path $cacheRoot 'audio')
+        $fixture.studifyRuntimeConfig.soulseekBootstrapMode | Should Be 'prepared'
         $fixture.studifyRuntimeConfig.offlineCatalogSync | Should Be $false
         $fixture.studifyRuntimeConfig.offlineCatalogIncludeLikedSongs | Should Be $true
         $fixture.studifyRuntimeConfig.offlineCatalogSyncIntervalMs | Should Be 900000
@@ -61,12 +62,14 @@ Describe 'Set-StudifyRuntimeConfig' {
             songs = @{}
         } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $persistentRoot 'studify-cache.json') -Encoding UTF8
 
-        & $scriptPath -FixturePath $fixturePath -Mode online -DownloadCacheRoot $persistentRoot -LocalMediaRoot $desktopMediaRoot
+        & $scriptPath -FixturePath $fixturePath -Mode online -DownloadCacheRoot $persistentRoot -LocalMediaRoot $desktopMediaRoot -SoulseekBootstrapMode managed -DownloadLimit 1
 
         $fixture = Get-Content -LiteralPath $fixturePath -Raw -Encoding UTF8 | ConvertFrom-Json
         $fixture.studifyRuntimeConfig.downloadCacheRoot | Should Be ([System.IO.Path]::GetFullPath($persistentRoot))
         $fixture.studifyRuntimeConfig.downloadAudioRoot | Should Be (Join-Path ([System.IO.Path]::GetFullPath($persistentRoot)) 'audio')
         $fixture.studifyRuntimeConfig.localMediaRoot | Should Be ([System.IO.Path]::GetFullPath($desktopMediaRoot))
+        $fixture.studifyRuntimeConfig.downloadLimit | Should Be 1
+        $fixture.studifyRuntimeConfig.soulseekBootstrapMode | Should Be 'managed'
         (@($fixture.studifyRuntimeConfig.localFilesRoots) -contains ([System.IO.Path]::GetFullPath($desktopMediaRoot))) | Should Be $true
         (@($fixture.studifyRuntimeConfig.localFilesRoots) -contains (Join-Path ([System.IO.Path]::GetFullPath($persistentRoot)) 'audio')) | Should Be $true
         $fixture.library.schemaVersion | Should Be 3
